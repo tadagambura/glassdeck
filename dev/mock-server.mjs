@@ -27,10 +27,39 @@ function closable() {
   return ids;
 }
 
+// his setup: portrait on the left, landscape (main) on the right
+const monitors = [
+  { index: 1, name: 'Left', portrait: true, primary: false, x: -1080, y: -400, width: 1080, height: 1920, work: { x: -1080, y: -400, width: 1080, height: 1872 } },
+  { index: 2, name: 'Right', portrait: false, primary: true, x: 0, y: 0, width: 2560, height: 1440, work: { x: 0, y: 0, width: 2560, height: 1392 } },
+];
+const windows = [
+  { id: '1001', title: 'Discord', process: 'Discord', x: -1080, y: -400, width: 1080, height: 936, max: false, min: false, monitor: 1 },
+  { id: '1002', title: 'Spotify Premium', process: 'Spotify', x: -1080, y: 536, width: 1080, height: 936, max: false, min: false, monitor: 1 },
+  { id: '1003', title: 'Elden Ring', process: 'eldenring', x: 0, y: 0, width: 2560, height: 1440, max: true, min: false, monitor: 2 },
+  { id: '1004', title: 'Steam', process: 'steam', x: 300, y: 200, width: 1280, height: 800, max: false, min: false, monitor: 2 },
+  { id: '1005', title: 'YouTube - Google Chrome', process: 'chrome', x: 1280, y: 0, width: 1280, height: 1392, max: false, min: false, monitor: 2 },
+  { id: '1006', title: 'G HUB', process: 'lghub', x: 400, y: 300, width: 1100, height: 700, max: false, min: true, monitor: 2 },
+];
+function place(w, m, zone, fx, fy) {
+  const a = m.work, hw = Math.floor(a.width / 2), hh = Math.floor(a.height / 2);
+  const r = { full: [a.x, a.y, a.width, a.height], left: [a.x, a.y, hw, a.height], right: [a.x + hw, a.y, a.width - hw, a.height],
+    top: [a.x, a.y, a.width, hh], bottom: [a.x, a.y + hh, a.width, a.height - hh], tl: [a.x, a.y, hw, hh], tr: [a.x + hw, a.y, a.width - hw, hh],
+    bl: [a.x, a.y + hh, hw, a.height - hh], br: [a.x + hw, a.y + hh, a.width - hw, a.height - hh] }[zone];
+  if (r) [w.x, w.y, w.width, w.height] = r;
+  else {
+    const nw = w.max ? a.width * 0.7 : Math.min(w.width, a.width), nh = w.max ? a.height * 0.7 : Math.min(w.height, a.height);
+    w.x = Math.round(Math.max(a.x, Math.min(a.x + fx * a.width - nw / 2, a.x + a.width - nw)));
+    w.y = Math.round(Math.max(a.y, Math.min(a.y + fy * a.height - nh / 2, a.y + a.height - nh)));
+    w.width = Math.round(nw); w.height = Math.round(nh);
+  }
+  w.max = zone === 'full'; w.min = false; w.monitor = m.index;
+  windows.splice(windows.indexOf(w), 1); windows.unshift(w);
+}
+
 const layout = () => ({
-  host: 'BROTHER-PC',
+  host: 'GAMING-PC',
   pages: config.pages,
-  monitors: [{ index: 1, name: 'Display 1', primary: true, width: 2560, height: 1440 }, { index: 2, name: 'Display 2', primary: false, width: 1920, height: 1080 }],
+  monitors,
   closable: closable(),
   controls: { fanProfiles: config.controls.fanProfiles.map(({ id, name }) => ({ id, name })), rgbPresets: config.controls.rgbPresets },
 });
@@ -98,7 +127,7 @@ http.createServer(async (req, res) => {
     const type = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.svg': 'image/svg+xml' }[path.extname(f)] || 'application/octet-stream';
     return send(res, 200, fs.readFileSync(f), type);
   }
-  if (p === '/hello') return send(res, 200, { app: 'GlassDeck', version: 'mock', host: 'BROTHER-PC', mac: 'AA:BB:CC:DD:EE:FF' });
+  if (p === '/hello') return send(res, 200, { app: 'GlassDeck', version: 'mock', host: 'GAMING-PC', mac: 'AA:BB:CC:DD:EE:FF' });
   const pin = req.headers['x-deck-pin'] || url.searchParams.get('pin');
   if (pin !== PIN) return send(res, 401, { error: 'Wrong PIN.' });
   await new Promise((r) => setTimeout(r, 60));
@@ -108,6 +137,20 @@ http.createServer(async (req, res) => {
     if (key === 'GET /state') return send(res, 200, { running: [...running], sensors: sensors(), fanProfile, rgb });
     if (key === 'GET /health') return send(res, 200, health());
     if (key === 'GET /processes') return send(res, 200, procs());
+    if (key === 'GET /windows') return send(res, 200, { monitors, windows });
+    if (key === 'POST /window') {
+      const b = await body(req);
+      const w = windows.find((x) => x.id === b.id);
+      if (!w) return send(res, 400, { error: 'That window has closed.' });
+      console.log('window', b.op, w.title, b.zone || '', b.monitor || '');
+      if (b.op === 'minimize') { w.min = true; return send(res, 200, { ok: true, message: 'Minimised' }); }
+      if (b.op === 'close') { windows.splice(windows.indexOf(w), 1); return send(res, 200, { ok: true, message: 'Closing window' }); }
+      if (b.op === 'focus') { w.min = false; windows.splice(windows.indexOf(w), 1); windows.unshift(w); return send(res, 200, { ok: true, message: '' }); }
+      const m = monitors.find((x) => x.index === b.monitor);
+      if (!m) return send(res, 400, { error: `There is no display ${b.monitor}.` });
+      place(w, m, b.zone, b.fx, b.fy);
+      return send(res, 200, { ok: true, message: '' });
+    }
     if (key === 'GET /apps') return send(res, 200, apps);
     if (key === 'GET /icon') return send(res, 404, { error: 'No icon.' });
     if (key === 'POST /action') {

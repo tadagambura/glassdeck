@@ -105,6 +105,10 @@
         null,
         null
       ]
+    },
+    {
+      "id": "displays", "title": "Displays", "kind": "displays",
+      "tiles": []
     }
   ]
 }

@@ -92,7 +92,8 @@ function iconHTML(tile) {
   if (icon.startsWith('glyph:')) {
     return `<div class="app-icon" style="--c:${esc(color)}">${glyphHTML(tile.name, icon.slice(6))}</div>`;
   }
-  const src = tile.id ? iconUrl('id=' + encodeURIComponent(tile.id)) : iconUrl('app=' + encodeURIComponent(tile.appId));
+  const src = tile.proc ? iconUrl('proc=' + encodeURIComponent(tile.proc))
+    : tile.id ? iconUrl('id=' + encodeURIComponent(tile.id)) : iconUrl('app=' + encodeURIComponent(tile.appId));
   return `<div class="app-icon pc" style="--c:${esc(color)}"><img alt="" loading="lazy" src="${esc(src)}" data-name="${esc(tile.name)}"></div>`;
 }
 
@@ -196,6 +197,16 @@ function render() {
     const sec = document.createElement('section');
     sec.className = 'page';
     sec.dataset.page = page.id;
+    sec.dataset.kind = page.kind;
+    if (page.kind === 'displays') {
+      buildDisplays(sec);
+      pager.appendChild(sec);
+      const dd = document.createElement('button');
+      dd.setAttribute('aria-label', page.title);
+      dd.addEventListener('click', () => goPage(pi));
+      dots.appendChild(dd);
+      return;
+    }
     const tiles = (page.tiles || []).slice();
     if (page.kind === 'apps') while (tiles.length < 12) tiles.push(null);
     tiles.forEach((tile, i) => sec.appendChild(makeTile(page, tile, i)));
@@ -313,7 +324,10 @@ function setPage(i) {
   [...$('#dots').children].forEach((d, k) => d.classList.toggle('on', k === i));
   const p = pagesOf()[i];
   $('#pageTitle').textContent = p ? p.title : '';
+  if (p && p.kind === 'displays') refreshWindows();
 }
+
+function pcLabel() { return S.prefs.pcLabel || S.pcName || 'PC'; }
 
 // ----------------------------------------------------------- live data
 function gaugeColor(frac) {
@@ -496,10 +510,14 @@ function openMenu(anchor, head, items) {
   menu.style.setProperty('--oy', `${Math.max(0, r.top - y + 30)}px`);
 }
 
+function monLabel(m) {
+  return `${m.name} · ${m.portrait ? 'portrait' : 'landscape'}${m.primary ? ' · main' : ''}`;
+}
+
 function monitorItems(tile, action) {
   const mons = (S.layout && S.layout.monitors) || [];
   return mons.map((m) => ({
-    label: `${m.name}${m.primary ? ' (main)' : ''} · ${m.width}×${m.height}`,
+    label: monLabel(m),
     icon: 'monitor',
     action: () => tileAction(tile, action, { monitor: m.index }),
   }));
@@ -625,7 +643,7 @@ async function setTile(page, index, tile) {
 }
 
 async function pickApp(page, index) {
-  const s = openSheet(`<h2>Add an app</h2><p class="sub">Everything installed on ${esc(S.pcName || 'the PC')}.</p>
+  const s = openSheet(`<h2>Add an app</h2><p class="sub">Everything installed on ${esc(pcLabel())}.</p>
     <input type="search" placeholder="Search" data-q><div class="app-list"><div class="hint">Loading…</div></div>`, { wide: true });
   let apps = [];
   try { apps = await api('/apps', { timeout: 15000 }); } catch (e) { s.querySelector('.app-list').innerHTML = `<div class="hint">${esc(e.message)}</div>`; return; }
@@ -645,13 +663,244 @@ async function pickApp(page, index) {
   s.querySelector('[data-q]').addEventListener('input', (e) => draw(e.target.value));
 }
 
+// -------------------------------------------------------------- displays
+// A map of his monitors as Windows arranges them, with every open window.
+// Drag a window to snap it: top edge = full screen, sides = halves, corners
+// = quarters (portrait screens: upper / lower half), middle = just move.
+let winData = null;
+let drag = null;
+const ZONES = {
+  full: [0, 0, 1, 1, 'Full screen'], left: [0, 0, 0.5, 1, 'Left half'], right: [0.5, 0, 0.5, 1, 'Right half'],
+  top: [0, 0, 1, 0.5, 'Top half'], bottom: [0, 0.5, 1, 0.5, 'Bottom half'],
+  tl: [0, 0, 0.5, 0.5, 'Top-left quarter'], tr: [0.5, 0, 0.5, 0.5, 'Top-right quarter'],
+  bl: [0, 0.5, 0.5, 0.5, 'Bottom-left quarter'], br: [0.5, 0.5, 0.5, 0.5, 'Bottom-right quarter'],
+};
+
+function zoneAt(fx, fy, portrait) {
+  if (portrait) {
+    if (fy < 0.1) return 'full';
+    if (fy < 0.38) return 'top';
+    if (fy > 0.62) return 'bottom';
+    return 'move';
+  }
+  const L = fx < 0.18, R = fx > 0.82;
+  if (L && fy < 0.25) return 'tl';
+  if (R && fy < 0.25) return 'tr';
+  if (L && fy > 0.75) return 'bl';
+  if (R && fy > 0.75) return 'br';
+  if (L) return 'left';
+  if (R) return 'right';
+  if (fy < 0.14) return 'full';
+  return 'move';
+}
+
+function buildDisplays(sec) {
+  sec.classList.add('displays-page');
+  sec.innerHTML = `<div class="dmap" data-dmap><div class="hint">Loading displays…</div></div>
+    <div class="dfoot"><div class="dtray glass"><span class="tl">Minimised</span><div class="tray" data-tray></div></div>
+    <div class="dhint">Drag a window · top = full screen · sides = half · corners = quarter · hold for more</div></div>`;
+  if (winData) requestAnimationFrame(drawDisplays);
+}
+
+function onDisplaysPage() {
+  const p = pagesOf()[S.page];
+  return !!p && p.kind === 'displays';
+}
+
+let winBusy = false;
+async function refreshWindows() {
+  if (!S.online || drag || winBusy || !onDisplaysPage()) return;
+  winBusy = true;
+  try { winData = await api('/windows', { timeout: 6000 }); if (!drag) drawDisplays(); } catch (e) { /* shown by the status pill */ } finally { winBusy = false; }
+}
+
+function tileForProcess(proc) {
+  const p = (proc || '').toLowerCase();
+  for (const page of pagesOf()) for (const t of page.tiles || []) {
+    if (t && !t.widget && (t.process || []).some((x) => x.toLowerCase() === p)) return t;
+  }
+  return null;
+}
+
+function winIcon(w) {
+  const t = tileForProcess(w.process);
+  if (t && t.icon && t.icon !== 'pc') return iconHTML(t);
+  return iconHTML({ name: w.process || w.title, icon: 'pcproc', proc: w.process, color: '#3A3A3C' });
+}
+
+function drawDisplays() {
+  const sec = document.querySelector('.page[data-kind="displays"]');
+  if (!sec || !winData) return;
+  const map = sec.querySelector('[data-dmap]');
+  const tray = sec.querySelector('[data-tray]');
+  const mons = winData.monitors || [];
+  if (!mons.length) { map.innerHTML = '<div class="hint">No displays reported</div>'; return; }
+  const minX = Math.min(...mons.map((m) => m.x)), minY = Math.min(...mons.map((m) => m.y));
+  const maxX = Math.max(...mons.map((m) => m.x + m.width)), maxY = Math.max(...mons.map((m) => m.y + m.height));
+  const box = map.getBoundingClientRect();
+  const gap = 18;
+  const sc = Math.min((box.width - gap * (mons.length + 1)) / (maxX - minX), (box.height - 20) / (maxY - minY));
+  const totalW = (maxX - minX) * sc + gap * (mons.length - 1), totalH = (maxY - minY) * sc;
+  const ox = (box.width - totalW) / 2, oy = (box.height - totalH) / 2;
+  const order = mons.slice().sort((a, b) => a.x - b.x);
+
+  map.innerHTML = '';
+  winData.scale = sc;
+  for (const m of mons) {
+    const k = order.indexOf(m);
+    const el = document.createElement('div');
+    el.className = 'mon glass' + (m.primary ? ' primary' : '');
+    el.dataset.index = m.index;
+    Object.assign(el.style, {
+      left: `${ox + (m.x - minX) * sc + k * gap}px`, top: `${oy + (m.y - minY) * sc}px`,
+      width: `${m.width * sc}px`, height: `${m.height * sc}px`,
+    });
+    el.innerHTML = `<div class="mwins"></div><div class="mlabel"><b>${esc(m.name)}</b> ${m.portrait ? 'Portrait' : 'Landscape'} · ${m.width}×${m.height}${m.primary ? ' · main' : ''}</div><div class="zone" hidden><span></span></div>`;
+    map.appendChild(el);
+    const inner = el.querySelector('.mwins');
+    const wins = (winData.windows || []).filter((w) => !w.min && w.monitor === m.index).reverse();
+    for (const w of wins) {
+      const we = document.createElement('div');
+      we.className = 'win' + (w.max ? ' max' : '');
+      const l = Math.max(0, (w.x - m.x) * sc), t = Math.max(0, (w.y - m.y) * sc);
+      const ww = Math.min(m.width * sc - l, w.width * sc), wh = Math.min(m.height * sc - t, w.height * sc);
+      Object.assign(we.style, { left: `${l}px`, top: `${t}px`, width: `${Math.max(28, ww)}px`, height: `${Math.max(24, wh)}px` });
+      we.innerHTML = `${winIcon(w)}<span class="wt">${esc(w.title)}</span>`;
+      we.classList.toggle('tiny', ww < 110 || wh < 56);
+      attachWinDrag(we, w);
+      inner.appendChild(we);
+    }
+  }
+
+  const mins = (winData.windows || []).filter((w) => w.min);
+  tray.innerHTML = mins.length ? '' : '<span class="none">Nothing minimised</span>';
+  for (const w of mins) {
+    const c = document.createElement('div');
+    c.className = 'win chip';
+    c.innerHTML = `${winIcon(w)}<span class="wt">${esc(w.title)}</span>`;
+    attachWinDrag(c, w);
+    tray.appendChild(c);
+  }
+}
+
+function monitorAt(x, y) {
+  for (const el of document.querySelectorAll('.displays-page .mon')) {
+    const r = el.getBoundingClientRect();
+    if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) return { el, r, m: winData.monitors.find((m) => String(m.index) === el.dataset.index) };
+  }
+  return null;
+}
+
+function attachWinDrag(el, w) {
+  el.addEventListener('contextmenu', (e) => e.preventDefault());
+  el.addEventListener('pointerdown', (e) => {
+    if (e.button > 0 || drag) return;
+    e.preventDefault();
+    try { el.setPointerCapture(e.pointerId); } catch (err) { /* */ }
+    const st = { w, el, sx: e.clientX, sy: e.clientY, started: false, long: false, ghost: null, target: null };
+    st.timer = setTimeout(() => {
+      if (st.started) return;
+      st.long = true; haptic(22); drag = null;
+      windowMenu(el, w);
+    }, 520);
+    drag = st;
+    el.classList.add('pressed');
+  });
+  el.addEventListener('pointermove', (e) => {
+    const st = drag;
+    if (!st || st.el !== el || st.long) return;
+    if (!st.started) {
+      if (Math.hypot(e.clientX - st.sx, e.clientY - st.sy) < 8) return;
+      st.started = true; clearTimeout(st.timer); haptic(10);
+      const r = el.getBoundingClientRect();
+      const g = el.cloneNode(true);
+      g.className = el.className + ' ghost';
+      const gw = Math.min(Math.max(r.width, 90), 200), gh = Math.min(Math.max(r.height, 60), 130);
+      Object.assign(g.style, { width: `${gw}px`, height: `${gh}px`, left: '0px', top: '0px' });
+      st.gw = gw; st.gh = gh;
+      document.body.appendChild(g);
+      st.ghost = g;
+      el.classList.add('dragging');
+    }
+    st.ghost.style.transform = `translate(${e.clientX - st.gw / 2}px, ${e.clientY - st.gh / 2}px) scale(1.04)`;
+    document.querySelectorAll('.displays-page .mon').forEach((m) => { m.classList.remove('target'); m.querySelector('.zone').hidden = true; });
+    const hit = monitorAt(e.clientX, e.clientY);
+    st.target = null;
+    if (!hit) return;
+    const fx = (e.clientX - hit.r.left) / hit.r.width, fy = (e.clientY - hit.r.top) / hit.r.height;
+    const zone = zoneAt(fx, fy, hit.m.portrait);
+    if (!st.target || st.target.zone !== zone) haptic(5);
+    st.target = { m: hit.m, zone, fx, fy };
+    hit.el.classList.add('target');
+    const z = hit.el.querySelector('.zone');
+    let box;
+    if (ZONES[zone]) box = ZONES[zone];
+    else {
+      const a = hit.m.work || hit.m;
+      const bw = Math.min(1, w.max ? 0.7 : w.width / a.width), bh = Math.min(1, w.max ? 0.7 : w.height / a.height);
+      box = [Math.max(0, Math.min(1 - bw, fx - bw / 2)), Math.max(0, Math.min(1 - bh, fy - bh / 2)), bw, bh, 'Move here'];
+    }
+    Object.assign(z.style, { left: `${box[0] * 100}%`, top: `${box[1] * 100}%`, width: `${box[2] * 100}%`, height: `${box[3] * 100}%` });
+    z.querySelector('span').textContent = box[4];
+    z.hidden = false;
+  });
+  const end = (e, cancelled) => {
+    const st = drag;
+    el.classList.remove('pressed', 'dragging');
+    if (!st || st.el !== el) return;
+    clearTimeout(st.timer);
+    drag = null;
+    if (st.ghost) st.ghost.remove();
+    document.querySelectorAll('.displays-page .mon').forEach((m) => { m.classList.remove('target'); m.querySelector('.zone').hidden = true; });
+    if (st.long || cancelled) return;
+    if (!st.started) { haptic(8); windowOp(w, { op: 'focus' }, `Brought ${w.process || 'window'} to the front`); return; }
+    if (!st.target) return;
+    const t = st.target;
+    windowOp(w, { op: 'snap', monitor: t.m.index, zone: t.zone, fx: t.fx, fy: t.fy }, null);
+  };
+  el.addEventListener('pointerup', (e) => end(e, false));
+  el.addEventListener('pointercancel', (e) => end(e, true));
+}
+
+async function windowOp(w, body, okMsg) {
+  try {
+    const r = await api('/window', { method: 'POST', body: Object.assign({ id: w.id }, body) });
+    const msg = okMsg || r.message;
+    if (msg) toast(msg);
+  } catch (e) { toast(e.message, true); }
+  setTimeout(refreshWindows, 350);
+  setTimeout(refreshWindows, 1500);
+}
+
+function windowMenu(el, w) {
+  const m = (winData.monitors || []).find((x) => x.index === w.monitor) || {};
+  const snap = (zone) => () => windowOp(w, { op: 'snap', monitor: w.monitor, zone, fx: 0.5, fy: 0.5 });
+  const halves = m.portrait
+    ? [{ label: 'Top half', icon: 'monitor', action: snap('top') }, { label: 'Bottom half', icon: 'monitor', action: snap('bottom') },
+      { label: 'Left half', icon: 'monitor', action: snap('left') }, { label: 'Right half', icon: 'monitor', action: snap('right') }]
+    : [{ label: 'Left half', icon: 'monitor', action: snap('left') }, { label: 'Right half', icon: 'monitor', action: snap('right') },
+      { label: 'Top half', icon: 'monitor', action: snap('top') }, { label: 'Bottom half', icon: 'monitor', action: snap('bottom') }];
+  const others = (winData.monitors || []).filter((x) => x.index !== w.monitor);
+  openMenu(el, `${winIcon(w)}<div><b>${esc(w.title)}</b><span>${esc(w.process || '')} · ${esc(m.name || '')}</span></div>`, [
+    { label: 'Bring to front', icon: 'open', action: () => windowOp(w, { op: 'focus' }, 'Brought to the front') },
+    { label: 'Full screen', icon: 'monitor', action: snap('full') },
+    { label: 'Snap', sub: () => halves.concat(['-',
+      { label: 'Top-left quarter', action: snap('tl') }, { label: 'Top-right quarter', action: snap('tr') },
+      { label: 'Bottom-left quarter', action: snap('bl') }, { label: 'Bottom-right quarter', action: snap('br') }]) },
+    others.length ? { label: 'Move to display', sub: () => others.map((o) => ({ label: monLabel(o), icon: 'monitor', action: () => windowOp(w, { op: 'snap', monitor: o.index, zone: w.max ? 'full' : 'move', fx: 0.5, fy: 0.5 }) })) } : null,
+    '-',
+    { label: 'Minimise', icon: 'remove', action: () => windowOp(w, { op: 'minimize' }) },
+    { label: 'Close window', icon: 'close', danger: true, action: () => windowOp(w, { op: 'close' }) },
+  ]);
+}
+
 // ------------------------------------------------------------ sys health
 let healthTimer = null;
 let healthTab = 'perf';
 let procSort = 'cpu';
 let procs = [];
 function openHealth() {
-  const s = openSheet(`<h2>${esc(healthTileName())}</h2><p class="sub">${esc(S.pcName || 'PC')} · live</p>
+  const s = openSheet(`<h2>${esc(healthTileName())}</h2><p class="sub">${esc(pcLabel())} · live</p>
     <div class="chips tabs" data-tabs><button data-t="perf">Performance</button><button data-t="procs">Processes</button></div>
     <div data-h style="margin-top:14px"><div class="hint">Loading…</div></div>`,
     { wide: true, onClose: () => { clearInterval(healthTimer); healthTimer = null; } });
@@ -764,11 +1013,12 @@ function settingsSheet(firstRun = false) {
   const connected = S.online;
   const s = openSheet(`
     <h2>${firstRun ? 'Connect to your PC' : 'Settings'}</h2>
-    <p class="sub">${firstRun ? 'Run install.ps1 on the PC first. It shows the PIN.' : connected ? `Connected to ${esc(S.pcName)}` : 'Not connected'}</p>
+    <p class="sub">${firstRun ? 'On the PC, double-click install.cmd in the GlassDeck folder. It shows the PIN.' : connected ? `Connected to ${esc(pcLabel())}${S.pcName ? ` (${esc(S.pcName)})` : ''}` : 'Not connected'}</p>
     <button class="btn ghost" data-scan>Find my PC</button>
     <div class="found" data-found></div>
     <label>PC address</label><input type="text" data-host placeholder="192.168.1.20" value="${esc(S.host)}" inputmode="decimal">
     <label>PIN</label><input type="tel" data-pin placeholder="6 digits" maxlength="6" value="${esc(S.pin)}">
+    <label>Name on the tablet</label><input type="text" data-label maxlength="24" placeholder="e.g. My PC" value="${esc(S.prefs.pcLabel || '')}">
     <div class="row"><button class="btn" data-connect>Connect</button></div>
     ${firstRun ? '' : `
     <label>Wallpaper</label>
@@ -779,6 +1029,8 @@ function settingsSheet(firstRun = false) {
     <p class="sub" style="margin-top:18px">GlassDeck ${VERSION}${S.mac ? ` · PC MAC ${esc(S.mac)}` : ''}</p>`}`, { dismiss: !firstRun });
 
   s.querySelector('[data-scan]').addEventListener('click', () => scan(s));
+  const lab = s.querySelector('[data-label]');
+  lab.addEventListener('change', () => { S.prefs.pcLabel = lab.value.trim(); savePrefs(); setOnline(S.online); });
   const go = () => connect(s.querySelector('[data-host]').value.trim(), s.querySelector('[data-pin]').value.trim());
   s.querySelector('[data-connect]').addEventListener('click', go);
   s.querySelector('[data-pin]').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.target.blur(); go(); } });
@@ -829,6 +1081,8 @@ async function scan(s) {
 
 async function connect(host, pin) {
   if (!host || !pin) { toast('Enter the PC address and PIN', true); return; }
+  const lab = document.querySelector('#sheet [data-label]');
+  if (lab) { S.prefs.pcLabel = lab.value.trim(); savePrefs(); }
   try {
     const hello = await api('/hello', { host, pin, timeout: 4000 });
     const layout = await api('/layout', { host, pin, timeout: 6000 });
@@ -838,7 +1092,7 @@ async function connect(host, pin) {
     render();
     setOnline(true);
     refreshState();
-    toast(`Connected to ${hello.host}`);
+    toast(`Connected to ${pcLabel()}`);
   } catch (e) {
     toast(e.status === 401 ? 'Wrong PIN. Check the PIN shown on the PC.' : e.message, true);
   }
@@ -850,7 +1104,7 @@ function setOnline(on) {
   const pill = $('#status');
   pill.classList.toggle('on', on);
   pill.classList.toggle('off', !on && !!S.host);
-  $('.label', pill).textContent = on ? (S.pcName || 'Connected') : S.host ? 'Offline' : 'Not connected';
+  $('.label', pill).textContent = on ? pcLabel() : S.host ? 'Offline' : 'Not connected';
   $('#offline').hidden = on || !S.host;
   $('#wakeBtn').hidden = !(S.mac && N && N.wake);
 }
@@ -864,7 +1118,11 @@ async function refreshState() {
     S.fails = 0;
     if (!S.online) {
       setOnline(true);
-      try { S.layout = await api('/layout'); store.set('layout', S.layout); render(); } catch (e) { /* keep cached */ }
+      try {
+        S.layout = await api('/layout'); store.set('layout', S.layout);
+        if (S.layout.host) { S.pcName = S.layout.host; store.set('pcName', S.pcName); setOnline(true); }
+        render();
+      } catch (e) { /* keep cached */ }
     }
     updateLive();
   } catch (e) {
@@ -965,7 +1223,7 @@ function boot() {
       if (i !== S.page) setPage(i);
     }, 60);
   }, { passive: true });
-  window.addEventListener('resize', () => goPage(S.page, false));
+  window.addEventListener('resize', () => { goPage(S.page, false); drawDisplays(); });
 
   if (S.layout) render();
   setOnline(false);
@@ -974,6 +1232,7 @@ function boot() {
 
   setInterval(() => { if (!document.hidden) refreshState(); }, $('#ambient').hidden ? 2000 : 10000);
   setInterval(() => { if (!document.hidden) refreshHealth(); }, 6000);
+  setInterval(() => { if (!document.hidden && $('#sheet').hidden && $('#menu').hidden) refreshWindows(); }, 2000);
   setTimeout(refreshHealth, 1500);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) { refreshState(); poke(); } });
   poke();

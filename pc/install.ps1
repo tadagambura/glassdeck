@@ -15,6 +15,9 @@ if (-not $me.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
     return
 }
 
+# Files from a downloaded ZIP are marked as unsafe; clear that for ours.
+Get-ChildItem $here -File | Unblock-File -ErrorAction SilentlyContinue
+
 # Port (from config if it exists already)
 $port = 8787
 $cfg = Join-Path $here 'config.json'

@@ -19,6 +19,7 @@ $Version = '0.1.0'
 
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
 Add-Type -Path (Join-Path $PSScriptRoot 'GlassDeck.Native.cs') -ReferencedAssemblies System.Drawing -IgnoreWarnings
+[GlassDeckNative]::MakeDpiAware()
 
 # ------------------------------------------------------------------ config
 function New-Pin {
@@ -97,19 +98,33 @@ function Get-TileProcesses($tile) {
 
 # ---------------------------------------------------------------- monitors
 function Get-Monitors {
+    $screens = @([System.Windows.Forms.Screen]::AllScreens | Sort-Object { $_.Bounds.X }, { $_.Bounds.Y })
+    $sides = @(switch ($screens.Count) {
+        1 { @('Main') }
+        2 { @('Left', 'Right') }
+        3 { @('Left', 'Middle', 'Right') }
+        default { }
+    })
     $i = 0
-    @([System.Windows.Forms.Screen]::AllScreens | Sort-Object { $_.Bounds.X }, { $_.Bounds.Y } | ForEach-Object {
+    @($screens | ForEach-Object {
+        $b = $_.Bounds; $w = $_.WorkingArea
+        $portrait = $b.Height -gt $b.Width
+        $side = if ($sides.Count) { $sides[$i] } else { "Display $($i + 1)" }
         $i++
         [pscustomobject]@{
-            index   = $i
-            name    = "Display $i"
-            primary = $_.Primary
-            width   = $_.Bounds.Width
-            height  = $_.Bounds.Height
-            area    = $_.WorkingArea
+            index    = $i
+            name     = $side
+            portrait = $portrait
+            primary  = $_.Primary
+            x        = $b.X; y = $b.Y
+            width    = $b.Width; height = $b.Height
+            work     = [ordered]@{ x = $w.X; y = $w.Y; width = $w.Width; height = $w.Height }
+            area     = $w
         }
     })
 }
+
+function Get-MonitorsPublic { @(Get-Monitors | Select-Object index, name, portrait, primary, x, y, width, height, work) }
 
 function Get-TileWindow($tile) {
     $procs = Get-TileProcesses $tile
@@ -208,6 +223,70 @@ function Invoke-TileAction([string]$id, [string]$action, [int]$monitor) {
         'uninstall' { return (Uninstall-Tile $tile) }
         default     { throw "Unknown action '$action'." }
     }
+}
+
+# ------------------------------------------------------- window manager
+$script:Skip = @('Program Manager', 'Windows Input Experience', 'Microsoft Text Input Application')
+
+function Get-Windows {
+    $mons = Get-Monitors
+    $names = @{}
+    Get-Process | ForEach-Object { $names[$_.Id] = $_.ProcessName }
+    $wins = @([GlassDeckNative]::AllWindows() | Where-Object { $script:Skip -notcontains $_.Title -and $_.Pid -ne $PID } | ForEach-Object {
+        $cx = $_.X + $_.W / 2; $cy = $_.Y + $_.H / 2
+        $mon = $mons | Where-Object { $cx -ge $_.x -and $cx -lt $_.x + $_.width -and $cy -ge $_.y -and $cy -lt $_.y + $_.height } | Select-Object -First 1
+        if (-not $mon) { $mon = $mons | Where-Object primary | Select-Object -First 1 }
+        [ordered]@{
+            id      = [string]$_.Handle
+            title   = $_.Title
+            process = $names[$_.Pid]
+            x = $_.X; y = $_.Y; width = $_.W; height = $_.H
+            max = $_.Max; min = $_.Min
+            monitor = $mon.index
+        }
+    })
+    [ordered]@{ monitors = Get-MonitorsPublic; windows = $wins }
+}
+
+# zone: full, left, right, top, bottom, tl, tr, bl, br, move (fx/fy = where
+# in the monitor the window's centre should go, 0..1)
+function Set-WindowZone([string]$id, [string]$op, [int]$monitor, [string]$zone, [double]$fx, [double]$fy) {
+    $win = [GlassDeckNative]::AllWindows() | Where-Object { [string]$_.Handle -eq $id } | Select-Object -First 1
+    if (-not $win) { throw "That window has closed." }
+    $h = [long]$id
+    switch ($op) {
+        'focus'    { [GlassDeckNative]::FocusHandle($h); return '' }
+        'minimize' { [void][GlassDeckNative]::Minimize($h); return 'Minimised' }
+        'close'    { [void][GlassDeckNative]::CloseWindow($h); return 'Closing window' }
+    }
+    $m = Get-Monitors | Where-Object { $_.index -eq $monitor } | Select-Object -First 1
+    if (-not $m) { throw "There is no display $monitor." }
+    $a = $m.area
+    $x = $a.X; $y = $a.Y; $w = $a.Width; $hh = $a.Height
+    $hw = [math]::Floor($w / 2); $hh2 = [math]::Floor($hh / 2)
+    $max = $false
+    switch ($zone) {
+        'full'   { $max = $true }
+        'left'   { $w = $hw }
+        'right'  { $x += $hw; $w -= $hw }
+        'top'    { $hh = $hh2 }
+        'bottom' { $y += $hh2; $hh -= $hh2 }
+        'tl'     { $w = $hw; $hh = $hh2 }
+        'tr'     { $x += $hw; $w -= $hw; $hh = $hh2 }
+        'bl'     { $y += $hh2; $w = $hw; $hh -= $hh2 }
+        'br'     { $x += $hw; $y += $hh2; $w -= $hw; $hh -= $hh2 }
+        'move'   {
+            $nw = [math]::Min($win.W, $a.Width); $nh = [math]::Min($win.H, $a.Height)
+            if ($win.Max) { $nw = [math]::Floor($a.Width * 0.7); $nh = [math]::Floor($a.Height * 0.7) }
+            $x = [int]($a.X + $fx * $a.Width - $nw / 2); $y = [int]($a.Y + $fy * $a.Height - $nh / 2)
+            $x = [math]::Max($a.X, [math]::Min($x, $a.X + $a.Width - $nw))
+            $y = [math]::Max($a.Y, [math]::Min($y, $a.Y + $a.Height - $nh))
+            $w = $nw; $hh = $nh
+        }
+        default  { throw "Unknown zone '$zone'." }
+    }
+    [void][GlassDeckNative]::Snap($h, $x, $y, $w, $hh, $max)
+    ''
 }
 
 # ---------------------------------------------------------------- sensors
@@ -630,7 +709,7 @@ function Get-Layout {
     [ordered]@{
         host     = $env:COMPUTERNAME
         pages    = $script:Config.pages
-        monitors = @(Get-Monitors | Select-Object index, name, primary, width, height)
+        monitors = Get-MonitorsPublic
         closable = @(foreach ($p in $script:Config.pages) { foreach ($t in $p.tiles) { if ($t -and -not $t.widget -and (Get-ProcessNames $t).Count) { $t.id } } })
         controls = [ordered]@{
             fanProfiles = @(@($c.fanProfiles) | ForEach-Object { [ordered]@{ id = $_.id; name = $_.name } })
@@ -692,10 +771,22 @@ function Invoke-Request($ctx) {
         '^GET /layout$'  { Send-Json $ctx 200 (Get-Layout); return }
         '^GET /state$'   { Send-Json $ctx 200 (Get-State); return }
         '^GET /apps$'    { Send-Json $ctx 200 @(Get-InstalledApps); return }
-        '^GET /monitors$' { Send-Json $ctx 200 @(Get-Monitors | Select-Object index, name, primary, width, height); return }
+        '^GET /monitors$' { Send-Json $ctx 200 (Get-MonitorsPublic); return }
         '^GET /icon$' {
             $id = $req.QueryString['id']
             $tile = if ($id) { Find-Tile $id } else { $null }
+            if (-not $tile -and $req.QueryString['proc']) {
+                $pn = $req.QueryString['proc']
+                $key = 'proc:' + $pn
+                $png = $script:IconCache[$key]
+                if (-not $script:IconCache.ContainsKey($key)) {
+                    $exe = (Get-Process -Name $pn -ErrorAction SilentlyContinue | Where-Object Path | Select-Object -First 1).Path
+                    if ($exe) { try { $png = [GlassDeckNative]::ShellIconPng($exe, 256) } catch { try { $png = [GlassDeckNative]::ExeIconPng($exe) } catch { } } }
+                    $script:IconCache[$key] = $png
+                }
+                if ($png) { Send-Bytes $ctx 200 $png 'image/png' } else { Send-Json $ctx 404 @{ error = 'No icon.' } }
+                return
+            }
             if (-not $tile -and $req.QueryString['app']) { $tile = [pscustomobject]@{ id = 'app:' + $req.QueryString['app']; appId = $req.QueryString['app'] } }
             $png = if ($tile) { Get-TileIcon $tile } else { $null }
             if ($png) { Send-Bytes $ctx 200 $png 'image/png' } else { Send-Json $ctx 404 @{ error = 'No icon.' } }
@@ -712,6 +803,12 @@ function Invoke-Request($ctx) {
             Send-Json $ctx 200 @{ ok = $true; message = $msg }; return
         }
         '^GET /health$'  { Send-Json $ctx 200 (Get-Health); return }
+        '^GET /windows$' { Send-Json $ctx 200 (Get-Windows); return }
+        '^POST /window$' {
+            $b = Read-Body $ctx
+            $msg = Set-WindowZone ([string]$b.id) ([string]$b.op) ([int]$b.monitor) ([string]$b.zone) ([double]$b.fx) ([double]$b.fy)
+            Send-Json $ctx 200 @{ ok = $true; message = $msg }; return
+        }
         '^GET /processes$' { Send-Json $ctx 200 @(Get-ProcessList); return }
         '^POST /endtask$' {
             $b = Read-Body $ctx

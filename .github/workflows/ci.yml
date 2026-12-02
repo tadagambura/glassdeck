@@ -45,7 +45,7 @@ jobs:
           catch { if ($_.Exception.Response.StatusCode.value__ -ne 401) { throw } }
 
           $layout = Invoke-RestMethod http://localhost:8787/layout -Headers $h
-          if (@($layout.pages).Count -ne 3) { throw 'Expected 3 pages' }
+          if (@($layout.pages).Count -ne 4) { throw 'Expected 4 pages' }
           $state = Invoke-RestMethod http://localhost:8787/state -Headers $h
           $health = Invoke-RestMethod http://localhost:8787/health -Headers $h
           Write-Host "health: $($health | ConvertTo-Json -Compress -Depth 6)"
@@ -61,6 +61,23 @@ jobs:
           $body = @{ name = 'lsass' } | ConvertTo-Json
           try { Invoke-RestMethod http://localhost:8787/endtask -Method Post -Headers $h -Body $body -ContentType 'application/json'; throw 'A Windows process could be ended' }
           catch { if ($_.Exception.Response.StatusCode.value__ -ne 400) { throw } }
+
+          # window manager: snap Notepad to the left half and check where it went
+          $np = Start-Process notepad -PassThru
+          Start-Sleep 2
+          $wl = Invoke-RestMethod http://localhost:8787/windows -Headers $h
+          Write-Host "windows: $(@($wl.windows).Count) on $(@($wl.monitors).Count) monitor(s): $(($wl.windows | ForEach-Object { $_.process }) -join ', ')"
+          $nw = @($wl.windows) | Where-Object { $_.process -eq 'notepad' } | Select-Object -First 1
+          if (-not $nw) { throw 'Notepad window not listed' }
+          $mon = @($wl.monitors)[0]
+          $body = @{ id = $nw.id; op = 'snap'; monitor = $mon.index; zone = 'left' } | ConvertTo-Json
+          Invoke-RestMethod http://localhost:8787/window -Method Post -Headers $h -Body $body -ContentType 'application/json' | Out-Null
+          Start-Sleep 1
+          $wl = Invoke-RestMethod http://localhost:8787/windows -Headers $h
+          $nw2 = @($wl.windows) | Where-Object { $_.id -eq $nw.id }
+          Write-Host "notepad after snap left: $($nw2.x),$($nw2.y) $($nw2.width)x$($nw2.height); work area $($mon.work.x),$($mon.work.y) $($mon.work.width)x$($mon.work.height)"
+          if ([math]::Abs($nw2.x - $mon.work.x) -gt 2 -or [math]::Abs($nw2.width - [math]::Floor($mon.work.width / 2)) -gt 2) { throw 'Snap left landed in the wrong place' }
+          Stop-Process -Id $np.Id -Force -ErrorAction SilentlyContinue
 
           $np = Start-Process notepad -PassThru
           Start-Sleep 1
@@ -96,7 +113,7 @@ jobs:
           node-version: 22
       - name: Check layout and scripts
         run: |
-          node -e 'const c=require("./pc/config.default.json"); for (const p of c.pages) { const cells=p.tiles.reduce((n,t)=>n+((t&&t.span)||1),0); if (cells!==12) throw new Error(p.id+" has "+cells+" cells, needs 12"); } console.log("layout ok")'
+          node -e 'const c=require("./pc/config.default.json"); for (const p of c.pages.filter(p=>p.kind!=="displays")) { const cells=p.tiles.reduce((n,t)=>n+((t&&t.span)||1),0); if (cells!==12) throw new Error(p.id+" has "+cells+" cells, needs 12"); } console.log("layout ok")'
           for f in $(git ls-files '*.js' '*.mjs'); do node --check "$f"; done
           node dev/make-icons.mjs && git diff --exit-code ui/icons.js
 
