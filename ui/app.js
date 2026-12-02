@@ -299,16 +299,17 @@ function buildWidget(el, t) {
       } }));
       break;
     }
-    case 'rgb': {
-      const presets = (S.layout.controls && S.layout.controls.rgbPresets) || [];
+    case 'rgb':
       el.innerHTML = `<div class="w-head"><span>${name}</span></div>
-        <div class="swatches">${presets.map((h) => `<button class="swatch" data-c="${esc(h)}" style="--c:#${esc(h)}"></button>`).join('')}
-        <label class="swatch custom" aria-label="Pick a colour"><input type="color" value="#64d2ff"></label>
-        <button class="swatch off" data-c="000000">OFF</button></div>`;
-      el.querySelectorAll('.swatch[data-c]').forEach((b) => attachPress(b, { scale: false, tap: () => setRgb(el, b.dataset.c) }));
-      el.querySelector('input[type=color]').addEventListener('change', (e) => setRgb(el, e.target.value.slice(1)));
+        <div class="rgbbox">
+          <div class="wheel" aria-label="Colour wheel"><i class="thumb"></i></div>
+          <div class="rgbside">
+            <div class="hexrow"><span class="prev"></span><input class="hexin" type="text" maxlength="7" spellcheck="false" autocomplete="off" autocapitalize="characters" aria-label="Hex colour"></div>
+            <div class="rgbkeys"><button class="key setb" type="button">Set</button><button class="key offb" type="button">Off</button></div>
+          </div>
+        </div>`;
+      buildWheel(el);
       break;
-    }
     case 'playback':
       el.innerHTML = `<div class="w-head"><span>${name}</span></div><div class="keys">
         ${['prev', 'playpause', 'next', 'voldown', 'mute', 'volup'].map((k) => `<button class="key" data-k="${k}" aria-label="${k}">${SVG[k === 'playpause' ? 'play' : k]}</button>`).join('')}</div>`;
@@ -326,9 +327,82 @@ function buildWidget(el, t) {
   }
 }
 
+// ------------------------------------------------------- colour wheel
+// Hue goes round the wheel (red at the top, clockwise), saturation goes
+// from white in the middle to full colour at the rim. Dragging previews;
+// the colour goes to the PC when the finger lifts, or from the hex box.
+function hsvToHex(h, s, v) {
+  const f = (n) => { const k = (n + h / 60) % 6; return v - v * s * Math.max(0, Math.min(k, 4 - k, 1)); };
+  return [f(5), f(3), f(1)].map((x) => Math.round(x * 255).toString(16).padStart(2, '0')).join('').toUpperCase();
+}
+function hexToHsv(hex) {
+  const n = parseInt(hex, 16), r = (n >> 16 & 255) / 255, g = (n >> 8 & 255) / 255, b = (n & 255) / 255;
+  const max = Math.max(r, g, b), d = max - Math.min(r, g, b);
+  let h = 0;
+  if (d) h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  return { h: (h * 60 + 360) % 360, s: max ? d / max : 0, v: max };
+}
+function cleanHex(v) {
+  let x = String(v || '').trim().replace(/^#/, '');
+  if (/^[0-9a-f]{3}$/i.test(x)) x = x.split('').map((c) => c + c).join('');
+  return /^[0-9a-f]{6}$/i.test(x) ? x.toUpperCase() : null;
+}
+
+function showRgb(el, hex) {
+  const { h, s } = hexToHsv(hex);
+  const a = (h * Math.PI) / 180;
+  const th = el.querySelector('.thumb');
+  th.style.left = `${50 + 50 * s * Math.sin(a)}%`;
+  th.style.top = `${50 - 50 * s * Math.cos(a)}%`;
+  th.style.background = `#${hex}`;
+  el.querySelector('.prev').style.background = `#${hex}`;
+  const inp = el.querySelector('.hexin');
+  if (document.activeElement !== inp) inp.value = `#${hex}`;
+  el.dataset.hex = hex;
+}
+
+function buildWheel(el) {
+  const wheel = el.querySelector('.wheel');
+  const inp = el.querySelector('.hexin');
+  let dragging = false;
+  const pick = (e) => {
+    const r = wheel.getBoundingClientRect();
+    const dx = e.clientX - (r.left + r.width / 2), dy = e.clientY - (r.top + r.height / 2);
+    const h = ((Math.atan2(dx, -dy) * 180) / Math.PI + 360) % 360;
+    const s = Math.min(1, Math.hypot(dx, dy) / (r.width / 2));
+    showRgb(el, hsvToHex(h, s, 1));
+  };
+  wheel.addEventListener('pointerdown', (e) => {
+    e.stopPropagation(); // not a long-press on the tile
+    dragging = true; el.dataset.busy = '1';
+    wheel.setPointerCapture(e.pointerId);
+    pick(e);
+  });
+  wheel.addEventListener('pointermove', (e) => { if (dragging) pick(e); });
+  const end = () => {
+    if (!dragging) return;
+    dragging = false; delete el.dataset.busy;
+    setRgb(el, el.dataset.hex);
+  };
+  wheel.addEventListener('pointerup', end);
+  wheel.addEventListener('pointercancel', end);
+
+  const fromBox = () => {
+    const hex = cleanHex(inp.value);
+    if (!hex) { toast('Type a colour like #FF3B30', true); inp.value = `#${el.dataset.hex || ''}`; return; }
+    inp.blur(); showRgb(el, hex); setRgb(el, hex);
+  };
+  inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') fromBox(); });
+  inp.addEventListener('input', () => { const hex = cleanHex(inp.value); if (hex) { el.querySelector('.prev').style.background = `#${hex}`; } });
+  attachPress(el.querySelector('.setb'), { scale: false, tap: fromBox });
+  attachPress(el.querySelector('.offb'), { scale: false, tap: () => setRgb(el, '000000') });
+  const st = (S.state && S.state.rgb) || '64D2FF';
+  showRgb(el, cleanHex(st) || '64D2FF');
+}
+
 function setRgb(el, hex) {
+  if (!hex) return;
   haptic(10);
-  el.querySelectorAll('.swatch').forEach((s) => s.classList.toggle('on', s.dataset.c === hex));
   control('rgb', hex, true);
 }
 
@@ -401,8 +475,9 @@ function updateLive() {
       if (t.widget === 'fanmode' && st.fanProfile) {
         el.querySelectorAll('.seg button').forEach((b) => b.classList.toggle('on', b.dataset.p === st.fanProfile));
       }
-      if (t.widget === 'rgb' && st.rgb) {
-        el.querySelectorAll('.swatch').forEach((s) => s.classList.toggle('on', (s.dataset.c || '').toUpperCase() === st.rgb));
+      if (t.widget === 'rgb' && st.rgb && !el.dataset.busy && document.activeElement !== el.querySelector('.hexin')) {
+        const hex = cleanHex(st.rgb);
+        if (hex && hex !== '000000' && hex !== el.dataset.hex) showRgb(el, hex);
       }
       if (t.widget === 'health') updateHealthTile(el);
     }
