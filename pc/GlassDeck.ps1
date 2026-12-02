@@ -1,0 +1,675 @@
+#Requires -Version 5.1
+<#
+  GlassDeck PC server.
+  Listens on the LAN for the GlassDeck tablet app and runs what its buttons ask
+  for: open / close / restart / uninstall apps, put windows on a chosen monitor,
+  read temperatures and fans, switch fan profiles, set RGB colour, media keys
+  and power.
+
+  Run once as admin:  install.ps1   (opens the port, starts this at log-on)
+  Or by hand:         powershell -ExecutionPolicy Bypass -File GlassDeck.ps1
+#>
+param(
+    [string]$ConfigPath = (Join-Path $PSScriptRoot 'config.json'),
+    [switch]$SelfTest
+)
+
+$ErrorActionPreference = 'Stop'
+$Version = '0.1.0'
+
+Add-Type -AssemblyName System.Drawing, System.Windows.Forms
+Add-Type -Path (Join-Path $PSScriptRoot 'GlassDeck.Native.cs') -ReferencedAssemblies System.Drawing -IgnoreWarnings
+
+# ------------------------------------------------------------------ config
+function New-Pin {
+    $bytes = New-Object byte[] 4
+    [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
+    '{0:D6}' -f ([BitConverter]::ToUInt32($bytes, 0) % 1000000)
+}
+
+function Save-Config {
+    ConvertTo-Json -InputObject $script:Config -Depth 20 | Set-Content -Path $ConfigPath -Encoding UTF8
+}
+
+function Read-Config {
+    if (-not (Test-Path $ConfigPath)) {
+        Copy-Item (Join-Path $PSScriptRoot 'config.default.json') $ConfigPath
+    }
+    $script:Config = Get-Content $ConfigPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    if (-not $script:Config.pin) {
+        $script:Config.pin = New-Pin
+        Save-Config
+    }
+}
+
+function Find-Tile([string]$id) {
+    foreach ($page in $script:Config.pages) {
+        foreach ($t in $page.tiles) { if ($t -and $t.id -eq $id) { return $t } }
+    }
+    $null
+}
+
+# ---------------------------------------------------------- installed apps
+$script:AppsCache = $null
+$script:AppsCacheAt = [datetime]::MinValue
+
+function Get-InstalledApps {
+    if ($script:AppsCache -and ((Get-Date) - $script:AppsCacheAt).TotalSeconds -lt 60) { return $script:AppsCache }
+    if (-not (Get-Command Get-StartApps -ErrorAction SilentlyContinue)) { return @() }
+    $script:AppsCache = @(Get-StartApps | Where-Object { $_.Name -and $_.AppID } |
+        Sort-Object Name -Unique | ForEach-Object { [pscustomobject]@{ name = $_.Name; id = $_.AppID } })
+    $script:AppsCacheAt = Get-Date
+    $script:AppsCache
+}
+
+function Resolve-AppId($tile) {
+    if ($tile.appId) { return $tile.appId }
+    if (-not $tile.app) { return $null }
+    $apps = Get-InstalledApps
+    $hit = $apps | Where-Object { $_.name -eq $tile.app } | Select-Object -First 1
+    if (-not $hit) { $hit = $apps | Where-Object { $_.name -like "$($tile.app)*" } | Select-Object -First 1 }
+    if ($hit) { $hit.id } else { $null }
+}
+
+function Get-ProcessNames($tile) {
+    $names = @()
+    if ($tile.process) { $names += @($tile.process) }
+    if ($tile.appId -and $tile.appId -match '\.exe$') {
+        $names += [IO.Path]::GetFileNameWithoutExtension($tile.appId)
+    }
+    @($names | Where-Object { $_ } | Select-Object -Unique)
+}
+
+function Get-TileProcesses($tile) {
+    $names = Get-ProcessNames $tile
+    if (-not $names.Count) { return @() }
+    @(Get-Process -Name $names -ErrorAction SilentlyContinue)
+}
+
+# ---------------------------------------------------------------- monitors
+function Get-Monitors {
+    $i = 0
+    @([System.Windows.Forms.Screen]::AllScreens | Sort-Object { $_.Bounds.X }, { $_.Bounds.Y } | ForEach-Object {
+        $i++
+        [pscustomobject]@{
+            index   = $i
+            name    = "Display $i"
+            primary = $_.Primary
+            width   = $_.Bounds.Width
+            height  = $_.Bounds.Height
+            area    = $_.WorkingArea
+        }
+    })
+}
+
+function Get-TileWindow($tile) {
+    $procs = Get-TileProcesses $tile
+    if (-not $procs.Count) { return [IntPtr]::Zero }
+    $wins = [GlassDeckNative]::WindowsOf([int[]]@($procs | ForEach-Object { $_.Id }))
+    if ($wins.Length) { $wins[0] } else { [IntPtr]::Zero }
+}
+
+function Move-WindowToMonitor([IntPtr]$hwnd, [int]$monitor) {
+    $m = Get-Monitors | Where-Object { $_.index -eq $monitor } | Select-Object -First 1
+    if (-not $m) { throw "There is no display $monitor." }
+    $a = $m.area
+    [GlassDeckNative]::MoveToArea($hwnd, $a.X, $a.Y, $a.Width, $a.Height) | Out-Null
+}
+
+# Waits for the app's window after launch: its own process window if we know
+# the process, otherwise whatever new window takes the foreground.
+function Wait-LaunchedWindow($tile, [IntPtr]$before, [int]$timeoutMs = 9000) {
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    while ($sw.ElapsedMilliseconds -lt $timeoutMs) {
+        Start-Sleep -Milliseconds 250
+        $h = Get-TileWindow $tile
+        if ($h -ne [IntPtr]::Zero) { return $h }
+        $fg = [GlassDeckNative]::GetForegroundWindow()
+        if ($fg -ne [IntPtr]::Zero -and $fg -ne $before) { return $fg }
+    }
+    [IntPtr]::Zero
+}
+
+# ------------------------------------------------------------ app actions
+function Open-Tile($tile, [int]$monitor = 0) {
+    $before = [GlassDeckNative]::GetForegroundWindow()
+    $existing = Get-TileWindow $tile
+    $appId = Resolve-AppId $tile
+    if ($appId) {
+        Start-Process -FilePath 'explorer.exe' -ArgumentList "shell:AppsFolder\$appId"
+    } elseif ($tile.open) {
+        Start-Process -FilePath $tile.open
+    } else {
+        throw "$($tile.name) isn't installed on this PC."
+    }
+    if ($monitor -gt 0) {
+        $h = $existing
+        if ($h -eq [IntPtr]::Zero) { $h = Wait-LaunchedWindow $tile $before }
+        if ($h -eq [IntPtr]::Zero) { throw "Opened, but couldn't find its window to move." }
+        Move-WindowToMonitor $h $monitor
+    }
+}
+
+function Close-Tile($tile, [switch]$Force) {
+    $procs = Get-TileProcesses $tile
+    if (-not (Get-ProcessNames $tile).Count) { throw "$($tile.name) opens in the browser, so there's nothing to close." }
+    if (-not $procs.Count) { return }
+    if ($Force) { $procs | Stop-Process -Force -ErrorAction SilentlyContinue; return }
+    foreach ($p in $procs) { try { [void]$p.CloseMainWindow() } catch { } }
+}
+
+function Restart-Tile($tile) {
+    Close-Tile $tile
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    while ((Get-TileProcesses $tile).Count -and $sw.ElapsedMilliseconds -lt 5000) { Start-Sleep -Milliseconds 250 }
+    if ((Get-TileProcesses $tile).Count) { Close-Tile $tile -Force; Start-Sleep -Milliseconds 800 }
+    Open-Tile $tile
+}
+
+# Starts the app's own uninstaller on the PC (it shows its own prompts there).
+function Uninstall-Tile($tile) {
+    $name = if ($tile.app) { $tile.app } else { $tile.name }
+    $keys = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*',
+            'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*',
+            'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*'
+    $entries = @(Get-ItemProperty $keys -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -and $_.UninstallString })
+    $hit = $entries | Where-Object { $_.DisplayName -eq $name } | Select-Object -First 1
+    if (-not $hit) { $hit = $entries | Where-Object { $_.DisplayName -like "$name*" } | Select-Object -First 1 }
+    if ($hit) {
+        Start-Process -FilePath 'cmd.exe' -ArgumentList ('/s /c "' + $hit.UninstallString + '"') -WindowStyle Hidden
+        return "Uninstaller for $($hit.DisplayName) is open on the PC."
+    }
+    Start-Process 'ms-settings:appsfeatures'
+    "Opened Installed apps on the PC. Pick $name there."
+}
+
+function Invoke-TileAction([string]$id, [string]$action, [int]$monitor) {
+    $tile = Find-Tile $id
+    if (-not $tile) { throw "Unknown button." }
+    switch ($action) {
+        'open'      { Open-Tile $tile $monitor; return 'Opened' }
+        'move'      {
+            $h = Get-TileWindow $tile
+            if ($h -eq [IntPtr]::Zero) { throw "$($tile.name) isn't open." }
+            Move-WindowToMonitor $h $monitor; return "Moved to display $monitor"
+        }
+        'close'     { Close-Tile $tile; return 'Closing' }
+        'kill'      { Close-Tile $tile -Force; return 'Force quit' }
+        'restart'   { Restart-Tile $tile; return 'Restarted' }
+        'uninstall' { return (Uninstall-Tile $tile) }
+        default     { throw "Unknown action '$action'." }
+    }
+}
+
+# ---------------------------------------------------------------- sensors
+$script:Sensors = $null
+$script:SensorsAt = [datetime]::MinValue
+$script:SensorFlat = @()
+
+# First matching LibreHardwareMonitor sensor value. $pattern matches the
+# SensorId (e.g. /amdcpu/0/temperature/2), $prefer the sensor names in order.
+function Pick($pattern, $prefer = @(), [switch]$Average) {
+    $cand = @($script:SensorFlat | Where-Object { $_.SensorId -match $pattern })
+    if ($Average) {
+        $vals = @($cand | Where-Object { $_.Text -match ($prefer -join '|') } | ForEach-Object { ConvertTo-Number $_.Value } | Where-Object { $null -ne $_ })
+        if ($vals.Count) { return [math]::Round(($vals | Measure-Object -Average).Average, 0) }
+        return $null
+    }
+    foreach ($p in $prefer) {
+        $hit = $cand | Where-Object { $_.Text -match $p } | Select-Object -First 1
+        if ($hit) { return (ConvertTo-Number $hit.Value) }
+    }
+    if ($cand.Count) { return (ConvertTo-Number $cand[0].Value) }
+    $null
+}
+
+function ConvertTo-Number([string]$s) {
+    if (-not $s) { return $null }
+    $m = [regex]::Match($s, '-?\d+(?:[.,]\d+)?')
+    if (-not $m.Success) { return $null }
+    [double]::Parse($m.Value.Replace(',', '.'), [Globalization.CultureInfo]::InvariantCulture)
+}
+
+function Get-Sensors {
+    if ($script:Sensors -and ((Get-Date) - $script:SensorsAt).TotalMilliseconds -lt 1500) { return $script:Sensors }
+    $out = [ordered]@{ ok = $false; cpuTemp = $null; gpuTemp = $null; cpuLoad = $null; gpuLoad = $null; ram = $null; fans = @() }
+    try {
+        $req = [Net.HttpWebRequest]::Create($script:Config.controls.sensorsUrl)
+        $req.Timeout = 800
+        $resp = $req.GetResponse()
+        $json = (New-Object IO.StreamReader($resp.GetResponseStream())).ReadToEnd()
+        $resp.Close()
+        $root = $json | ConvertFrom-Json
+
+        $flat = New-Object System.Collections.ArrayList
+        $stack = New-Object System.Collections.Stack
+        $stack.Push($root)
+        while ($stack.Count) {
+            $n = $stack.Pop()
+            if ($n.SensorId) { [void]$flat.Add($n) }
+            foreach ($c in @($n.Children)) { if ($c) { $stack.Push($c) } }
+        }
+        $script:SensorFlat = $flat
+
+        $out.cpuTemp = Pick '/(amd|intel)cpu/\d+/temperature/' @('Package', 'Tctl', 'Tdie', 'Core \(Tctl')
+        $out.gpuTemp = Pick '/gpu-[a-z]+/\d+/temperature/' @('^GPU Core$', 'Core')
+        $out.cpuLoad = Pick '/(amd|intel)cpu/\d+/load/' @('CPU Total', 'Total')
+        $out.gpuLoad = Pick '/gpu-[a-z]+/\d+/load/' @('^GPU Core$', 'Core')
+        $out.ram     = Pick '/ram/load/' @('^Memory$')
+        $out.fans = @($flat | Where-Object { $_.SensorId -match '/fan/' -and $_.Value -match 'RPM' } | ForEach-Object {
+            [pscustomobject]@{ name = $_.Text; rpm = [int](ConvertTo-Number $_.Value) }
+        } | Where-Object { $_.rpm -gt 0 } | Select-Object -First 6)
+        $out.ok = $true
+    } catch {
+        $out.error = 'Start LibreHardwareMonitor with its Remote Web Server on (port 8085).'
+    }
+    $script:Sensors = $out
+    $script:SensorsAt = Get-Date
+    $out
+}
+
+# ------------------------------------------------------------ sys health
+$script:Slow = @{}          # name -> @{ at; value } for things worth caching
+$script:NetPrev = $null
+
+function Get-Cached([string]$name, [int]$seconds, [scriptblock]$make) {
+    $c = $script:Slow[$name]
+    if ($c -and ((Get-Date) - $c.at).TotalSeconds -lt $seconds) { return $c.value }
+    $v = $null
+    try { $v = & $make } catch { }
+    $script:Slow[$name] = @{ at = Get-Date; value = $v }
+    $v
+}
+
+function Get-NetRates {
+    $now = Get-Date
+    $stats = @(Get-NetAdapter -Physical -ErrorAction SilentlyContinue | Where-Object Status -eq 'Up' |
+        Get-NetAdapterStatistics -ErrorAction SilentlyContinue)
+    $rx = [double]($stats | Measure-Object ReceivedBytes -Sum).Sum
+    $tx = [double]($stats | Measure-Object SentBytes -Sum).Sum
+    $down = $null; $up = $null
+    if ($script:NetPrev) {
+        $secs = ($now - $script:NetPrev.at).TotalSeconds
+        if ($secs -gt 0.2) {
+            $down = [math]::Max(0, ($rx - $script:NetPrev.rx) * 8 / $secs / 1e6)
+            $up = [math]::Max(0, ($tx - $script:NetPrev.tx) * 8 / $secs / 1e6)
+        }
+    }
+    $script:NetPrev = @{ at = $now; rx = $rx; tx = $tx }
+    @{ downMbps = $down; upMbps = $up }
+}
+
+function Get-WifiInfo {
+    $wifi = Get-NetAdapter -Physical -ErrorAction SilentlyContinue |
+        Where-Object { $_.Status -eq 'Up' -and ($_.PhysicalMediaType -match '802\.11' -or $_.InterfaceDescription -match 'Wi-?Fi|Wireless|WLAN') } |
+        Select-Object -First 1
+    if (-not $wifi) {
+        $eth = Get-NetAdapter -Physical -ErrorAction SilentlyContinue | Where-Object Status -eq 'Up' | Select-Object -First 1
+        if ($eth) { return [ordered]@{ kind = 'Ethernet'; name = $eth.Name; link = $eth.LinkSpeed } }
+        return $null
+    }
+    # netsh output is translated on non-English Windows, so read only the
+    # language-proof bits: the SSID line and the one percentage (signal).
+    $lines = @(netsh wlan show interfaces 2>$null)
+    $ssid = ($lines | Where-Object { $_ -match '^\s*SSID\s*:' } | Select-Object -First 1) -replace '^\s*SSID\s*:\s*', ''
+    $sig = $lines | ForEach-Object { if ($_ -match ':\s*(\d{1,3})\s*%\s*$') { [int]$Matches[1] } } | Select-Object -First 1
+    [ordered]@{ kind = 'Wi-Fi'; name = $ssid; signal = $sig; link = $wifi.LinkSpeed }
+}
+
+function Get-Health {
+    $s = Get-Sensors
+    $cpuName = Get-Cached 'cpuName' 3600 { (Get-CimInstance Win32_Processor | Select-Object -First 1).Name.Trim() }
+    $gpuName = Get-Cached 'gpuName' 3600 {
+        (Get-CimInstance Win32_VideoController | Where-Object { $_.Name -notmatch 'Basic|Remote|Virtual' } |
+            Sort-Object AdapterRAM -Descending | Select-Object -First 1).Name
+    }
+    $os = Get-Cached 'os' 5 { Get-CimInstance Win32_OperatingSystem }
+    $disks = Get-Cached 'disks' 60 {
+        @(Get-PhysicalDisk | ForEach-Object { [ordered]@{ name = $_.FriendlyName; health = [string]$_.HealthStatus; type = [string]$_.MediaType } })
+    }
+    $volumes = Get-Cached 'volumes' 30 {
+        @(Get-Volume | Where-Object { $_.DriveLetter -and $_.Size -gt 0 -and $_.DriveType -eq 'Fixed' } | Sort-Object DriveLetter | ForEach-Object {
+            [ordered]@{ drive = "$($_.DriveLetter):"; label = $_.FileSystemLabel; sizeGB = [math]::Round($_.Size / 1GB); freeGB = [math]::Round($_.SizeRemaining / 1GB) }
+        })
+    }
+    $ping = Get-Cached 'ping' 5 {
+        $r = (New-Object Net.NetworkInformation.Ping).Send('1.1.1.1', 600)
+        if ($r.Status -eq 'Success') { [int]$r.RoundtripTime } else { $null }
+    }
+    $wifi = Get-Cached 'wifi' 10 { Get-WifiInfo }
+
+    $ramTotal = $null; $ramUsed = $null; $uptimeH = $null
+    if ($os) {
+        $ramTotal = [math]::Round($os.TotalVisibleMemorySize / 1MB, 1)
+        $ramUsed = [math]::Round(($os.TotalVisibleMemorySize - $os.FreePhysicalMemory) / 1MB, 1)
+        $uptimeH = [math]::Round(((Get-Date) - $os.LastBootUpTime).TotalHours, 1)
+    }
+
+    $h = [ordered]@{
+        sensorsOk = $s.ok
+        cpu = [ordered]@{
+            name  = $cpuName
+            load  = $s.cpuLoad
+            temp  = $s.cpuTemp
+            clock = Pick '/(amd|intel)cpu/\d+/clock/' @('Core') -Average
+            power = Pick '/(amd|intel)cpu/\d+/power/' @('Package')
+        }
+        gpu = [ordered]@{
+            name    = $gpuName
+            load    = $s.gpuLoad
+            temp    = $s.gpuTemp
+            hotspot = Pick '/gpu-[a-z]+/\d+/temperature/' @('Hot ?Spot')
+            clock   = Pick '/gpu-[a-z]+/\d+/clock/' @('^GPU Core$', 'Core')
+            power   = Pick '/gpu-[a-z]+/\d+/power/' @('Package', 'GPU Power', 'Core')
+            memUsed = Pick '/gpu-[a-z]+/\d+/smalldata/' @('Memory Used')
+            memTotal = Pick '/gpu-[a-z]+/\d+/smalldata/' @('Memory Total')
+        }
+        ram     = [ordered]@{ usedGB = $ramUsed; totalGB = $ramTotal }
+        disks   = $disks
+        volumes = $volumes
+        net     = Get-NetRates
+        wifi    = $wifi
+        pingMs  = $ping
+        uptimeH = $uptimeH
+        fans    = $s.fans
+        warnings = @()
+    }
+
+    $warn = New-Object System.Collections.ArrayList
+    if ($s.cpuTemp -ge 88) { [void]$warn.Add("CPU is hot ($([int]$s.cpuTemp)°)") }
+    if ($s.gpuTemp -ge 84) { [void]$warn.Add("GPU is hot ($([int]$s.gpuTemp)°)") }
+    if ($ramTotal -and $ramUsed / $ramTotal -gt 0.9) { [void]$warn.Add('Memory is almost full') }
+    foreach ($d in @($disks)) { if ($d -and $d.health -and $d.health -ne 'Healthy') { [void]$warn.Add("$($d.name): $($d.health)") } }
+    foreach ($v in @($volumes)) { if ($v -and $v.sizeGB -gt 0 -and $v.freeGB / $v.sizeGB -lt 0.08) { [void]$warn.Add("$($v.drive) is nearly full ($($v.freeGB) GB left)") } }
+    if ($wifi -and $wifi.signal -and $wifi.signal -lt 40) { [void]$warn.Add("Weak Wi-Fi ($($wifi.signal)%)") }
+    $h.warnings = @($warn)
+    $h
+}
+
+# -------------------------------------------------------------- renaming
+function Set-DeckName([string]$id, [string]$pageId, [string]$name) {
+    $name = $name.Trim()
+    if (-not $name) { throw "Name can't be empty." }
+    if ($name.Length -gt 32) { $name = $name.Substring(0, 32) }
+    if ($pageId) {
+        $page = @($script:Config.pages) | Where-Object { $_.id -eq $pageId } | Select-Object -First 1
+        if (-not $page) { throw "Unknown page." }
+        $page.title = $name
+    } else {
+        $tile = Find-Tile $id
+        if (-not $tile) { throw "Unknown button." }
+        $tile | Add-Member -Force -NotePropertyName name -NotePropertyValue $name
+    }
+    Save-Config
+}
+
+# --------------------------------------------------------------- controls
+$script:FanProfile = $null
+$script:RgbColor = $null
+
+function Invoke-External($exe, [string]$arguments, [string]$what) {
+    if (-not $exe -or -not (Test-Path $exe)) { throw "$what isn't installed at $exe. Set the path in config.json." }
+    Start-Process -FilePath $exe -ArgumentList $arguments -WindowStyle Hidden
+}
+
+function Invoke-Control([string]$type, [string]$value) {
+    $c = $script:Config.controls
+    switch ($type) {
+        'media' {
+            $vk = @{ playpause = 0xB3; next = 0xB0; prev = 0xB1; mute = 0xAD; voldown = 0xAE; volup = 0xAF }[$value]
+            if (-not $vk) { throw "Unknown media key." }
+            [GlassDeckNative]::Key([byte]$vk); return ''
+        }
+        'fan' {
+            $p = @($c.fanProfiles) | Where-Object { $_.id -eq $value } | Select-Object -First 1
+            if (-not $p) { throw "Unknown fan profile." }
+            Invoke-External $p.exe $p.args 'FanControl'
+            $script:FanProfile = $p.id; return "Fans: $($p.name)"
+        }
+        'rgb' {
+            if ($value -notmatch '^[0-9A-Fa-f]{6}$') { throw "Bad colour." }
+            Invoke-External $c.rgb.exe ($c.rgb.args -replace '\{hex\}', $value.ToUpper()) 'OpenRGB'
+            $script:RgbColor = $value.ToUpper(); return ''
+        }
+        'power' {
+            switch ($value) {
+                'lock'     { Start-Process rundll32.exe 'user32.dll,LockWorkStation'; return 'Locked' }
+                'sleep'    { [System.Windows.Forms.Application]::SetSuspendState('Suspend', $false, $false) | Out-Null; return 'Sleeping' }
+                'restart'  { Start-Process shutdown.exe '/r /t 10'; return 'Restarting in 10 s' }
+                'shutdown' { Start-Process shutdown.exe '/s /t 10'; return 'Shutting down in 10 s' }
+                'cancel'   { Start-Process shutdown.exe '/a'; return 'Cancelled' }
+                default    { throw "Unknown power action." }
+            }
+        }
+        default { throw "Unknown control." }
+    }
+}
+
+# --------------------------------------------------------- custom tiles
+function Set-Tile([string]$pageId, [int]$index, $body) {
+    $page = @($script:Config.pages) | Where-Object { $_.id -eq $pageId -and $_.kind -eq 'apps' } | Select-Object -First 1
+    if (-not $page) { throw "That page can't be edited." }
+    if ($index -lt 0 -or $index -ge 12) { throw "Bad slot." }
+    $tiles = @($page.tiles)
+    while ($tiles.Count -lt 12) { $tiles += $null }
+
+    if ($null -eq $body -or -not $body.appId) {
+        $tiles[$index] = $null
+    } else {
+        # Only apps that are really installed can be added: the tablet can't
+        # make the PC run an arbitrary command.
+        $app = Get-InstalledApps | Where-Object { $_.id -eq $body.appId } | Select-Object -First 1
+        if (-not $app) { throw "That app isn't installed." }
+        $name = [string]$body.name
+        if (-not $name) { $name = $app.name }
+        if ($name.Length -gt 32) { $name = $name.Substring(0, 32) }
+        $tiles[$index] = [pscustomobject]@{
+            id = 'c' + [guid]::NewGuid().ToString('N').Substring(0, 8)
+            name = $name; icon = 'pc'; color = '#3A3A3C'
+            app = $app.name; appId = $app.id; open = ''; process = @()
+        }
+    }
+    $page.tiles = $tiles
+    Save-Config
+}
+
+# --------------------------------------------------------------- icons
+$script:IconCache = @{}
+
+function Get-TileIcon($tile) {
+    if ($script:IconCache.ContainsKey($tile.id)) { return $script:IconCache[$tile.id] }
+    $png = $null
+    $appId = Resolve-AppId $tile
+    try {
+        if ($appId) { $png = [GlassDeckNative]::ShellIconPng("shell:AppsFolder\$appId", 256) }
+    } catch { }
+    if (-not $png -and $tile.open -and $tile.open -match '\.exe$') {
+        try {
+            $exe = (Get-Command $tile.open -ErrorAction Stop).Source
+            $png = [GlassDeckNative]::ExeIconPng($exe)
+        } catch { }
+    }
+    $script:IconCache[$tile.id] = $png
+    $png
+}
+
+# ------------------------------------------------------------------ HTTP
+function Get-Mac {
+    try {
+        $idx = (Get-NetRoute -DestinationPrefix '0.0.0.0/0' | Sort-Object RouteMetric | Select-Object -First 1).ifIndex
+        (Get-NetAdapter -InterfaceIndex $idx).MacAddress -replace '-', ':'
+    } catch { '' }
+}
+
+function Send-Bytes($ctx, [int]$status, [byte[]]$bytes, [string]$type) {
+    $r = $ctx.Response
+    $r.StatusCode = $status
+    $r.ContentType = $type
+    $r.Headers['Access-Control-Allow-Origin'] = '*'
+    $r.Headers['Cache-Control'] = if ($type -like 'image/*') { 'max-age=86400' } else { 'no-store' }
+    $r.ContentLength64 = $bytes.Length
+    $r.OutputStream.Write($bytes, 0, $bytes.Length)
+    $r.OutputStream.Close()
+}
+
+function Send-Json($ctx, [int]$status, $obj) {
+    $json = ConvertTo-Json -InputObject $obj -Depth 20 -Compress
+    Send-Bytes $ctx $status ([Text.Encoding]::UTF8.GetBytes($json)) 'application/json; charset=utf-8'
+}
+
+function Read-Body($ctx) {
+    $reader = New-Object IO.StreamReader($ctx.Request.InputStream, [Text.Encoding]::UTF8)
+    $text = $reader.ReadToEnd()
+    if ($text) { $text | ConvertFrom-Json } else { $null }
+}
+
+$script:Failures = @{}
+
+function Test-Pin($ctx) {
+    $ip = $ctx.Request.RemoteEndPoint.Address.ToString()
+    $f = $script:Failures[$ip]
+    if ($f -and $f.count -ge 8 -and ((Get-Date) - $f.at).TotalSeconds -lt 60) { return $false }
+    $pin = $ctx.Request.Headers['X-Deck-Pin']
+    if (-not $pin) { $pin = $ctx.Request.QueryString['pin'] }
+    if ($pin -eq $script:Config.pin) { $script:Failures.Remove($ip); return $true }
+    if (-not $f) { $f = @{ count = 0; at = Get-Date } }
+    $f.count++; $f.at = Get-Date
+    $script:Failures[$ip] = $f
+    $false
+}
+
+function Get-Layout {
+    $c = $script:Config.controls
+    [ordered]@{
+        host     = $env:COMPUTERNAME
+        pages    = $script:Config.pages
+        monitors = @(Get-Monitors | Select-Object index, name, primary, width, height)
+        controls = [ordered]@{
+            fanProfiles = @(@($c.fanProfiles) | ForEach-Object { [ordered]@{ id = $_.id; name = $_.name } })
+            rgbPresets  = @($c.rgbPresets)
+        }
+    }
+}
+
+function Get-State {
+    $running = New-Object System.Collections.ArrayList
+    $procNames = @{}
+    Get-Process | ForEach-Object { $procNames[$_.ProcessName.ToLower()] = $true }
+    foreach ($page in $script:Config.pages) {
+        foreach ($t in $page.tiles) {
+            if (-not $t -or $t.widget) { continue }
+            foreach ($n in (Get-ProcessNames $t)) {
+                if ($procNames[$n.ToLower()]) { [void]$running.Add($t.id); break }
+            }
+        }
+    }
+    [ordered]@{
+        running    = @($running)
+        sensors    = Get-Sensors
+        fanProfile = $script:FanProfile
+        rgb        = $script:RgbColor
+    }
+}
+
+function Invoke-Request($ctx) {
+    $req = $ctx.Request
+    $path = $req.Url.AbsolutePath.TrimEnd('/')
+    $method = $req.HttpMethod
+
+    if ($method -eq 'OPTIONS') {
+        $r = $ctx.Response
+        $r.Headers['Access-Control-Allow-Origin'] = '*'
+        $r.Headers['Access-Control-Allow-Methods'] = 'GET, POST, PUT, OPTIONS'
+        $r.Headers['Access-Control-Allow-Headers'] = 'Content-Type, X-Deck-Pin'
+        $r.Headers['Access-Control-Allow-Private-Network'] = 'true'
+        $r.StatusCode = 204
+        $r.Close()
+        return
+    }
+
+    if ($path -eq '/hello') {
+        Send-Json $ctx 200 ([ordered]@{ app = 'GlassDeck'; version = $Version; host = $env:COMPUTERNAME; mac = (Get-Mac) })
+        return
+    }
+
+    if (-not (Test-Pin $ctx)) { Send-Json $ctx 401 @{ error = 'Wrong PIN.' }; return }
+
+    switch -Regex ("$method $path") {
+        '^GET /layout$'  { Send-Json $ctx 200 (Get-Layout); return }
+        '^GET /state$'   { Send-Json $ctx 200 (Get-State); return }
+        '^GET /apps$'    { Send-Json $ctx 200 @(Get-InstalledApps); return }
+        '^GET /monitors$' { Send-Json $ctx 200 @(Get-Monitors | Select-Object index, name, primary, width, height); return }
+        '^GET /icon$' {
+            $id = $req.QueryString['id']
+            $tile = if ($id) { Find-Tile $id } else { $null }
+            if (-not $tile -and $req.QueryString['app']) { $tile = [pscustomobject]@{ id = 'app:' + $req.QueryString['app']; appId = $req.QueryString['app'] } }
+            $png = if ($tile) { Get-TileIcon $tile } else { $null }
+            if ($png) { Send-Bytes $ctx 200 $png 'image/png' } else { Send-Json $ctx 404 @{ error = 'No icon.' } }
+            return
+        }
+        '^POST /action$' {
+            $b = Read-Body $ctx
+            $msg = Invoke-TileAction ([string]$b.id) ([string]$b.action) ([int]$b.monitor)
+            Send-Json $ctx 200 @{ ok = $true; message = $msg }; return
+        }
+        '^POST /control$' {
+            $b = Read-Body $ctx
+            $msg = Invoke-Control ([string]$b.type) ([string]$b.value)
+            Send-Json $ctx 200 @{ ok = $true; message = $msg }; return
+        }
+        '^GET /health$'  { Send-Json $ctx 200 (Get-Health); return }
+        '^POST /rename$' {
+            $b = Read-Body $ctx
+            Set-DeckName ([string]$b.id) ([string]$b.page) ([string]$b.name)
+            Send-Json $ctx 200 (Get-Layout); return
+        }
+        '^PUT /tile$' {
+            $b = Read-Body $ctx
+            Set-Tile ([string]$b.page) ([int]$b.index) $b.tile
+            Send-Json $ctx 200 (Get-Layout); return
+        }
+    }
+    Send-Json $ctx 404 @{ error = 'Not found.' }
+}
+
+# ------------------------------------------------------------------- main
+Read-Config
+
+if ($SelfTest) {
+    # Used by CI: everything but the listener.
+    $null = Get-Layout | ConvertTo-Json -Depth 20
+    $null = Get-State | ConvertTo-Json -Depth 20
+    Write-Output "SELFTEST OK: $(@(Get-InstalledApps).Count) apps, $(@(Get-Monitors).Count) display(s)"
+    return
+}
+
+$port = [int]$script:Config.port
+$listener = New-Object System.Net.HttpListener
+$listener.Prefixes.Add("http://+:$port/")
+try {
+    $listener.Start()
+} catch {
+    Write-Warning "Couldn't open port $port to the network. Run install.ps1 as administrator once."
+    $listener = New-Object System.Net.HttpListener
+    $listener.Prefixes.Add("http://localhost:$port/")
+    $listener.Start()
+}
+
+$ips = @(Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue |
+    Where-Object { $_.IPAddress -notlike '127.*' -and $_.IPAddress -notlike '169.254.*' } | ForEach-Object { $_.IPAddress })
+Write-Host ''
+Write-Host "  GlassDeck $Version is running on $env:COMPUTERNAME" -ForegroundColor Cyan
+Write-Host "  Address: $($ips -join ', ')  port $port"
+Write-Host "  PIN:     $($script:Config.pin)" -ForegroundColor Yellow
+Write-Host ''
+
+while ($listener.IsListening) {
+    $task = $listener.GetContextAsync()
+    while (-not $task.AsyncWaitHandle.WaitOne(500)) { }
+    $ctx = $task.GetAwaiter().GetResult()
+    try {
+        Invoke-Request $ctx
+    } catch {
+        try { Send-Json $ctx 400 @{ error = $_.Exception.Message } } catch { }
+    }
+}

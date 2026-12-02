@@ -4,57 +4,105 @@
   "controls": {
     "sensorsUrl": "http://127.0.0.1:8085/data.json",
     "fanProfiles": [
-      { "id": "quiet",    "name": "Quiet",    "exe": "C:\\Program Files (x86)\\FanControl\\FanControl.exe", "args": "-c \"Quiet.json\"" },
+      { "id": "quiet", "name": "Quiet", "exe": "C:\\Program Files (x86)\\FanControl\\FanControl.exe", "args": "-c \"Quiet.json\"" },
       { "id": "balanced", "name": "Balanced", "exe": "C:\\Program Files (x86)\\FanControl\\FanControl.exe", "args": "-c \"Balanced.json\"" },
-      { "id": "turbo",    "name": "Turbo",    "exe": "C:\\Program Files (x86)\\FanControl\\FanControl.exe", "args": "-c \"Turbo.json\"" }
+      { "id": "turbo", "name": "Turbo", "exe": "C:\\Program Files (x86)\\FanControl\\FanControl.exe", "args": "-c \"Turbo.json\"" }
     ],
-    "rgb": { "exe": "C:\\Program Files\\OpenRGB\\OpenRGB.exe", "args": "--client 127.0.0.1:6742 --mode static --color {hex}" },
-    "rgbPresets": ["FF375F", "FF9F0A", "FFD60A", "30D158", "64D2FF", "0A84FF", "BF5AF2", "FFFFFF"]
+    "rgb": {
+      "exe": "C:\\Program Files\\OpenRGB\\OpenRGB.exe",
+      "args": "--client 127.0.0.1:6742 --mode static --color {hex}"
+    },
+    "rgbPresets": [
+      "FF375F",
+      "FF9F0A",
+      "FFD60A",
+      "30D158",
+      "64D2FF",
+      "0A84FF",
+      "BF5AF2",
+      "FFFFFF"
+    ]
   },
   "pages": [
     {
-      "id": "media", "title": "Media", "kind": "apps",
+      "id": "media",
+      "title": "Media",
+      "kind": "apps",
       "tiles": [
-        { "id": "spotify",     "name": "Spotify",      "icon": "spotify",     "color": "#1ED760", "app": "Spotify",          "open": "spotify:",                          "process": ["Spotify"] },
-        { "id": "netflix",     "name": "Netflix",      "icon": "netflix",     "color": "#E50914", "app": "Netflix",          "open": "https://www.netflix.com/browse",    "process": [] },
-        { "id": "crunchyroll", "name": "Crunchyroll",  "icon": "crunchyroll", "color": "#FF5E00", "app": "Crunchyroll",      "open": "https://www.crunchyroll.com",       "process": [] },
-        { "id": "youtube",     "name": "YouTube",      "icon": "youtube",     "color": "#FF0000", "app": "YouTube",          "open": "https://www.youtube.com",           "process": [] },
-        { "id": "disney",      "name": "Disney+",      "icon": "glyph:D+",    "color": "#113CCF", "app": "Disney+",          "open": "https://www.disneyplus.com",        "process": [] },
-        { "id": "prime",       "name": "Prime Video",  "icon": "glyph:prime", "color": "#00A8E1", "app": "Prime Video",      "open": "https://www.primevideo.com",        "process": [] },
-        { "id": "twitch",      "name": "Twitch",       "icon": "twitch",      "color": "#9146FF", "app": "Twitch",           "open": "https://www.twitch.tv",             "process": [] },
-        { "id": "plex",        "name": "Plex",         "icon": "plex",        "color": "#1F1F1F", "app": "Plex",             "open": "https://app.plex.tv",               "process": ["Plex"] },
-        { "id": "applemusic",  "name": "Apple Music",  "icon": "applemusic",  "color": "#FA243C", "app": "Apple Music",      "open": "https://music.apple.com",           "process": ["AppleMusic"] },
-        { "id": "soundcloud",  "name": "SoundCloud",   "icon": "soundcloud",  "color": "#FF5500", "app": "SoundCloud",       "open": "https://soundcloud.com",            "process": [] },
-        { "id": "vlc",         "name": "VLC",          "icon": "pc",          "color": "#FF8800", "app": "VLC media player", "open": "",                                  "process": ["vlc"] },
-        { "id": "playback",    "name": "Playback",     "widget": "playback" }
+        {
+          "id": "spotify",
+          "name": "Spotify",
+          "icon": "spotify",
+          "color": "#1ED760",
+          "app": "Spotify",
+          "open": "spotify:",
+          "process": [
+            "Spotify"
+          ],
+          "android": "com.spotify.music"
+        },
+        { "id": "netflix", "name": "Netflix", "icon": "netflix", "color": "#E50914", "app": "Netflix", "open": "https://www.netflix.com/browse", "process": [], "android": "com.netflix.mediaclient" },
+        { "id": "crunchyroll", "name": "Crunchyroll", "icon": "crunchyroll", "color": "#FF5E00", "app": "Crunchyroll", "open": "https://www.crunchyroll.com", "process": [], "android": "com.crunchyroll.crunchyroid" },
+        { "id": "youtube", "name": "YouTube", "icon": "youtube", "color": "#FF0000", "app": "YouTube", "open": "https://www.youtube.com", "process": [], "android": "com.google.android.youtube" },
+        { "id": "disney", "name": "Disney+", "icon": "glyph:D+", "color": "#113CCF", "app": "Disney+", "open": "https://www.disneyplus.com", "process": [], "android": "com.disney.disneyplus" },
+        { "id": "prime", "name": "Prime Video", "icon": "glyph:prime", "color": "#00A8E1", "app": "Prime Video", "open": "https://www.primevideo.com", "process": [], "android": "com.amazon.avod.thirdpartyclient" },
+        { "id": "twitch", "name": "Twitch", "icon": "twitch", "color": "#9146FF", "app": "Twitch", "open": "https://www.twitch.tv", "process": [], "android": "tv.twitch.android.app" },
+        { "id": "plex", "name": "Plex", "icon": "plex", "color": "#1F1F1F", "app": "Plex", "open": "https://app.plex.tv", "process": ["Plex"], "android": "com.plexapp.android" },
+        { "id": "applemusic", "name": "Apple Music", "icon": "applemusic", "color": "#FA243C", "app": "Apple Music", "open": "https://music.apple.com", "process": ["AppleMusic"], "android": "com.apple.android.music" },
+        { "id": "soundcloud", "name": "SoundCloud", "icon": "soundcloud", "color": "#FF5500", "app": "SoundCloud", "open": "https://soundcloud.com", "process": [], "android": "com.soundcloud.android" },
+        { "id": "vlc", "name": "VLC", "icon": "pc", "color": "#FF8800", "app": "VLC media player", "open": "", "process": ["vlc"], "android": "org.videolan.vlc" },
+        { "id": "playback", "name": "Playback", "widget": "playback" }
       ]
     },
     {
-      "id": "control", "title": "Control Centre", "kind": "control",
+      "id": "control",
+      "title": "Control Centre",
+      "kind": "control",
       "tiles": [
-        { "id": "cputemp", "widget": "gauge", "metric": "cpuTemp", "name": "CPU",  "unit": "°", "min": 30, "max": 95 },
-        { "id": "gputemp", "widget": "gauge", "metric": "gpuTemp", "name": "GPU",  "unit": "°", "min": 30, "max": 90 },
+        {
+          "id": "cputemp",
+          "widget": "gauge",
+          "metric": "cpuTemp",
+          "name": "CPU",
+          "unit": "°",
+          "min": 30,
+          "max": 95
+        },
+        { "id": "gputemp", "widget": "gauge", "metric": "gpuTemp", "name": "GPU", "unit": "°", "min": 30, "max": 90 },
         { "id": "cpuload", "widget": "gauge", "metric": "cpuLoad", "name": "CPU load", "unit": "%", "min": 0, "max": 100 },
-        { "id": "gpuload", "widget": "gauge", "metric": "gpuLoad", "name": "GPU load", "unit": "%", "min": 0, "max": 100 },
-        { "id": "fans",    "widget": "fans",     "span": 2 },
-        { "id": "fanmode", "widget": "fanmode",  "span": 2 },
-        { "id": "rgb",     "widget": "rgb",      "span": 2 },
-        { "id": "sound",   "widget": "playback" },
-        { "id": "power",   "widget": "power" }
+        { "id": "health", "widget": "health", "name": "SYS HEALTH" },
+        { "id": "fans", "widget": "fans", "span": 2, "name": "Fans" },
+        { "id": "fanmode", "widget": "fanmode", "span": 2, "name": "Fan mode" },
+        { "id": "rgb", "widget": "rgb", "span": 2, "name": "Lighting" },
+        { "id": "sound", "widget": "playback", "name": "Sound" },
+        { "id": "power", "widget": "power", "name": "Power" }
       ]
     },
     {
-      "id": "custom", "title": "My Apps", "kind": "apps",
+      "id": "custom",
+      "title": "My Apps",
+      "kind": "apps",
       "tiles": [
-        { "id": "steam",    "name": "Steam",        "icon": "steam",        "color": "#1B2838", "app": "Steam",                   "open": "steam://open/main", "process": ["steam"] },
-        { "id": "chrome",   "name": "Chrome",       "icon": "googlechrome", "color": "#FFFFFF", "app": "Google Chrome",           "open": "chrome.exe",        "process": ["chrome"] },
-        { "id": "discord",  "name": "Discord",      "icon": "discord",      "color": "#5865F2", "app": "Discord",                 "open": "discord:",          "process": ["Discord"] },
-        { "id": "epic",     "name": "Epic Games",   "icon": "epicgames",    "color": "#2A2A2A", "app": "Epic Games Launcher",     "open": "com.epicgames.launcher:", "process": ["EpicGamesLauncher"] },
-        { "id": "gcc",      "name": "Control Center", "icon": "pc",         "color": "#F47920", "app": "GIGABYTE Control Center", "open": "",                  "process": ["GCC"] },
-        { "id": "obs",      "name": "OBS",          "icon": "obsstudio",    "color": "#302E31", "app": "OBS Studio",              "open": "",                  "process": ["obs64"] },
-        { "id": "explorer", "name": "Files",        "icon": "glyph:files",  "color": "#FFB800", "app": "",                        "open": "explorer.exe",      "process": [] },
-        { "id": "taskmgr",  "name": "Task Manager", "icon": "glyph:task",   "color": "#2D7D9A", "app": "",                        "open": "taskmgr.exe",       "process": ["Taskmgr"] },
-        { "id": "settings", "name": "Settings",     "icon": "glyph:gear",   "color": "#636366", "app": "",                        "open": "ms-settings:",      "process": ["SystemSettings"] },
+        {
+          "id": "steam",
+          "name": "Steam",
+          "icon": "steam",
+          "color": "#1B2838",
+          "app": "Steam",
+          "open": "steam://open/main",
+          "process": [
+            "steam"
+          ],
+          "android": "com.valvesoftware.android.steam.community"
+        },
+        { "id": "chrome", "name": "Chrome", "icon": "googlechrome", "color": "#FFFFFF", "app": "Google Chrome", "open": "chrome.exe", "process": ["chrome"], "android": "com.android.chrome" },
+        { "id": "discord", "name": "Discord", "icon": "discord", "color": "#5865F2", "app": "Discord", "open": "discord:", "process": ["Discord"], "android": "com.discord" },
+        { "id": "epic", "name": "Epic Games", "icon": "epicgames", "color": "#2A2A2A", "app": "Epic Games Launcher", "open": "com.epicgames.launcher:", "process": ["EpicGamesLauncher"], "android": "com.epicgames.portal" },
+        { "id": "gcc", "name": "Control Center", "icon": "pc", "color": "#F47920", "app": "GIGABYTE Control Center", "open": "", "process": ["GCC"] },
+        { "id": "obs", "name": "OBS", "icon": "obsstudio", "color": "#302E31", "app": "OBS Studio", "open": "", "process": ["obs64"] },
+        { "id": "explorer", "name": "Files", "icon": "glyph:files", "color": "#FFB800", "app": "", "open": "explorer.exe", "process": [] },
+        { "id": "taskmgr", "name": "Task Manager", "icon": "glyph:task", "color": "#2D7D9A", "app": "", "open": "taskmgr.exe", "process": ["Taskmgr"] },
+        { "id": "settings", "name": "Settings", "icon": "glyph:gear", "color": "#636366", "app": "", "open": "ms-settings:", "process": ["SystemSettings"] },
         null,
         null,
         null
