@@ -3,7 +3,7 @@
    normal browser for development. */
 'use strict';
 
-const VERSION = '0.1.0';
+const VERSION = '0.2.0';
 const DEFAULT_PORT = 8787;
 const BUNDLED = new Set(Object.keys(window.ICONS || {}));
 const N = window.Native || null;
@@ -28,7 +28,9 @@ const S = {
   online: false,
   fails: 0,
   page: store.get('page', 0),
-  prefs: Object.assign({ wall: 'aether', animate: true, dimMin: 5, tablet: {} }, store.get('prefs', {})),
+  prefs: Object.assign({ animate: true, dimMin: 5, lastDim: 5, tablet: {}, haptics: true, homeOnStart: false, clockTemps: true, spin: true, toolsOpen: true },
+    store.get('prefs', {})),
+  netHist: [],
 };
 const savePrefs = () => store.set('prefs', S.prefs);
 
@@ -58,6 +60,9 @@ const SVG = {
   heart: '<svg viewBox="0 0 24 24"><path d="M3.5 12h4l2-5 4 10 2-5h5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   files: '<svg viewBox="0 0 24 24"><path d="M10 4H4a2 2 0 0 0-2 2v12c0 1.1.9 2 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-8z"/></svg>',
   task: '<svg viewBox="0 0 24 24"><path d="M3 13h2v7H3zm4-4h2v11H7zm4-5h2v16h-2zm4 8h2v8h-2zm4-3h2v11h-2z"/></svg>',
+  home: '<svg viewBox="0 0 24 24"><path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"/></svg>',
+  tools: '<svg viewBox="0 0 24 24"><path d="M4 6h10v2H4zm0 5h16v2H4zm0 5h7v2H4zm13-11h3v4h-3zm-4 10h3v4h-3z"/></svg>',
+  down: '<svg viewBox="0 0 24 24"><path d="M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6z"/></svg>',
   gear: '<svg viewBox="0 0 24 24"><path d="M19.43 12.98a7.8 7.8 0 0 0 0-1.96l2.11-1.65a.5.5 0 0 0 .12-.64l-2-3.46a.5.5 0 0 0-.61-.22l-2.49 1a7.3 7.3 0 0 0-1.69-.98l-.38-2.65A.49.49 0 0 0 14 2h-4c-.25 0-.46.18-.49.42l-.38 2.65c-.61.25-1.17.59-1.69.98l-2.49-1a.5.5 0 0 0-.61.22l-2 3.46a.49.49 0 0 0 .12.64l2.11 1.65a7.9 7.9 0 0 0 0 1.96l-2.11 1.65a.5.5 0 0 0-.12.64l2 3.46c.12.22.39.3.61.22l2.49-1c.52.4 1.08.73 1.69.98l.38 2.65c.03.24.24.42.49.42h4c.25 0 .46-.18.49-.42l.38-2.65c.61-.25 1.17-.59 1.69-.98l2.49 1c.23.09.49 0 .61-.22l2-3.46a.5.5 0 0 0-.12-.64zM12 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z"/></svg>',
 };
 
@@ -130,6 +135,7 @@ async function api(path, opts = {}) {
 
 // ------------------------------------------------------------- feedback
 function haptic(ms) {
+  if (S.prefs.haptics === false) return;
   try { if (N && N.vibrate) N.vibrate(ms); else if (navigator.vibrate) navigator.vibrate(ms); } catch (e) { /* no haptics */ }
 }
 
@@ -197,52 +203,101 @@ function attachPress(el, { tap, long, scale = true }) {
 }
 
 // --------------------------------------------------------------- render
-function pagesOf() { return (S.layout && S.layout.pages) || []; }
+// Home (the control page) comes first, in the sidebar and in the pager.
+function pagesOf() {
+  const ps = (S.layout && S.layout.pages) || [];
+  return ps.filter((p) => p.kind === 'control').concat(ps.filter((p) => p.kind !== 'control'));
+}
+// Older configs call Home "Control Centre"; a name he picked himself is kept.
+function pageTitle(p) {
+  return p.kind === 'control' && /^control cent(re|er)$/i.test(p.title || '') ? 'Home' : p.title;
+}
 
 function render() {
   const pager = $('#pager');
-  const tabs = $('#tabs');
   pager.innerHTML = '';
-  tabs.innerHTML = '';
-  pagesOf().forEach((page, pi) => {
+  const pages = pagesOf();
+  pages.forEach((page) => {
     const sec = document.createElement('section');
     sec.className = 'page';
     sec.dataset.page = page.id;
     sec.dataset.kind = page.kind;
     if (page.kind === 'displays') buildDisplays(sec);
+    else if (page.kind === 'control') buildDashboard(sec, page);
     else {
       const tiles = (page.tiles || []).slice();
       if (page.kind === 'apps') while (tiles.length < 12) tiles.push(null);
       tiles.forEach((tile, i) => sec.appendChild(makeTile(page, tile, i)));
     }
     pager.appendChild(sec);
-    tabs.appendChild(makeTab(page, pi));
   });
-  requestAnimationFrame(() => goPage(Math.min(S.page, pagesOf().length - 1), false));
+  buildNav(pages);
+  requestAnimationFrame(() => goPage(Math.max(0, Math.min(S.page, pages.length - 1)), false));
   updateLive();
 }
 
-// One tab in the top bar per page: tap to go there, hold to rename it.
+// --------------------------------------------------------------- sidebar
 const TAB_ICON = {
   media: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm-2 14.5v-9l6 4.5-6 4.5Z',
   control: 'M3 13h8V3H3v10Zm0 8h8v-6H3v6Zm10 0h8V11h-8v10Zm0-18v6h8V3h-8Z',
   displays: 'M21 2H3a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h7v2H8v2h8v-2h-2v-2h7a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2Zm0 14H3V4h18v12Z',
   apps: 'M3 3v8h8V3H3Zm6 6H5V5h4v4Zm-6 4v8h8v-8H3Zm6 6H5v-4h4v4Zm4-16v8h8V3h-8Zm6 6h-4V5h4v4Zm-6 4v8h8v-8h-8Zm6 6h-4v-4h4v4Z',
 };
-function makeTab(page, pi) {
+const narrow = () => window.matchMedia('(orientation: portrait), (max-width: 900px)').matches;
+
+function buildNav(pages) {
+  const nav = $('#tabs');
+  nav.innerHTML = '';
+  pages.forEach((page, pi) => {
+    nav.appendChild(navItem(page, pi, page.kind === 'control'));
+    if (pi === 0) nav.insertAdjacentHTML('beforeend', '<div class="sec">Main</div>');
+  });
+  const tools = [
+    ['SYS HEALTH', 'heart', () => openHealth('perf')],
+    ['Processes', 'task', () => openHealth('procs')],
+    ['Fan curves', 'fan', () => curveSheet()],
+    ['Settings', 'gear', () => settingsSheet(false)],
+  ];
+  const g = document.createElement('button');
+  g.type = 'button';
+  g.className = 'ni grp' + (S.prefs.toolsOpen ? '' : ' closed');
+  g.innerHTML = `${SVG.tools}<span>Tools</span><svg class="chev" viewBox="0 0 24 24"><path d="M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6z"/></svg>`;
+  g.addEventListener('click', () => {
+    haptic(6);
+    if (narrow()) { openMenu(g, '<div><b>Tools</b></div>', tools.map(([label, icon, action]) => ({ label, icon, action }))); return; }
+    S.prefs.toolsOpen = !S.prefs.toolsOpen; savePrefs();
+    g.classList.toggle('closed', !S.prefs.toolsOpen);
+  });
+  const sub = document.createElement('div');
+  sub.className = 'sub';
+  for (const [label, , action] of tools) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = label;
+    b.addEventListener('click', () => { haptic(6); action(); });
+    sub.appendChild(b);
+  }
+  nav.append(g, sub);
+}
+
+// One sidebar item per page: tap to go there, hold to rename it.
+function navItem(page, pi, home) {
   const b = document.createElement('button');
   b.type = 'button';
+  b.className = 'ni' + (home ? ' home' : '');
+  b.dataset.pi = pi;
   b.setAttribute('role', 'tab');
   const d = TAB_ICON[page.id] || TAB_ICON[page.kind] || TAB_ICON.apps;
-  b.innerHTML = `<svg viewBox="0 0 24 24"><path d="${d}"/></svg><span>${esc(page.title)}</span>`;
+  b.innerHTML = (home ? `<span class="av">${SVG.home}</span>` : `<svg viewBox="0 0 24 24"><path d="${d}"/></svg>`) + `<span>${esc(pageTitle(page))}</span>`;
   attachPress(b, {
     tap: () => { haptic(6); goPage(pi); },
-    long: () => renameSheet(page.title, (name) => ({ page: page.id, name })),
+    long: () => renameSheet(pageTitle(page), (name) => ({ page: page.id, name })),
     scale: false,
   });
   return b;
 }
 
+// ------------------------------------------------------------- app tiles
 function makeTile(page, tile, index) {
   const el = document.createElement('div');
   if (!tile) {
@@ -251,96 +306,169 @@ function makeTile(page, tile, index) {
     attachPress(el, { tap: () => pickApp(page, index) });
     return el;
   }
-  el.className = 'tile glass' + (tile.span === 2 ? ' span2' : '');
+  el.className = 'tile' + (tile.span === 2 ? ' span2' : '');
   el.dataset.id = tile.id;
-  if (tile.widget) {
-    el.classList.add('widget', 'w-' + tile.widget);
-    buildWidget(el, tile);
-    attachPress(el, {
-      tap: tile.widget === 'health' ? () => openHealth() : null,
-      long: () => widgetMenu(el, tile),
-      scale: tile.widget === 'health' || tile.widget === 'gauge',
-    });
-    return el;
-  }
-  el.innerHTML = `${iconHTML(tile)}<span class="label">${esc(tile.name)}</span><span class="run"><i></i>Running</span>`;
+  const idle = hasProcess(tile) ? 'Not running' : 'Opens in the browser';
+  el.innerHTML = `${iconHTML(tile)}<span class="go">${SVG.chevron}</span>
+    <div class="t-meta"><span class="label">${esc(tile.name)}</span><span class="tstat"><i></i><em class="on">Running</em><em class="off">${idle}</em></span></div>`;
   attachPress(el, { tap: () => tapApp(tile), long: () => appMenu(el, page, tile, index) });
   return el;
 }
 
+// -------------------------------------------------------------- dashboard
+// Home is laid out by what each tile is, not where it sits in the PC's
+// config, so older configs still get the full dashboard.
 function gaugeSVG() {
   return '<svg viewBox="0 0 100 100"><circle class="track" cx="50" cy="50" r="42"/><circle class="bar" cx="50" cy="50" r="42"/></svg>';
 }
 
-function buildWidget(el, t) {
-  const name = esc(t.name || '');
-  switch (t.widget) {
-    case 'gauge':
-      el.innerHTML = `<div class="gauge">${gaugeSVG()}<div class="val">--</div></div><div class="gauge-name">${name}</div>`;
-      break;
-    case 'health':
-      el.classList.add('health');
-      el.innerHTML = `<div class="w-head"><span class="hname">${SVG.heart.replace('<svg', '<svg width="18" height="18"')}<b>${name}</b></span><span class="up"></span></div>
-        <div class="status"><i></i><span class="st">Checking…</span></div>
-        <div class="mini">
-          <span><em>RAM</em><b class="ram">--</b></span><span><em>Ping</em><b class="ping">--</b></span>
-          <span><em>↓</em><b class="down">--</b></span><span><em>↑</em><b class="upr">--</b></span></div>`;
-      break;
-    case 'fans':
-      el.innerHTML = `<div class="w-head"><span>${name}</span><span class="sub"></span></div><div class="fans-list"><div class="hint">Waiting for sensors…</div></div>`;
-      break;
-    case 'fanmode': {
-      const profiles = (S.layout.controls && S.layout.controls.fanProfiles) || [];
-      el.innerHTML = `<div class="w-head"><span>${name}</span><span class="sub"></span></div>
-        <div class="fanrow"></div>
-        <div class="seg">${profiles.map((p) => `<button data-p="${esc(p.id)}">${esc(p.name)}</button>`).join('')}</div>`;
-      el.querySelectorAll('.seg button').forEach((b) => attachPress(b, { scale: false, tap: () => {
-        el.querySelectorAll('.seg button').forEach((x) => x.classList.toggle('on', x === b));
-        control('fan', b.dataset.p);
-      } }));
-      break;
+// Background art, drawn once: a twisted ribbon of fine lines, and a wave of dots.
+const ART = {};
+function art(kind) {
+  if (ART[kind]) return ART[kind];
+  const W = 720, H = 440;
+  const c = document.createElement('canvas');
+  c.width = W; c.height = H;
+  const g = c.getContext('2d');
+  if (kind === 'lines' || kind === 'mesh') {
+    const n = kind === 'lines' ? 72 : 46;
+    g.lineWidth = kind === 'lines' ? 1 : 1.2;
+    for (let i = 0; i < n; i++) {
+      const k = i / (n - 1);
+      g.strokeStyle = `rgba(${175 + 35 * k | 0}, ${135 + 25 * k | 0}, 235, ${(0.04 + 0.16 * Math.sin(Math.PI * k)).toFixed(3)})`;
+      g.beginPath();
+      for (let x = -20; x <= W + 20; x += 6) {
+        const u = x / W;
+        const twist = kind === 'lines' ? Math.cos(u * Math.PI * 2.1 + 0.5) : Math.sin(u * Math.PI * 1.3 + 1.2);
+        const y = H * 0.52 + Math.sin(u * Math.PI * 1.5 + 0.3) * H * 0.2 + (k - 0.5) * H * 0.55 * twist;
+        if (x === -20) g.moveTo(x, y); else g.lineTo(x, y);
+      }
+      g.stroke();
     }
-    case 'rgb':
-      el.innerHTML = `<div class="w-head"><span>${name}</span></div>
-        <div class="rgbbox">
-          <div class="wheel" aria-label="Colour wheel"><i class="thumb"></i></div>
-          <div class="rgbside">
-            <div class="hexrow"><span class="prev"></span><input class="hexin" type="text" maxlength="7" spellcheck="false" autocomplete="off" autocapitalize="characters" aria-label="Hex colour"></div>
-            <div class="rgbkeys"><button class="key setb" type="button">Set</button><button class="key offb" type="button">Off</button></div>
-          </div>
-        </div>`;
-      buildWheel(el);
-      break;
-    case 'aio': {
-      const modes = (S.layout.controls && S.layout.controls.pumpModes) || [];
-      el.innerHTML = `<div class="w-head"><span>${name}</span><span class="sub"></span></div>
-        <div class="aiostats">
-          <span><b class="a-rpm">--</b><em>Pump rpm</em></span>
-          <span><b class="a-liq">--</b><em>Coolant</em></span>
-          <span><b class="a-pct">--</b><em>Pump speed</em></span>
-        </div>
-        <div class="seg">${modes.map((m) => `<button data-m="${esc(m.id)}">${esc(m.name)}</button>`).join('')}</div>`;
-      el.querySelectorAll('.seg button').forEach((b) => attachPress(b, { scale: false, tap: () => {
-        el.querySelectorAll('.seg button').forEach((x) => x.classList.toggle('on', x === b));
-        control('pump', b.dataset.m);
-      } }));
-      break;
+  } else {
+    for (let x = 4; x < W; x += 9) {
+      for (let y = 4; y < H; y += 9) {
+        const crest = H * (0.58 + 0.24 * Math.sin((x / W) * Math.PI * 1.7 + 0.9));
+        const d = (y - crest) / (H * 0.2);
+        const a = Math.exp(-d * d) * (0.1 + 0.55 * (x / W));
+        if (a < 0.03) continue;
+        g.fillStyle = `rgba(${140 + (x / W) * 70 | 0}, 150, 255, ${a.toFixed(3)})`;
+        g.beginPath(); g.arc(x, y, 1.4, 0, Math.PI * 2); g.fill();
+      }
     }
-    case 'playback':
-      el.innerHTML = `<div class="w-head"><span>${name}</span></div><div class="keys">
-        ${['prev', 'playpause', 'next', 'voldown', 'mute', 'volup'].map((k) => `<button class="key" data-k="${k}" aria-label="${k}">${SVG[k === 'playpause' ? 'play' : k]}</button>`).join('')}</div>`;
-      el.querySelectorAll('.key').forEach((b) => attachPress(b, { scale: false, tap: () => control('media', b.dataset.k, true) }));
-      break;
-    case 'power':
-      el.innerHTML = `<div class="w-head"><span>${name}</span></div><div class="keys" style="grid-template-columns:1fr 1fr">
-        <button class="key" data-p="lock" aria-label="Lock">${SVG.lock}</button>
-        <button class="key" data-p="sleep" aria-label="Sleep">${SVG.sleep}</button></div>
-        <div class="hint">Hold for restart / shut down</div>`;
-      el.querySelectorAll('.key').forEach((b) => attachPress(b, { scale: false, tap: () => power(b.dataset.p) }));
-      break;
-    default:
-      el.innerHTML = `<span class="label">${name}</span>`;
   }
+  ART[kind] = c.toDataURL();
+  return ART[kind];
+}
+
+function dcard(area, cls, html, tile, artKind) {
+  const el = document.createElement('div');
+  el.className = `card ${cls}`;
+  el.dataset.area = area;
+  el.style.gridArea = area;
+  el.innerHTML = (artKind ? '<div class="art"></div>' : '') + html;
+  if (artKind) el.querySelector('.art').style.backgroundImage = `url(${art(artKind)})`;
+  if (tile) el._tile = tile;
+  return el;
+}
+
+const PREF_ROWS = [
+  ['General', [['haptics', 'Haptic feedback'], ['homeOnStart', 'Open Home when GlassDeck starts'], ['animate', 'Moving background']]],
+  ['Clock and motion', [['clockTemps', 'Temperatures on the clock'], ['spin', 'Spinning fan icons']]],
+];
+
+function buildDashboard(sec, page) {
+  sec.classList.add('dash');
+  const tiles = (page.tiles || []).filter(Boolean);
+  const pick = (test, dflt) => tiles.find(test) || Object.assign({ virtual: true }, dflt);
+  const T = {
+    wel: pick((t) => t.widget === 'health', { id: 'health', widget: 'health', name: 'SYS HEALTH' }),
+    cpu: pick((t) => t.widget === 'gauge' && t.metric === 'cpuTemp', { widget: 'gauge', name: 'Processor' }),
+    gpu: pick((t) => t.widget === 'gauge' && t.metric === 'gpuTemp', { widget: 'gauge', name: 'Video Card' }),
+    fan: pick((t) => t.widget === 'fanmode' || t.widget === 'fans', { widget: 'fanmode', name: 'Fans' }),
+    aio: pick((t) => t.widget === 'aio', { widget: 'aio', name: 'AIO' }),
+    rgb: pick((t) => t.widget === 'rgb', { widget: 'rgb', name: 'Lighting' }),
+    snd: pick((t) => t.widget === 'playback', { widget: 'playback', name: 'Sound' }),
+  };
+  T.fan.widget = 'fanmode';
+  const nice = (t, old, fresh) => (t.name && t.name !== old ? t.name : fresh);
+  const hold = (el, tile) => (tile ? () => widgetMenu(el, tile) : null);
+  const add = (el, tap, tile) => { attachPress(el, { tap, long: hold(el, tile), scale: !!tap }); sec.appendChild(el); return el; };
+  const health = () => openHealth('perf');
+
+  add(dcard('wel', 'welcome', `<div class="w-top"><small>Welcome back</small><h2 data-pc>${esc(pcLabel())}</h2></div>
+    <ul class="checks">${[['temp', 'Temperatures'], ['health', 'Health'], ['cool', 'Cooling'], ['net', 'Network']]
+      .map(([k, n]) => `<li data-k="${k}"><i></i><div><b>${n}</b><span>Waiting for the PC</span></div></li>`).join('')}</ul>
+    <span class="pill-btn">${esc(T.wel.name || 'SYS HEALTH')}${SVG.chevron}</span>`, T.wel, 'lines'), health, T.wel);
+
+  const stat = (area, title, ring, extra = '') => dcard(area, 'stat', `<div class="c-top"><div class="c-head"><b class="c-title">${esc(title)}</b>
+      <span class="c-sub" data-sub>&nbsp;</span><span class="status" data-st><i></i><em>Waiting</em></span></div>
+      ${ring ? `<div class="ring">${gaugeSVG()}<div class="rv"><b data-rv>--</b><small>${ring}</small></div></div>` : ''}</div>
+    ${extra}<div class="util"><span data-ul>Utilisation</span><b data-uv>--</b></div><div class="ubar"><i data-ub></i></div>
+    <span class="c-more">${SVG.chevron}</span>`);
+  add(stat('cpu', nice(T.cpu, 'CPU', 'Processor'), 'Celsius'), health, T.cpu);
+  add(stat('gpu', nice(T.gpu, 'GPU', 'Video Card'), 'Celsius'), health, T.gpu);
+  add(stat('ram', 'RAM', null), health);
+  add(stat('sto', 'Storage', null), health);
+
+  const net = dcard('net', 'stat net', `<div class="c-head"><b class="c-title">Network</b><span class="c-sub" data-sub>&nbsp;</span>
+      <span class="status" data-st><i></i><em>Waiting</em></span></div>
+    <div class="rates"><span>↑ <b data-up>--</b></span><span>↓ <b data-down>--</b></span></div>
+    <svg class="spark" viewBox="0 0 300 80" preserveAspectRatio="none" aria-hidden="true">
+      <defs><linearGradient id="netFill" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#9d6cf5" stop-opacity=".55"/><stop offset="1" stop-color="#9d6cf5" stop-opacity="0"/></linearGradient></defs>
+      <path class="fill" d=""/><path class="line" d=""/></svg>
+    <span class="c-more">${SVG.chevron}</span>`);
+  add(net, health);
+
+  // Fans: live speeds, the mode buttons, and the curve editor one tap away
+  const profiles = (S.layout.controls && S.layout.controls.fanProfiles) || [];
+  const fan = dcard('fan', 'ctl w-fanmode', `<div class="c-row"><div class="c-head"><b class="c-title">${esc(T.fan.name)}</b><span class="c-sub" data-sub>&nbsp;</span></div>
+      ${profiles.some((p) => p.points) ? `<button class="pill-btn" data-curves type="button">Curves${SVG.chevron}</button>` : ''}</div>
+    <div class="fanrow"><div class="hint">Waiting for sensors…</div></div>
+    <div class="seg">${profiles.map((p) => `<button data-p="${esc(p.id)}">${esc(p.name)}</button>`).join('')}</div>`, null, 'dots');
+  fan.querySelectorAll('.seg button').forEach((b) => attachPress(b, { scale: false, tap: () => {
+    fan.querySelectorAll('.seg button').forEach((x) => x.classList.toggle('on', x === b));
+    control('fan', b.dataset.p);
+  } }));
+  const cv = fan.querySelector('[data-curves]');
+  if (cv) attachPress(cv, { scale: false, tap: () => curveSheet() });
+  add(fan, null, T.fan);
+
+  const modes = (S.layout.controls && S.layout.controls.pumpModes) || [];
+  const aio = dcard('aio', 'ctl w-aio', `<div class="c-row"><div class="c-head"><b class="c-title">${esc(T.aio.name)}</b><span class="c-sub" data-sub>&nbsp;</span></div>
+      <button class="pill-btn" data-pump type="button">Pump${SVG.chevron}</button></div>
+    <div class="aiostats"><span><b class="a-rpm">--</b><em>Pump rpm</em></span><span><b class="a-liq">--</b><em>Coolant</em></span><span><b class="a-pct">--</b><em>Pump speed</em></span></div>
+    <div class="seg">${modes.map((m) => `<button data-m="${esc(m.id)}">${esc(m.name)}</button>`).join('')}</div>`, null, 'mesh');
+  aio.querySelectorAll('.seg button').forEach((b) => attachPress(b, { scale: false, tap: () => {
+    aio.querySelectorAll('.seg button').forEach((x) => x.classList.toggle('on', x === b));
+    control('pump', b.dataset.m);
+  } }));
+  attachPress(aio.querySelector('[data-pump]'), { scale: false, tap: () => openMenu(aio, '<div><b>Which header is the pump?</b></div>', pumpHeaderItems()) });
+  if (!modes.length) aio.querySelector('.seg').hidden = true;
+  add(aio, null, T.aio);
+
+  const rgb = dcard('rgb', 'ctl', `<div class="c-head"><b class="c-title">${esc(T.rgb.name)}</b></div>
+    <div class="rgbbox">
+      <div class="wheel" aria-label="Colour wheel"><i class="thumb"></i></div>
+      <div class="rgbside">
+        <div class="hexrow"><span class="prev"></span><input class="hexin" type="text" maxlength="7" spellcheck="false" autocomplete="off" autocapitalize="characters" aria-label="Hex colour"></div>
+        <div class="rgbkeys"><button class="key setb" type="button">Set</button><button class="key offb" type="button">Off</button></div>
+      </div>
+    </div>`, null, 'dots');
+  buildWheel(rgb);
+  add(rgb, null, T.rgb);
+
+  const snd = dcard('snd', 'ctl', `<div class="c-head"><b class="c-title">${esc(T.snd.name)}</b><span class="c-sub">Media keys on the PC</span></div>
+    <div class="keys">${['prev', 'playpause', 'next', 'voldown', 'mute', 'volup'].map((k) => `<button class="key" data-k="${k}" aria-label="${k}">${SVG[k === 'playpause' ? 'play' : k]}</button>`).join('')}</div>`, null, 'dots');
+  snd.querySelectorAll('.key').forEach((b) => attachPress(b, { scale: false, tap: () => control('media', b.dataset.k, true) }));
+  add(snd, null, T.snd);
+
+  const set = dcard('set', 'prefs', `<b class="c-title">Tablet settings</b><div class="rows">${PREF_ROWS.map(([title, rows]) => `<div class="sec">${title}</div>
+    ${rows.map(([k, n]) => `<label class="row"><span>${n}</span><input type="checkbox" class="tg" data-pref="${k}"></label>`).join('')}`).join('')}</div>
+    <button class="all" type="button">All settings${SVG.chevron}</button>`);
+  wirePrefs(set);
+  set.querySelector('.all').addEventListener('click', () => settingsSheet(false));
+  sec.appendChild(set);
 }
 
 // ------------------------------------------------------- colour wheel
@@ -422,21 +550,24 @@ function setRgb(el, hex) {
   control('rgb', hex, true);
 }
 
+const PAGE_GAP = 14; // matches .pager's gap in app.css
 function goPage(i, smooth = true) {
   const pager = $('#pager');
   if (i < 0 || !pager.children[i]) return;
-  pager.scrollTo({ left: i * pager.clientWidth, behavior: smooth ? 'smooth' : 'auto' });
+  pager.scrollTo({ left: i * (pager.clientWidth + PAGE_GAP), behavior: smooth ? 'smooth' : 'auto' });
   setPage(i);
 }
 
 function setPage(i) {
   S.page = i;
   store.set('page', i);
-  [...$('#tabs').children].forEach((d, k) => {
-    d.classList.toggle('on', k === i);
-    d.setAttribute('aria-selected', k === i ? 'true' : 'false');
+  document.querySelectorAll('#tabs .ni[data-pi]').forEach((d) => {
+    const on = +d.dataset.pi === i;
+    d.classList.toggle('on', on);
+    d.setAttribute('aria-selected', on ? 'true' : 'false');
   });
   const p = pagesOf()[i];
+  $('#pageTitle').textContent = p ? pageTitle(p) : 'GlassDeck';
   if (p && p.kind === 'displays') refreshWindows();
 }
 
@@ -444,73 +575,190 @@ function pcLabel() { return S.prefs.pcLabel || S.pcName || 'PC'; }
 
 // ----------------------------------------------------------- live data
 function gaugeColor(frac) {
-  // blurple while relaxed, amber when busy, red when it's working hard
+  // white while relaxed, amber when busy, red when it's working hard
   const f = Math.max(0, Math.min(1, frac));
-  return f < 0.6 ? '#8c95ff' : f < 0.8 ? '#ffb689' : '#ff6b6b';
-}
-
-function setGauge(el, value, t) {
-  const v = el.querySelector('.val');
-  const bar = el.querySelector('.bar');
-  const track = el.querySelector('.track');
-  const C = 2 * Math.PI * 42, arc = C * 0.75;
-  track.style.strokeDasharray = `${arc} ${C}`;
-  if (value == null) { v.innerHTML = '--'; bar.style.strokeDasharray = `0 ${C}`; return; }
-  const frac = (value - (t.min || 0)) / ((t.max || 100) - (t.min || 0));
-  bar.style.strokeDasharray = `${Math.max(0.001, Math.min(1, frac)) * arc} ${C}`;
-  el.style.setProperty('--g', gaugeColor(frac));
-  v.innerHTML = `<span>${Math.round(value)}<small>${esc(t.unit || '')}</small></span>`;
+  return f < 0.8 ? '#ececee' : f < 0.92 ? '#f5a524' : '#ef4444';
 }
 
 const fmtMbps = (m) => (m == null ? '--' : m >= 100 ? `${Math.round(m)} Mb/s` : m >= 1 ? `${m.toFixed(1)} Mb/s` : `${Math.round(m * 1000)} kb/s`);
+const fmtUp = (h) => (h == null ? '' : h < 48 ? `${Math.round(h)} h` : `${Math.round(h / 24)} days`);
+const pct = (f) => `${Math.round(f * 100)}%`;
+// "AMD Ryzen 7 7800X3D 8-Core Processor" -> "AMD Ryzen 7 7800X3D"
+const chip = (n) => String(n || '').replace(/\((R|TM)\)/gi, '').replace(/\s+\d+-Core Processor/i, '').replace(/\s+CPU\s+@.*$/i, '').replace(/\s+/g, ' ').trim();
+
+function tempLevel(c) { return c == null ? 'idle' : c >= 85 ? 'bad' : c >= 72 ? 'warn' : 'ok'; }
+const worst = (...ls) => (ls.includes('bad') ? 'bad' : ls.includes('warn') ? 'warn' : ls.includes('ok') ? 'ok' : 'idle');
+
+function setStatus(el, level, text) {
+  const s = el.querySelector('[data-st]');
+  if (!s) return;
+  s.className = 'status lv-' + level;
+  s.querySelector('em').textContent = text;
+}
+function setSub(el, text) { const s = el.querySelector('[data-sub]'); if (s) s.textContent = text || ' '; }
+
+// the bar under a card; colour only where "full" means trouble (RAM, disks)
+function setUtil(el, frac, label, warnFull = false) {
+  const has = frac != null && !Number.isNaN(frac);
+  const f = has ? Math.max(0, Math.min(1, frac)) : 0;
+  el.querySelector('[data-uv]').textContent = has ? pct(f) : '--';
+  const bar = el.querySelector('[data-ub]');
+  bar.style.width = `${(f * 100).toFixed(1)}%`;
+  bar.parentElement.className = 'ubar' + (warnFull && f >= 0.92 ? ' bad' : warnFull && f >= 0.8 ? ' warn' : '');
+  if (label) el.querySelector('[data-ul]').textContent = label;
+}
+
+function setRing(el, value, min, max) {
+  const bar = el.querySelector('.ring .bar');
+  const track = el.querySelector('.ring .track');
+  const C = 2 * Math.PI * 42, arc = C * 0.75;
+  track.style.strokeDasharray = `${arc} ${C}`;
+  const v = el.querySelector('[data-rv]');
+  if (value == null) { v.textContent = '--'; bar.style.strokeDasharray = `0 ${C}`; return; }
+  const frac = (value - min) / (max - min);
+  bar.style.strokeDasharray = `${Math.max(0.001, Math.min(1, frac)) * arc} ${C}`;
+  const lv = tempLevel(value);
+  el.style.setProperty('--g', lv === 'bad' ? 'var(--red)' : lv === 'warn' ? 'var(--amber)' : 'var(--blue)');
+  v.textContent = `${Math.round(value)}°`;
+}
 
 function updateLive() {
   if (!S.layout) return;
   const st = S.state || {};
   const sens = st.sensors || {};
   const running = new Set(st.running || []);
-  updateBars(sens);
   document.querySelectorAll('.tile[data-id]').forEach((el) => el.classList.toggle('running', running.has(el.dataset.id)));
+  if (document.querySelector('.page.dash')) updateDash(st, sens);
+}
 
-  for (const page of pagesOf()) {
-    for (const t of page.tiles || []) {
-      if (!t || !t.widget) continue;
-      const el = document.querySelector(`.tile[data-id="${CSS.escape(t.id)}"]`);
-      if (!el) continue;
-      if (t.widget === 'gauge') setGauge(el, sens[t.metric], t);
-      if (t.widget === 'fans') {
-        const list = el.querySelector('.fans-list');
-        const fans = sens.fans || [];
-        if (!sens.ok) list.innerHTML = `<div class="hint">${esc(sens.error || 'Waiting for sensors…')}</div>`;
-        else if (!fans.length) list.innerHTML = '<div class="hint">No fan sensors found</div>';
-        else {
-          list.innerHTML = fans.slice(0, 4).map((f) => `<div class="fan" style="--spin:${f.rpm ? Math.max(0.18, 500 / f.rpm).toFixed(2) + 's' : '0s'}">${SVG.fan}
-            <div><div class="r">${f.rpm}</div><div class="n">${esc(f.name)}</div></div></div>`).join('');
-        }
-      }
-      if (t.widget === 'fanmode') updateFanTile(el, st, sens);
-      if (t.widget === 'aio') updateAioTile(el, st.cooling);
-      if (t.widget === 'rgb' && st.rgb && !el.dataset.busy && document.activeElement !== el.querySelector('.hexin')) {
-        const hex = cleanHex(st.rgb);
-        if (hex && hex !== '000000' && hex !== el.dataset.hex) showRgb(el, hex);
-      }
-      if (t.widget === 'health') updateHealthTile(el);
+function dash(area) { return document.querySelector(`.page.dash [data-area="${area}"]`); }
+
+function updateDash(st, sens) {
+  const on = S.online;
+  const h = (on && S.health) || null;
+  const T = (on && sens.ok) ? sens : {};
+  const LV = { ok: 'Optimal', warn: 'Warm', bad: 'Hot', idle: on ? 'No sensor' : 'Offline' };
+
+  const cpu = dash('cpu');
+  if (cpu) {
+    const t = cpu._tile || {};
+    setRing(cpu, T.cpuTemp, t.min || 30, t.max || 95);
+    setStatus(cpu, tempLevel(T.cpuTemp), LV[tempLevel(T.cpuTemp)]);
+    setSub(cpu, h && h.cpu && chip(h.cpu.name));
+    const load = on ? (sens.cpuLoad != null ? sens.cpuLoad : h && h.perf && h.perf.cpuUtil) : null;
+    setUtil(cpu, load == null ? null : load / 100);
+  }
+  const gpu = dash('gpu');
+  if (gpu) {
+    const t = gpu._tile || {};
+    setRing(gpu, T.gpuTemp, t.min || 30, t.max || 90);
+    setStatus(gpu, tempLevel(T.gpuTemp), LV[tempLevel(T.gpuTemp)]);
+    setSub(gpu, h && h.gpu && chip(h.gpu.name).replace(/^NVIDIA\s+/i, ''));
+    setUtil(gpu, T.gpuLoad == null ? null : T.gpuLoad / 100);
+  }
+
+  const ram = dash('ram');
+  if (ram) {
+    const r = (h && h.ram) || {};
+    const f = r.totalGB ? r.usedGB / r.totalGB : (on && sens.ram != null ? sens.ram / 100 : null);
+    setSub(ram, r.totalGB ? `${r.usedGB} of ${r.totalGB} GB` : '');
+    setStatus(ram, f == null ? 'idle' : f >= 0.92 ? 'bad' : f >= 0.8 ? 'warn' : 'ok', f == null ? LV.idle : f >= 0.92 ? 'Nearly full' : f >= 0.8 ? 'Busy' : 'Optimal');
+    setUtil(ram, f, null, true);
+  }
+
+  const sto = dash('sto');
+  if (sto) {
+    const vols = ((h && h.volumes) || []).filter((v) => v.sizeGB);
+    const main = vols.find((v) => /^c/i.test(v.drive)) || vols[0];
+    const tight = (v) => v.freeGB / v.sizeGB < 0.1 || v.freeGB < 25;
+    const bad = vols.filter(tight);
+    if (main) {
+      setSub(sto, `${main.drive} ${main.freeGB} GB free`);
+      setStatus(sto, bad.length ? (bad.includes(main) ? 'bad' : 'warn') : 'ok', bad.length ? `${bad[0].drive} nearly full` : 'Optimal');
+      setUtil(sto, 1 - main.freeGB / main.sizeGB, `${main.drive} used`, true);
+    } else {
+      setSub(sto, ''); setStatus(sto, 'idle', on ? 'Checking…' : 'Offline'); setUtil(sto, null);
     }
+  }
+
+  const net = dash('net');
+  if (net) {
+    const w = (h && h.wifi) || {};
+    setSub(net, [w.name, w.link].filter(Boolean).join(' · '));
+    setStatus(net, !h ? 'idle' : h.pingMs != null ? 'ok' : 'warn', !h ? (on ? 'Checking…' : 'Offline') : h.pingMs != null ? 'Connected' : 'No internet');
+    net.querySelector('[data-up]').textContent = fmtMbps(h && h.net && h.net.upMbps);
+    net.querySelector('[data-down]').textContent = fmtMbps(h && h.net && h.net.downMbps);
+    drawSpark(net.querySelector('.spark'), S.netHist);
+  }
+
+  const wel = dash('wel');
+  if (wel) {
+    const put = (k, level, text) => {
+      const li = wel.querySelector(`[data-k="${k}"]`);
+      li.className = 'lv-' + level;
+      li.querySelector('span').textContent = text;
+    };
+    if (!on) {
+      const why = S.host ? `${pcLabel()} is offline` : 'Not connected yet';
+      ['temp', 'health', 'cool', 'net'].forEach((k) => put(k, 'idle', why));
+    } else {
+      const tl = worst(tempLevel(T.cpuTemp), tempLevel(T.gpuTemp));
+      put('temp', tl, T.cpuTemp == null ? (sens.error || 'No temperature sensors') : `CPU ${Math.round(T.cpuTemp)}° · GPU ${T.gpuTemp != null ? Math.round(T.gpuTemp) + '°' : '--'}`);
+      const warns = (h && h.warnings) || [];
+      put('health', !h ? 'idle' : warns.length ? 'bad' : 'ok', !h ? 'Checking…' : warns.length ? (warns.length === 1 ? warns[0] : `${warns.length} things need a look`) : 'All good');
+      const cool = st.cooling || {};
+      const fp = ((S.layout.controls && S.layout.controls.fanProfiles) || []).find((p) => p.id === (cool.fanMode || st.fanProfile));
+      const pm = ((S.layout.controls && S.layout.controls.pumpModes) || []).find((p) => p.id === cool.pumpMode);
+      put('cool', cool.error ? 'warn' : cool.ok ? 'ok' : 'idle',
+        cool.error ? 'Fan control is not responding' : cool.ok ? `Fans ${fp ? fp.name : 'auto'}${pm ? ` · pump ${pm.name}` : ''}` : 'No fan sensors');
+      put('net', !h ? 'idle' : h.pingMs == null ? 'warn' : h.pingMs < 80 ? 'ok' : 'warn',
+        !h ? 'Checking…' : `${h.pingMs != null ? `Ping ${h.pingMs} ms` : 'No internet'}${h.uptimeH != null ? ` · up ${fmtUp(h.uptimeH)}` : ''}`);
+    }
+  }
+
+  const fan = dash('fan');
+  if (fan) updateFanTile(fan, st, sens);
+  const aio = dash('aio');
+  if (aio) updateAioTile(aio, st.cooling);
+  const rgb = dash('rgb');
+  if (rgb && st.rgb && !rgb.dataset.busy && document.activeElement !== rgb.querySelector('.hexin')) {
+    const hex = cleanHex(st.rgb);
+    if (hex && hex !== '000000' && hex !== rgb.dataset.hex) showRgb(rgb, hex);
   }
 }
 
-// Fans tile: the mode buttons plus each fan's speed (not the pump's)
+// the purple download trace on the Network card
+function drawSpark(svg, data) {
+  const W = 300, H = 80;
+  const line = svg.querySelector('.line'), fill = svg.querySelector('.fill');
+  if (data.length < 2) { line.setAttribute('d', `M0,${H - 2} L${W},${H - 2}`); fill.setAttribute('d', ''); return; }
+  const max = Math.max(1, ...data) * 1.15;
+  const d = 'M' + data.map((v, i) => `${((i / (data.length - 1)) * W).toFixed(1)},${(H - 2 - (v / max) * (H - 6)).toFixed(1)}`).join(' L');
+  line.setAttribute('d', d);
+  fill.setAttribute('d', `${d} L${W},${H} L0,${H} Z`);
+}
+
+function noteHealth(h) {
+  S.health = h;
+  S.netHist.push((h && h.net && h.net.downMbps) || 0);
+  if (S.netHist.length > 48) S.netHist.shift();
+}
+
+// Fans card: the mode buttons plus each fan's speed (not the pump's)
 function updateFanTile(el, st, sens) {
-  if (st.fanProfile) el.querySelectorAll('.seg button').forEach((b) => b.classList.toggle('on', b.dataset.p === st.fanProfile));
   const cool = st.cooling || {};
+  const mode = cool.fanMode || st.fanProfile;
+  if (mode) el.querySelectorAll('.seg button').forEach((b) => b.classList.toggle('on', b.dataset.p === mode));
   const heads = (cool.headers || []).filter((h) => !h.pump && h.rpm > 0);
-  const list = heads.length ? heads.map((h) => ({ name: h.name, rpm: h.rpm, pct: h.pct })) : (sens.fans || []);
+  const list = heads.length ? heads.map((h) => ({ name: h.name, rpm: h.rpm })) : (sens.fans || []);
   const row = el.querySelector('.fanrow');
-  row.innerHTML = !sens.ok ? `<div class="hint">${esc(sens.error || 'Waiting for sensors…')}</div>`
+  row.innerHTML = !S.online ? '<div class="hint">Offline</div>' : !sens.ok ? `<div class="hint">${esc(sens.error || 'Waiting for sensors…')}</div>`
     : !list.length ? '<div class="hint">No fans found</div>'
       : list.slice(0, 4).map((f) => `<div class="fan" style="--spin:${f.rpm ? Math.max(0.18, 500 / f.rpm).toFixed(2) + 's' : '0s'}">${SVG.fan}
         <div><div class="r">${f.rpm}</div><div class="n">${esc(shortFan(f.name))}</div></div></div>`).join('');
-  el.querySelector('.w-head .sub').textContent = cool.error ? 'Not responding' : '';
+  const prof = ((S.layout.controls && S.layout.controls.fanProfiles) || []).find((p) => p.id === mode);
+  const src = { cpu: 'CPU', gpu: 'GPU', max: 'the hotter of CPU and GPU' };
+  setSub(el, cool.error ? 'Not responding' : mode === 'auto' || !prof ? `${cool.autoName || 'BIOS'} curves` : `Follows ${src[prof.source] || src.max}`);
 }
 
 // "System Fan #1" -> "SYS 1", "CPU Optional Fan" -> "CPU OPT"
@@ -521,11 +769,11 @@ function shortFan(n) {
 function updateAioTile(el, cool) {
   cool = cool || {};
   el.querySelectorAll('.seg button').forEach((b) => b.classList.toggle('on', b.dataset.m === cool.pumpMode));
-  const p = cool.pump;
+  const p = S.online ? cool.pump : null;
   el.querySelector('.a-rpm').textContent = p && p.rpm != null ? p.rpm : '--';
   el.querySelector('.a-pct').textContent = p && p.pct != null ? `${Math.round(p.pct)}%` : '--';
-  el.querySelector('.a-liq').textContent = cool.liquidTemp != null ? `${cool.liquidTemp.toFixed(1)}°` : '--';
-  el.querySelector('.w-head .sub').textContent = !cool.ok ? 'No sensors' : p ? `${p.name}${cool.pumpChosen ? '' : ' · guessed'}` : 'Hold to pick the pump';
+  el.querySelector('.a-liq').textContent = S.online && cool.liquidTemp != null ? `${cool.liquidTemp.toFixed(1)}°` : '--';
+  setSub(el, !S.online ? 'Offline' : !cool.ok ? 'No sensors' : p ? `${p.name}${cool.pumpChosen ? '' : ' · guessed'}` : 'Tap Pump to pick its header');
   el.classList.toggle('nopump', !p);
 }
 
@@ -545,6 +793,7 @@ function fivePoints(points) {
 }
 
 function curveSheet(startId) {
+  if (!S.layout) { toast('Connect to the PC first', true); return; }
   const profs = ((S.layout.controls && S.layout.controls.fanProfiles) || []).filter((p) => p.points);
   if (!profs.length) { toast('No fan modes to edit', true); return; }
   const cool = (S.state && S.state.cooling) || {};
@@ -641,37 +890,6 @@ function pumpHeaderItems() {
       action: () => control('pumpheader', h.id),
     })),
   ];
-}
-
-function tempClass(c) { return c == null ? '' : c >= 85 ? 'hot' : c >= 72 ? 'warm' : 'cool'; }
-function updateBars(sens) {
-  const put = (id, v) => {
-    const el = $(id);
-    el.textContent = v != null && S.online ? `${Math.round(v)}°` : '--';
-    el.className = S.online ? tempClass(v) : '';
-  };
-  put('#tCpu', sens.cpuTemp);
-  put('#tGpu', sens.gpuTemp);
-  const h = S.health;
-  const bits = [];
-  if (S.online && h) {
-    (h.volumes || []).slice(0, 2).forEach((v) => { if (v.freeGB != null) bits.push(`${v.drive} ${v.freeGB} GB free`); });
-    if (h.uptimeH != null) bits.push(`up ${h.uptimeH < 48 ? Math.round(h.uptimeH) + ' h' : Math.round(h.uptimeH / 24) + ' d'}`);
-  }
-  $('#footInfo').textContent = bits.length ? ' · ' + bits.join(' · ') : '';
-}
-
-function updateHealthTile(el) {
-  const h = S.health;
-  if (!h) return;
-  const warns = h.warnings || [];
-  el.classList.toggle('warn', warns.length > 0);
-  el.querySelector('.st').textContent = warns.length ? (warns.length === 1 ? warns[0] : `${warns.length} things need a look`) : 'All good';
-  el.querySelector('.ram').textContent = h.ram && h.ram.totalGB ? `${Math.round((h.ram.usedGB / h.ram.totalGB) * 100)}%` : '--';
-  el.querySelector('.ping').textContent = h.pingMs != null ? `${h.pingMs} ms` : '--';
-  el.querySelector('.down').textContent = fmtMbps(h.net && h.net.downMbps);
-  el.querySelector('.upr').textContent = fmtMbps(h.net && h.net.upMbps);
-  el.querySelector('.up').textContent = h.uptimeH != null ? `up ${h.uptimeH < 48 ? Math.round(h.uptimeH) + ' h' : Math.round(h.uptimeH / 24) + ' d'}` : '';
 }
 
 // --------------------------------------------------------------- actions
@@ -835,20 +1053,24 @@ function appMenu(el, page, tile, index) {
 }
 
 function widgetMenu(el, tile) {
-  const items = [{ label: 'Rename', icon: 'rename', action: () => renameSheet(tile.name, (name) => ({ id: tile.id, name })) }];
-  if (tile.widget === 'health') items.unshift({ label: 'Open SYS HEALTH', icon: 'open', action: openHealth });
-  if (tile.widget === 'fanmode') items.unshift({ label: 'Edit fan curves…', icon: 'fan', action: () => curveSheet() }, '-');
-  if (tile.widget === 'aio') items.unshift({ label: 'Which header is the pump?', sub: pumpHeaderItems }, '-');
-  if (tile.widget === 'power') {
-    items.unshift(
-      { label: 'Lock', icon: 'lock', action: () => power('lock') },
-      { label: 'Sleep', icon: 'sleep', action: () => power('sleep') },
-      { label: 'Restart PC…', icon: 'restart', action: () => power('restart') },
-      { label: 'Shut down…', icon: 'power', danger: true, action: () => power('shutdown') },
-      { label: 'Cancel restart / shut down', icon: 'close', action: () => power('cancel') },
-      '-');
-  }
+  const items = tile.virtual ? [] : [{ label: 'Rename', icon: 'rename', action: () => renameSheet(tile.name, (name) => ({ id: tile.id, name })) }];
+  if (tile.widget === 'health') items.unshift({ label: 'Open SYS HEALTH', icon: 'open', action: () => openHealth('perf') }, { label: 'Processes', icon: 'task', action: () => openHealth('procs') });
+  if (tile.widget === 'fanmode') items.unshift({ label: 'Edit fan curves…', icon: 'fan', action: () => curveSheet() });
+  if (tile.widget === 'aio') items.unshift({ label: 'Which header is the pump?', sub: pumpHeaderItems });
+  if (tile.widget === 'power') items.unshift(...powerItems());
+  if (!items.length) return;
   openMenu(el, `<div><b>${esc(tile.name)}</b></div>`, items);
+}
+
+function powerItems() {
+  return [
+    { label: 'Lock', icon: 'lock', action: () => power('lock') },
+    { label: 'Sleep', icon: 'sleep', action: () => power('sleep') },
+    { label: 'Restart PC…', icon: 'restart', action: () => power('restart') },
+    { label: 'Shut down…', icon: 'power', danger: true, action: () => power('shutdown') },
+    '-',
+    { label: 'Cancel restart / shut down', icon: 'close', action: () => power('cancel') },
+  ];
 }
 
 async function uninstall(tile) {
@@ -1178,7 +1400,8 @@ let healthTimer = null;
 let healthTab = 'perf';
 let procSort = 'cpu';
 let procs = [];
-function openHealth() {
+function openHealth(tab) {
+  if (tab) healthTab = tab;
   const s = openSheet(`<h2>${esc(healthTileName())}</h2><p class="sub">${esc(pcLabel())} · live</p>
     <div class="chips tabs" data-tabs><button data-t="perf">Performance</button><button data-t="procs">Processes</button></div>
     <div data-h style="margin-top:14px"><div class="hint">Loading…</div></div>`,
@@ -1188,7 +1411,7 @@ function openHealth() {
   tabs.forEach((b) => b.addEventListener('click', () => { haptic(8); pick(b.dataset.t); }));
   const tick = async () => {
     try {
-      if (healthTab === 'perf') { S.health = await api('/health', { timeout: 8000 }); drawHealth(); }
+      if (healthTab === 'perf') { noteHealth(await api('/health', { timeout: 8000 })); drawHealth(); updateLive(); }
       else { procs = await api('/processes', { timeout: 8000 }); drawProcs(); }
     } catch (e) { /* the status pill shows connection trouble */ }
   };
@@ -1279,7 +1502,7 @@ function drawHealth() {
   const disks = h.disks || [];
   html += `<div class="h-card"><h3>Storage</h3><div class="nm">${disks.length} drive${disks.length === 1 ? '' : 's'}</div>
     ${vols.map((v) => `${kv(`${v.drive} ${v.label || ''}`, `${v.freeGB} GB free of ${v.sizeGB}`)}${meter(v.sizeGB ? 1 - v.freeGB / v.sizeGB : 0)}`).join('')}
-    ${disks.map((d) => kv(d.name, `<span class="${d.health === 'Healthy' ? 'ok' : 'bad'}">${esc(d.health || '?')}</span>`)).join('')}</div>`;
+    ${disks.map((d) => kv(d.name, `<span class="${d.health === 'Healthy' ? 'txt-ok' : 'txt-bad'}">${esc(d.health || '?')}</span>`)).join('')}</div>`;
 
   const fans = h.fans || [];
   html += `<div class="h-card"><h3>Fans</h3><div class="nm">&nbsp;</div>${fans.length ? fans.map((f) => kv(f.name, `${f.rpm} RPM`)).join('') : '<div class="hint">No fan sensors</div>'}</div>`;
@@ -1300,9 +1523,8 @@ function settingsSheet(firstRun = false) {
     <label>Name on the tablet</label><input type="text" data-label maxlength="24" placeholder="e.g. My PC" value="${esc(S.prefs.pcLabel || '')}">
     <div class="row"><button class="btn" data-connect>Connect</button></div>
     ${firstRun ? '' : `
-    <label>Wallpaper</label>
-    <div class="chips" data-wall>${['aether', 'aurora', 'ocean', 'ember', 'mono'].map((w) => `<button data-w="${w}" class="${S.prefs.wall === w ? 'on' : ''}">${w[0].toUpperCase() + w.slice(1)}</button>`).join('')}</div>
-    <div class="switch"><span>Moving wallpaper</span><input type="checkbox" data-anim ${S.prefs.animate ? 'checked' : ''}></div>
+    <label>This tablet</label>
+    ${PREF_ROWS.flatMap(([, rows]) => rows).map(([k, n]) => `<label class="switch"><span>${n}</span><input type="checkbox" data-pref="${k}"></label>`).join('')}
     <label>Dim to a clock after</label>
     <div class="chips" data-dim>${[0, 2, 5, 10, 30].map((m) => `<button data-m="${m}" class="${S.prefs.dimMin === m ? 'on' : ''}">${m ? m + ' min' : 'Never'}</button>`).join('')}</div>
     <p class="sub" style="margin-top:18px">GlassDeck ${VERSION}${S.mac ? ` · PC MAC ${esc(S.mac)}` : ''}</p>`}`, { dismiss: !firstRun });
@@ -1314,14 +1536,10 @@ function settingsSheet(firstRun = false) {
   s.querySelector('[data-connect]').addEventListener('click', go);
   s.querySelector('[data-pin]').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.target.blur(); go(); } });
   s.querySelector('[data-host]').addEventListener('keydown', (e) => { if (e.key === 'Enter') s.querySelector('[data-pin]').focus(); });
-  s.querySelectorAll('[data-wall] button').forEach((b) => b.addEventListener('click', () => {
-    S.prefs.wall = b.dataset.w; savePrefs(); applyPrefs();
-    s.querySelectorAll('[data-wall] button').forEach((x) => x.classList.toggle('on', x === b));
-  }));
-  const anim = s.querySelector('[data-anim]');
-  if (anim) anim.addEventListener('change', () => { S.prefs.animate = anim.checked; savePrefs(); applyPrefs(); });
+  wirePrefs(s);
   s.querySelectorAll('[data-dim] button').forEach((b) => b.addEventListener('click', () => {
-    S.prefs.dimMin = +b.dataset.m; savePrefs(); poke();
+    S.prefs.dimMin = +b.dataset.m; if (S.prefs.dimMin) S.prefs.lastDim = S.prefs.dimMin;
+    savePrefs(); poke(); applyPrefs();
     s.querySelectorAll('[data-dim] button').forEach((x) => x.classList.toggle('on', x === b));
   }));
 }
@@ -1380,14 +1598,40 @@ async function connect(host, pin) {
 // ---------------------------------------------------------- connection
 function setOnline(on) {
   S.online = on;
-  const pill = $('#status');
-  pill.classList.toggle('on', on);
-  pill.classList.toggle('off', !on && !!S.host);
-  $('.label', pill).textContent = S.host ? pcLabel() : 'Not connected';
-  $('.state', pill).textContent = on ? 'Online' : S.host ? 'Offline' : 'Tap to connect';
-  updateBars((S.state && S.state.sensors) || {});
+  const name = S.host ? pcLabel() : 'Not connected';
+  const dev = $('#status');
+  dev.classList.toggle('on', on);
+  dev.classList.toggle('off', !on && !!S.host);
+  $('.label', dev).textContent = name;
+  const me = $('#me');
+  me.classList.toggle('on', on);
+  me.classList.toggle('off', !on && !!S.host);
+  $('#meName').textContent = name;
+  $('#meHost').textContent = !S.host ? 'Tap to connect' : on ? S.host : 'Offline';
+  $('#eyebrowPc').textContent = S.host ? pcLabel() : 'GlassDeck';
+  document.querySelectorAll('[data-pc]').forEach((e) => { e.textContent = pcLabel(); });
   $('#offline').hidden = on || !S.host;
   $('#wakeBtn').hidden = !(S.mac && N && N.wake);
+  updatePcCard();
+  updateLive();
+}
+
+// The card at the foot of the sidebar: power when online, a way back when not.
+function updatePcCard() {
+  const canWake = !!(S.mac && N && N.wake);
+  const [title, sub, cta, mode] = !S.host ? ['Not connected', 'Find your PC on this Wi-Fi.', 'Connect', 'connect']
+    : !S.online ? ["Can't reach the PC", $('#offlineWhy').textContent, canWake ? 'Wake PC' : 'Retry', canWake ? 'wake' : 'retry']
+      : ['Power', `Lock, sleep or restart ${pcLabel()}.`, 'Lock PC', 'lock'];
+  $('#pcTitle').textContent = title;
+  $('#pcSub').textContent = sub;
+  const b = $('#pcCta');
+  b.textContent = cta;
+  b.dataset.mode = mode;
+  $('#pcMore').hidden = mode !== 'lock';
+}
+
+function wakePc() {
+  try { N.wake(S.mac); toast('Wake signal sent. Give it 30 seconds.'); } catch (e) { toast("Couldn't send the wake signal", true); }
 }
 
 let pollBusy = false;
@@ -1410,8 +1654,8 @@ async function refreshState() {
     updateLive();
   } catch (e) {
     S.fails++;
-    if (e.status === 401) { setOnline(false); $('#offlineWhy').textContent = 'The PIN changed. Open settings.'; }
-    else if (S.fails >= 2) { setOnline(false); $('#offlineWhy').textContent = 'Is it on and on the same Wi-Fi?'; }
+    if (e.status === 401) { $('#offlineWhy').textContent = 'The PIN changed. Open settings.'; setOnline(false); }
+    else if (S.fails >= 2) { $('#offlineWhy').textContent = 'Is it on and on the same Wi-Fi?'; setOnline(false); }
   } finally { pollBusy = false; }
 }
 
@@ -1419,7 +1663,7 @@ let healthBusy = false;
 async function refreshHealth() {
   if (!S.online || healthBusy || healthTimer) return;
   healthBusy = true;
-  try { S.health = await api('/health', { timeout: 8000 }); updateLive(); } catch (e) { /* ignore */ } finally { healthBusy = false; }
+  try { noteHealth(await api('/health', { timeout: 8000 })); updateLive(); } catch (e) { /* ignore */ } finally { healthBusy = false; }
 }
 
 // ------------------------------------------------------ ambient & prefs
@@ -1440,8 +1684,30 @@ function hideAmbient() {
 }
 
 function applyPrefs() {
-  document.body.dataset.wall = S.prefs.wall;
   document.body.classList.toggle('still', !S.prefs.animate);
+  document.body.classList.toggle('nospin', S.prefs.spin === false);
+  document.querySelectorAll('[data-pref]').forEach((i) => { i.checked = prefOn(i.dataset.pref); });
+}
+
+function prefOn(k) { return k === 'dim' ? S.prefs.dimMin > 0 : S.prefs[k] !== false; }
+
+function setPref(k, v) {
+  if (k === 'dim') {
+    if (S.prefs.dimMin > 0) S.prefs.lastDim = S.prefs.dimMin;
+    S.prefs.dimMin = v ? (S.prefs.lastDim || 5) : 0;
+    poke();
+  } else S.prefs[k] = v;
+  savePrefs();
+  applyPrefs();
+  if (k === 'haptics' && v) haptic(12);
+}
+
+// every toggle with data-pref, wherever it is, drives the same setting
+function wirePrefs(root) {
+  root.querySelectorAll('[data-pref]').forEach((i) => {
+    i.checked = prefOn(i.dataset.pref);
+    i.addEventListener('change', () => setPref(i.dataset.pref, i.checked));
+  });
 }
 
 function tickClock() {
@@ -1449,10 +1715,9 @@ function tickClock() {
   const time = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   const date = d.toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' });
   $('#time').textContent = time;
-  $('#date').textContent = d.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' });
   $('#ambientTime').textContent = time;
   const sens = (S.state && S.state.sensors) || {};
-  $('#ambientSub').textContent = date + (sens.cpuTemp != null ? ` · CPU ${Math.round(sens.cpuTemp)}° · GPU ${Math.round(sens.gpuTemp || 0)}°` : '');
+  $('#ambientSub').textContent = date + (S.prefs.clockTemps !== false && S.online && sens.cpuTemp != null ? ` · CPU ${Math.round(sens.cpuTemp)}° · GPU ${Math.round(sens.gpuTemp || 0)}°` : '');
 }
 
 // Android back button: close what's open; returns true if it did.
@@ -1468,7 +1733,9 @@ window.GlassDeck = {
 
 // ------------------------------------------------------------------ boot
 function boot() {
-  if (!S.prefs.skin) { S.prefs.skin = 2; S.prefs.wall = 'aether'; savePrefs(); }
+  if (S.prefs.homeOnStart) S.page = 0;
+  $('#ver').textContent = `v${VERSION.replace(/\.0$/, '')}`;
+  wirePrefs(document);
   applyPrefs();
   tickClock();
   setInterval(tickClock, 1000 * 15);
@@ -1482,12 +1749,18 @@ function boot() {
     closeMenu();
     if ($('#sheet').dataset.dismiss) closeSheet();
   });
-  $('#settingsBtn').addEventListener('click', () => settingsSheet(false));
   $('#status').addEventListener('click', () => settingsSheet(false));
+  $('#me').addEventListener('click', () => settingsSheet(false));
   $('#retryBtn').addEventListener('click', () => { toast('Trying again…'); refreshState(); });
-  $('#wakeBtn').addEventListener('click', () => {
-    try { N.wake(S.mac); toast('Wake signal sent. Give it 30 seconds.'); } catch (e) { toast("Couldn't send the wake signal", true); }
-  });
+  $('#wakeBtn').addEventListener('click', wakePc);
+  attachPress($('#pcCta'), { scale: false, tap: () => {
+    const m = $('#pcCta').dataset.mode;
+    if (m === 'connect') settingsSheet(!S.host);
+    else if (m === 'wake') wakePc();
+    else if (m === 'retry') { toast('Trying again…'); refreshState(); }
+    else power('lock');
+  } });
+  $('#pcMore').addEventListener('click', () => openMenu($('#pcCard'), '<div><b>Power</b></div>', powerItems()));
   $('#ambient').addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); hideAmbient(); });
   document.addEventListener('pointerdown', poke, true);
 
@@ -1496,11 +1769,12 @@ function boot() {
     clearTimeout(scrollT);
     scrollT = setTimeout(() => {
       const pg = $('#pager');
-      const i = Math.round(pg.scrollLeft / pg.clientWidth);
+      const i = Math.round(pg.scrollLeft / (pg.clientWidth + PAGE_GAP));
       if (i !== S.page) setPage(i);
     }, 60);
   }, { passive: true });
   window.addEventListener('resize', () => { goPage(S.page, false); drawDisplays(); });
+  updatePcCard();
 
   if (S.layout) render();
   setOnline(false);

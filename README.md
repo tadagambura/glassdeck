@@ -6,7 +6,7 @@ Every button runs on the **PC**; the tablet is the remote.
 | Page | What's on it |
 |---|---|
 | **Media** | One tap opens Spotify, Netflix, Crunchyroll, Discord, Steam… on the PC |
-| **Control Centre** | Live CPU / GPU temperature and load, **fans** (Auto / Quiet / Balanced / Turbo), the **AIO** (pump speed, coolant temperature, pump mode), **lighting** (colour wheel or hex code, for fans, RAM, board and GPU), sound, power, and **SYS HEALTH** (a Task Manager: performance, disks, network, processes with End task) |
+| **Home** | A dashboard: processor and video card temperature rings with load, RAM, storage, a live network graph, **fans** (Auto / Quiet / Balanced / Turbo), the **AIO** (pump speed, coolant temperature, pump mode), **lighting** (colour wheel or hex code, for fans, RAM, board and GPU), sound, power, and **SYS HEALTH** (a Task Manager: performance, disks, network, processes with End task) |
 | **My Apps** | Any app installed on the PC. Tap an empty slot to add one |
 | **Displays** | His monitors as Windows arranges them, with every open window. Drag a window to snap it |
 
@@ -15,9 +15,9 @@ Every button runs on the **PC**; the tablet is the remote.
 **Displays page:** drag a window onto a screen.
 Top edge → full screen · left/right edge → half · corners → quarter · on a portrait screen, upper/lower part → top/bottom half · middle → just move it. Long-press a window for the same options as a menu, plus Minimise and Close.
 
-Everything can be renamed: long-press a button, or a page's tab in the top bar.
+Everything can be renamed: long-press a button, or a page in the sidebar.
 
-**Look:** "Aether" liquid glass: charcoal glass panels, Discord-blurple accents, a floating command bar (pages, live CPU/GPU temperature, the PC's online status) and a hint bar with free disk space and uptime. The older colourful wallpapers are still in Settings.
+**Look:** a dark console. Pages sit in a sidebar (Home, Media, My Apps, Displays, plus Tools: SYS HEALTH, Processes, Fan curves, Settings) with the PC's status and a Lock PC button at its foot. Home is a dashboard of cards with green "all good" dots, blue temperature rings and a purple network graph. The tablet's own settings (haptics, moving background, dim to a clock, and more) are toggles on Home.
 
 ---
 
@@ -55,14 +55,14 @@ You need: the PC and the tablet on the **same Wi-Fi / home network**.
 
 | For | Do this |
 |---|---|
-| **AIO pump** | GlassDeck guesses the pump's fan header (named *pump* / *OPT*, or spinning much faster than the fans). If it guesses wrong, **hold the AIO tile → Which header is the pump?** |
+| **AIO pump** | GlassDeck guesses the pump's fan header (named *pump* / *OPT*, or spinning much faster than the fans). If it guesses wrong, tap **Pump** on the AIO card and pick the header. |
 | **Wake PC** from the tablet | Turn on *Wake on LAN* in the BIOS and in the network adapter's settings (*Power Management → Allow this device to wake the computer*). The tablet shows **Wake PC** when the PC is off. |
 | Keep the tablet on | It stays awake while GlassDeck is open and dims to a clock after 5 minutes idle (Settings → *Dim to a clock after*). |
 
 ### Fans, pump and lighting
 
 - **GIGABYTE** (called *BIOS* on other boards; the default) leaves every fan and the pump on the board's own curves: on a GIGABYTE board, the Smart Fan profiles saved in GIGABYTE Control Center or the BIOS. Nothing changes until you pick another mode.
-- **Quiet / Balanced / Turbo** are the tablet's own curves. Hold the Fans tile → **Edit fan curves…** to drag the points (copy them from Control Center's Smart Fan graph), rename them, and pick what they follow: CPU, GPU or the hotter of the two. Fans never drop below 20 % (CPU headers 50 % until the pump's header is confirmed, in case the pump is on one), and at 85 °C everything goes to 100 %.
+- **Quiet / Balanced / Turbo** are the tablet's own curves. Tap **Curves** on the Fans card (or Tools → Fan curves) to drag the points (copy them from Control Center's Smart Fan graph), rename them, and pick what they follow: CPU, GPU or the hotter of the two. Fans never drop below 20 % (CPU headers 50 % until the pump's header is confirmed, in case the pump is on one), and at 85 °C everything goes to 100 %.
 - **With GIGABYTE Control Center:** both can stay installed. Whoever changed the fans last is in charge. If Control Center (or anything else) changes a fan while the tablet is driving it, the tablet hands the fans back and says so, instead of fighting. The fan speeds on the tablet are always live, whoever is in charge.
 - **Pump:** Quiet 60 %, Standard 80 %, Max 100 %.
 - Stopping GlassDeck hands everything back to the BIOS.

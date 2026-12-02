@@ -3,49 +3,55 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
-<meta name="theme-color" content="#111317">
+<meta name="theme-color" content="#070708">
 <title>GlassDeck</title>
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
-  <div class="wallpaper" aria-hidden="true">
-    <i class="blob b1"></i><i class="blob b2"></i><i class="blob b3"></i><i class="blob b4"></i>
-    <i class="veil"></i>
+  <div class="backdrop" aria-hidden="true">
+    <svg viewBox="0 0 1600 1000" preserveAspectRatio="xMidYMid slice">
+      <path d="M-120 420C260 150 700 70 1120-60"/>
+      <path d="M-80 470C330 210 760 120 1260-20"/>
+      <path d="M180 1120C520 720 1010 560 1720 660"/>
+      <path d="M-60 1010C420 780 930 830 1320 1120"/>
+      <path d="M880-80C1150 190 1400 250 1720 210"/>
+    </svg>
   </div>
 
-  <header class="topbar">
-    <div class="bar glass">
-      <nav class="navtabs" id="tabs" role="tablist" aria-label="Pages"></nav>
-      <div class="bar-right">
-        <div class="telemetry" id="telemetry">
-          <span class="t" title="CPU temperature"><svg viewBox="0 0 24 24"><path d="M15 13V5a3 3 0 0 0-6 0v8a5 5 0 1 0 6 0Zm-4-8a1 1 0 0 1 2 0h-1v1h1v2h-1v1h1v2h-2V5Z"/></svg>CPU <b id="tCpu">--</b></span>
-          <span class="t" title="GPU temperature">GPU <b id="tGpu">--</b></span>
-          <span class="t time" id="time">--:--</span>
+  <div class="frame">
+    <aside class="side">
+      <div class="brand"><span class="mark">G</span><b>GlassDeck</b><span class="badge" id="ver"></span></div>
+      <nav class="nav" id="tabs" role="tablist" aria-label="Pages"></nav>
+      <div class="side-foot">
+        <button class="device" id="status" type="button">
+          <span class="dv"><small>PC</small><b><span class="label">Not connected</span><i class="tick"></i></b></span>
+          <svg viewBox="0 0 24 24"><path d="M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6z"/></svg>
+        </button>
+        <div class="pc-card" id="pcCard">
+          <div class="pc-row"><b id="pcTitle">Not connected</b>
+            <button class="more" id="pcMore" type="button" aria-label="More power options" hidden><svg viewBox="0 0 24 24"><path d="M6 10a2 2 0 1 0 0 4 2 2 0 0 0 0-4Zm6 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4Zm6 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4Z"/></svg></button>
+          </div>
+          <span id="pcSub">Find your PC on this Wi-Fi.</span>
+          <button class="cta" id="pcCta" type="button">Connect</button>
         </div>
-        <button class="round" id="settingsBtn" type="button" aria-label="Settings">
-          <svg viewBox="0 0 24 24"><path d="M3 17v2h6v-2H3ZM3 5v2h10V5H3Zm10 16v-2h8v-2h-8v-2h-2v6h2ZM7 9v2H3v2h4v2h2V9H7Zm14 4v-2H11v2h10Zm-6-4h2V7h4V5h-4V3h-2v6Z"/></svg>
-        </button>
-        <button class="profile" id="status" type="button">
-          <span class="avatar"><svg viewBox="0 0 24 24"><path d="M21 2H3a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h7v2H8v2h8v-2h-2v-2h7a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2Zm0 14H3V4h18v12Z"/></svg><i class="dot"></i></span>
-          <span class="who"><b class="label">Not connected</b><small class="state">Tap to connect</small></span>
-        </button>
       </div>
-    </div>
-  </header>
+    </aside>
 
-  <main class="pager" id="pager"></main>
-
-  <footer class="hintbar glass" id="hintbar">
-    <div class="hints">
-      <span><kbd class="pri">Tap</kbd>Open on PC</span>
-      <span><kbd>Hold</kbd>Options</span>
-      <span><kbd>Swipe</kbd>Pages</span>
+    <div class="main">
+      <header class="head">
+        <div class="titles"><small><span id="eyebrowPc">GlassDeck</span> · <span id="time">--:--</span></small><h1 id="pageTitle">Home</h1></div>
+        <label class="pill-toggle">
+          <span><b>Dim to a clock</b><small>Shows a big clock when the tablet sits idle</small></span>
+          <input type="checkbox" class="tg" data-pref="dim">
+        </label>
+        <button class="me" id="me" type="button">
+          <span class="avatar"><svg viewBox="0 0 24 24"><path d="M21 2H3a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h7v2H8v2h8v-2h-2v-2h7a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2Zm0 14H3V4h18v12Z"/></svg><i class="dot"></i></span>
+          <span class="who"><small id="meHost">Tap to connect</small><b id="meName">Not connected</b></span>
+        </button>
+      </header>
+      <main class="pager" id="pager"></main>
     </div>
-    <div class="foot-info">
-      <svg viewBox="0 0 24 24"><path d="M20 18a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2H0a2 2 0 0 0 2 2h20a2 2 0 0 0 2-2h-4ZM4 5h16v11H4V5Zm8 14a1 1 0 1 1 0-2 1 1 0 0 1 0 2Z"/></svg>
-      <span id="date"></span><span id="footInfo"></span>
-    </div>
-  </footer>
+  </div>
 
   <div class="offline glass" id="offline" hidden>
     <div class="offline-text"><b>Can't reach the PC</b><span id="offlineWhy">Is it on and on the same Wi-Fi?</span></div>
