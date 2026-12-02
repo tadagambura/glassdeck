@@ -1055,8 +1055,14 @@ function Set-DeckName([string]$id, [string]$pageId, [string]$name) {
 $script:FanProfile = $null
 $script:RgbColor = $null
 
-function Invoke-External($exe, [string]$arguments, [string]$what) {
+function Invoke-External($exe, [string]$arguments, [string]$what, [switch]$Quiet) {
     if (-not $exe -or -not (Test-Path $exe)) { throw "$what isn't installed at $exe. Set the path in config.json." }
+    if ($Quiet) {
+        # OpenRGB attaches to its parent's console and logs there, which filled
+        # GlassDeck's window. Run it under a hidden cmd of its own instead.
+        Start-Process -FilePath "$env:SystemRoot\System32\cmd.exe" -ArgumentList "/d /c `"`"$exe`" $arguments >nul 2>&1`"" -WindowStyle Hidden
+        return
+    }
     Start-Process -FilePath $exe -ArgumentList $arguments -WindowStyle Hidden
 }
 
@@ -1133,7 +1139,7 @@ function Invoke-Control([string]$type, [string]$value) {
         }
         'rgb' {
             if ($value -notmatch '^[0-9A-Fa-f]{6}$') { throw "Bad colour." }
-            Invoke-External $c.rgb.exe ($c.rgb.args -replace '\{hex\}', $value.ToUpper()) 'OpenRGB'
+            Invoke-External $c.rgb.exe ($c.rgb.args -replace '\{hex\}', $value.ToUpper()) 'OpenRGB' -Quiet
             $script:RgbColor = $value.ToUpper(); return ''
         }
         'power' {
