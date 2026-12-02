@@ -3,33 +3,53 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
-<meta name="theme-color" content="#0b0b1a">
+<meta name="theme-color" content="#111317">
 <title>GlassDeck</title>
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
   <div class="wallpaper" aria-hidden="true">
     <i class="blob b1"></i><i class="blob b2"></i><i class="blob b3"></i><i class="blob b4"></i>
+    <i class="veil"></i>
   </div>
 
   <header class="topbar">
-    <div class="clock">
-      <div class="time" id="time">--:--</div>
-      <div class="date" id="date"></div>
-    </div>
-    <button class="page-title" id="pageTitle" type="button"></button>
-    <div class="top-right">
-      <button class="pill glass" id="status" type="button">
-        <span class="dot"></span><span class="label">Not connected</span>
-      </button>
-      <button class="round glass" id="settingsBtn" type="button" aria-label="Settings">
-        <svg viewBox="0 0 24 24"><path d="M12 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7Zm7.43-2.53a7.8 7.8 0 0 0 0-1.94l2.03-1.58a.5.5 0 0 0 .12-.64l-1.92-3.32a.5.5 0 0 0-.6-.22l-2.39.96a7.4 7.4 0 0 0-1.68-.97l-.36-2.54A.5.5 0 0 0 14.13 2h-3.84a.5.5 0 0 0-.5.42l-.36 2.54c-.6.25-1.17.57-1.68.97l-2.39-.96a.5.5 0 0 0-.6.22L2.84 8.51a.5.5 0 0 0 .12.64l2.03 1.58a7.8 7.8 0 0 0 0 1.94L2.96 14.25a.5.5 0 0 0-.12.64l1.92 3.32c.13.22.39.3.6.22l2.39-.96c.51.4 1.08.72 1.68.97l.36 2.54c.04.24.25.42.5.42h3.84c.25 0 .46-.18.5-.42l.36-2.54c.6-.25 1.17-.57 1.68-.97l2.39.96c.22.08.47 0 .6-.22l1.92-3.32a.5.5 0 0 0-.12-.64l-2.03-1.58Z"/></svg>
-      </button>
+    <div class="bar glass">
+      <div class="brand">
+        <span class="mark"><svg viewBox="0 0 24 24"><path d="M21.58 16.09 20.49 8.43A4 4 0 0 0 16.53 5H7.47a4 4 0 0 0-3.96 3.43l-1.09 7.66A2.55 2.55 0 0 0 4.94 19c.68 0 1.32-.27 1.8-.75L9 16h6l2.25 2.25c.48.48 1.13.75 1.8.75 1.56 0 2.75-1.37 2.53-2.91ZM11 11H9v2H8v-2H6v-1h2V8h1v2h2v1Zm4-1a1 1 0 1 1 0-2 1 1 0 0 1 0 2Zm2 3a1 1 0 1 1 0-2 1 1 0 0 1 0 2Z"/></svg></span>
+        <span class="brand-name">GlassDeck</span>
+      </div>
+      <nav class="navtabs" id="tabs" role="tablist" aria-label="Pages"></nav>
+      <div class="bar-right">
+        <div class="telemetry" id="telemetry">
+          <span class="t" title="CPU temperature"><svg viewBox="0 0 24 24"><path d="M15 13V5a3 3 0 0 0-6 0v8a5 5 0 1 0 6 0Zm-4-8a1 1 0 0 1 2 0h-1v1h1v2h-1v1h1v2h-2V5Z"/></svg>CPU <b id="tCpu">--</b></span>
+          <span class="t" title="GPU temperature">GPU <b id="tGpu">--</b></span>
+          <span class="t time" id="time">--:--</span>
+        </div>
+        <button class="round" id="settingsBtn" type="button" aria-label="Settings">
+          <svg viewBox="0 0 24 24"><path d="M3 17v2h6v-2H3ZM3 5v2h10V5H3Zm10 16v-2h8v-2h-8v-2h-2v6h2ZM7 9v2H3v2h4v2h2V9H7Zm14 4v-2H11v2h10Zm-6-4h2V7h4V5h-4V3h-2v6Z"/></svg>
+        </button>
+        <button class="profile" id="status" type="button">
+          <span class="avatar"><svg viewBox="0 0 24 24"><path d="M21 2H3a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h7v2H8v2h8v-2h-2v-2h7a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2Zm0 14H3V4h18v12Z"/></svg><i class="dot"></i></span>
+          <span class="who"><b class="label">Not connected</b><small class="state">Tap to connect</small></span>
+        </button>
+      </div>
     </div>
   </header>
 
   <main class="pager" id="pager"></main>
-  <nav class="dots glass" id="dots" aria-label="Pages"></nav>
+
+  <footer class="hintbar glass" id="hintbar">
+    <div class="hints">
+      <span><kbd class="pri">Tap</kbd>Open on PC</span>
+      <span><kbd>Hold</kbd>Options</span>
+      <span><kbd>Swipe</kbd>Pages</span>
+    </div>
+    <div class="foot-info">
+      <svg viewBox="0 0 24 24"><path d="M20 18a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2H0a2 2 0 0 0 2 2h20a2 2 0 0 0 2-2h-4ZM4 5h16v11H4V5Zm8 14a1 1 0 1 1 0-2 1 1 0 0 1 0 2Z"/></svg>
+      <span id="date"></span><span id="footInfo"></span>
+    </div>
+  </footer>
 
   <div class="offline glass" id="offline" hidden>
     <div class="offline-text"><b>Can't reach the PC</b><span id="offlineWhy">Is it on and on the same Wi-Fi?</span></div>
