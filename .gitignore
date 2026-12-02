@@ -1,6 +1,8 @@
 # Generated on the PC: holds the pairing PIN and his layout
 pc/config.json
 pc/*.log
+# Helpers install.ps1 downloads (LibreHardwareMonitor)
+tools/
 
 # Android build output and signing keys
 android/build/

@@ -13,5 +13,12 @@ Stop-ScheduledTask -TaskName 'GlassDeck' -ErrorAction SilentlyContinue
 Unregister-ScheduledTask -TaskName 'GlassDeck' -Confirm:$false -ErrorAction SilentlyContinue
 Get-NetFirewallRule -DisplayName 'GlassDeck' -ErrorAction SilentlyContinue | Remove-NetFirewallRule
 & netsh http delete urlacl url="http://+:$port/" | Out-Null
-Write-Host 'GlassDeck removed.' -ForegroundColor Green
+foreach ($t in 'GlassDeck Sensors', 'GlassDeck Lighting') {
+    Stop-ScheduledTask -TaskName $t -ErrorAction SilentlyContinue
+    Unregister-ScheduledTask -TaskName $t -Confirm:$false -ErrorAction SilentlyContinue
+    Get-NetFirewallRule -DisplayName $t -ErrorAction SilentlyContinue | Remove-NetFirewallRule
+}
+# fans go back to the BIOS curves when LibreHardwareMonitor closes
+Get-Process LibreHardwareMonitor, OpenRGB -ErrorAction SilentlyContinue | Stop-Process -Force
+Write-Host 'GlassDeck removed. OpenRGB stays installed; remove it in Settings > Apps if you like.' -ForegroundColor Green
 Read-Host 'Press Enter to close'
