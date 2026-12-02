@@ -53,6 +53,22 @@ jobs:
           Write-Host "apps found: $(@($apps).Count)"
           $mons = Invoke-RestMethod http://localhost:8787/monitors -Headers $h
           Write-Host "monitors: $(@($mons).Count)"
+          $procs = Invoke-RestMethod http://localhost:8787/processes -Headers $h
+          Write-Host "processes: $(@($procs).Count), top: $(@($procs)[0].name)"
+          if (@($procs).Count -lt 5) { throw 'Process list too short' }
+          if (-not ($health.perf.cpuUtil -ge 0)) { throw 'No CPU utilisation' }
+
+          $body = @{ name = 'lsass' } | ConvertTo-Json
+          try { Invoke-RestMethod http://localhost:8787/endtask -Method Post -Headers $h -Body $body -ContentType 'application/json'; throw 'A Windows process could be ended' }
+          catch { if ($_.Exception.Response.StatusCode.value__ -ne 400) { throw } }
+
+          $np = Start-Process notepad -PassThru
+          Start-Sleep 1
+          $body = @{ name = 'notepad' } | ConvertTo-Json
+          $r = Invoke-RestMethod http://localhost:8787/endtask -Method Post -Headers $h -Body $body -ContentType 'application/json'
+          Start-Sleep 1
+          if (Get-Process -Id $np.Id -ErrorAction SilentlyContinue) { throw 'End task did not end notepad' }
+          Write-Host "endtask: $($r.message)"
 
           $body = @{ id = 'spotify'; name = 'Tunes' } | ConvertTo-Json
           $l2 = Invoke-RestMethod http://localhost:8787/rename -Method Post -Headers $h -Body $body -ContentType 'application/json'
@@ -82,3 +98,25 @@ jobs:
         run: |
           node -e 'const c=require("./pc/config.default.json"); for (const p of c.pages) { const cells=p.tiles.reduce((n,t)=>n+((t&&t.span)||1),0); if (cells!==12) throw new Error(p.id+" has "+cells+" cells, needs 12"); } console.log("layout ok")'
           for f in $(git ls-files '*.js' '*.mjs'); do node --check "$f"; done
+          node dev/make-icons.mjs && git diff --exit-code ui/icons.js
+
+  android:
+    name: Android app
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Install Android build tools
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" > /dev/null
+      - name: Build APK
+        run: ./android/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GlassDeck-apk
+          path: android/build/GlassDeck.apk

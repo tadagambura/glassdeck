@@ -62,20 +62,29 @@ function Get-InstalledApps {
     $script:AppsCache
 }
 
+$script:ResolveCache = @{}
+$script:ResolveCacheAt = [datetime]::MinValue
+
 function Resolve-AppId($tile) {
     if ($tile.appId) { return $tile.appId }
     if (-not $tile.app) { return $null }
     $apps = Get-InstalledApps
+    if ($script:ResolveCacheAt -ne $script:AppsCacheAt) { $script:ResolveCache = @{}; $script:ResolveCacheAt = $script:AppsCacheAt }
+    if ($script:ResolveCache.ContainsKey($tile.app)) { return $script:ResolveCache[$tile.app] }
     $hit = $apps | Where-Object { $_.name -eq $tile.app } | Select-Object -First 1
     if (-not $hit) { $hit = $apps | Where-Object { $_.name -like "$($tile.app)*" } | Select-Object -First 1 }
-    if ($hit) { $hit.id } else { $null }
+    $id = if ($hit) { $hit.id } else { $null }
+    $script:ResolveCache[$tile.app] = $id
+    $id
 }
 
 function Get-ProcessNames($tile) {
     $names = @()
     if ($tile.process) { $names += @($tile.process) }
-    if ($tile.appId -and $tile.appId -match '\.exe$') {
-        $names += [IO.Path]::GetFileNameWithoutExtension($tile.appId)
+    # Desktop apps' Start-menu ids end in their exe, which names the process.
+    $id = Resolve-AppId $tile
+    if ($id -and $id -match '\.exe$') {
+        $names += [IO.Path]::GetFileNameWithoutExtension($id)
     }
     @($names | Where-Object { $_ } | Select-Object -Unique)
 }
@@ -372,6 +381,7 @@ function Get-Health {
         pingMs  = $ping
         uptimeH = $uptimeH
         fans    = $s.fans
+        perf    = Get-Perf
         warnings = @()
     }
 
@@ -384,6 +394,83 @@ function Get-Health {
     if ($wifi -and $wifi.signal -and $wifi.signal -lt 40) { [void]$warn.Add("Weak Wi-Fi ($($wifi.signal)%)") }
     $h.warnings = @($warn)
     $h
+}
+
+# ------------------------------------------------- task-manager numbers
+# Performance counters through CIM: their class names are the same in every
+# Windows language (Get-Counter paths are translated).
+function Get-Perf {
+    Get-Cached 'perf' 2 {
+        $pi = Get-CimInstance Win32_PerfFormattedData_Counters_ProcessorInformation -Filter "Name='_Total'" -ErrorAction SilentlyContinue
+        $util = $null; $perfPct = $null
+        if ($pi) { $util = [math]::Min(100, [double]$pi.PercentProcessorUtility); $perfPct = [double]$pi.PercentProcessorPerformance }
+        if ($null -eq $util) {
+            $p = Get-CimInstance Win32_PerfFormattedData_PerfOS_Processor -Filter "Name='_Total'"
+            $util = [double]$p.PercentProcessorTime
+        }
+        $cpu = Get-Cached 'cpuStatic' 3600 { Get-CimInstance Win32_Processor | Select-Object -First 1 }
+        $sys = Get-CimInstance Win32_PerfFormattedData_PerfOS_System
+        $disks = @(Get-CimInstance Win32_PerfFormattedData_PerfDisk_PhysicalDisk | Where-Object { $_.Name -ne '_Total' } | ForEach-Object {
+            [ordered]@{
+                name    = ($_.Name -replace '^\d+\s*', '')
+                util    = [math]::Round([math]::Max(0, 100 - [double]$_.PercentIdleTime))
+                readMBs = [math]::Round($_.DiskReadBytesPersec / 1MB, 1)
+                writeMBs = [math]::Round($_.DiskWriteBytesPersec / 1MB, 1)
+            }
+        })
+        [ordered]@{
+            cpuUtil   = [math]::Round($util)
+            speedGHz  = if ($perfPct -and $cpu.MaxClockSpeed) { [math]::Round($cpu.MaxClockSpeed * $perfPct / 100 / 1000, 2) } else { $null }
+            baseGHz   = if ($cpu.MaxClockSpeed) { [math]::Round($cpu.MaxClockSpeed / 1000, 2) } else { $null }
+            cores     = $cpu.NumberOfCores
+            threads   = $cpu.NumberOfLogicalProcessors
+            processes = $sys.Processes
+            threadsRunning = $sys.Threads
+            disks     = $disks
+        }
+    }
+}
+
+# Processes the tablet must never end.
+$script:Protected = @('system', 'idle', 'registry', 'smss', 'csrss', 'wininit', 'winlogon', 'services', 'lsass', 'lsaiso',
+    'svchost', 'fontdrvhost', 'dwm', 'memory compression', 'secure system', 'msmpeng', 'nissrv', 'securityhealthservice',
+    'sihost', 'ctfmon', 'audiodg', 'spoolsv', 'wudfhost', 'conhost', 'dllhost', 'runtimebroker', 'searchindexer')
+
+function Get-ProcessList {
+    Get-Cached 'procs' 3 {
+        $n = [Environment]::ProcessorCount
+        $me = $PID
+        $titled = @{}
+        Get-Process | Where-Object { $_.MainWindowTitle } | ForEach-Object { $titled[$_.ProcessName.ToLower()] = $true }
+        $rows = Get-CimInstance Win32_PerfFormattedData_PerfProc_Process |
+            Where-Object { $_.Name -ne '_Total' -and $_.Name -ne 'Idle' -and $_.IDProcess -ne $me }
+        $groups = $rows | Group-Object { ($_.Name -replace '#\d+$', '') }
+        @($groups | ForEach-Object {
+            $name = $_.Name
+            $cpu = ($_.Group | Measure-Object PercentProcessorTime -Sum).Sum / $n
+            $mem = ($_.Group | Measure-Object WorkingSetPrivate -Sum).Sum / 1MB
+            [ordered]@{
+                name  = $name
+                count = $_.Count
+                cpu   = [math]::Round($cpu, 1)
+                memMB = [math]::Round($mem)
+                app   = [bool]$titled[$name.ToLower()]
+                protected = $script:Protected -contains $name.ToLower()
+            }
+        } | Sort-Object { $_.cpu }, { $_.memMB } -Descending | Select-Object -First 60)
+    }
+}
+
+function Stop-Named([string]$name) {
+    if (-not $name) { throw 'No process given.' }
+    if ($script:Protected -contains $name.ToLower()) { throw "$name is part of Windows and can't be ended from here." }
+    $procs = @(Get-Process -Name $name -ErrorAction SilentlyContinue | Where-Object { $_.Id -ne $PID })
+    if (-not $procs.Count) { throw "$name isn't running." }
+    $failed = 0
+    foreach ($p in $procs) { try { $p.Kill() } catch { $failed++ } }
+    $script:Slow.Remove('procs')
+    if ($failed -eq $procs.Count) { throw "Windows wouldn't let GlassDeck end $name (it may be running as admin)." }
+    "Ended $name"
 }
 
 # -------------------------------------------------------------- renaming
@@ -544,6 +631,7 @@ function Get-Layout {
         host     = $env:COMPUTERNAME
         pages    = $script:Config.pages
         monitors = @(Get-Monitors | Select-Object index, name, primary, width, height)
+        closable = @(foreach ($p in $script:Config.pages) { foreach ($t in $p.tiles) { if ($t -and -not $t.widget -and (Get-ProcessNames $t).Count) { $t.id } } })
         controls = [ordered]@{
             fanProfiles = @(@($c.fanProfiles) | ForEach-Object { [ordered]@{ id = $_.id; name = $_.name } })
             rgbPresets  = @($c.rgbPresets)
@@ -563,9 +651,14 @@ function Get-State {
             }
         }
     }
+    $sens = Get-Sensors
+    if ($null -eq $sens.cpuLoad) {
+        $perf = Get-Perf
+        if ($perf) { $sens.cpuLoad = $perf.cpuUtil }
+    }
     [ordered]@{
         running    = @($running)
-        sensors    = Get-Sensors
+        sensors    = $sens
         fanProfile = $script:FanProfile
         rgb        = $script:RgbColor
     }
@@ -582,6 +675,7 @@ function Invoke-Request($ctx) {
         $r.Headers['Access-Control-Allow-Methods'] = 'GET, POST, PUT, OPTIONS'
         $r.Headers['Access-Control-Allow-Headers'] = 'Content-Type, X-Deck-Pin'
         $r.Headers['Access-Control-Allow-Private-Network'] = 'true'
+        $r.Headers['Access-Control-Max-Age'] = '600'
         $r.StatusCode = 204
         $r.Close()
         return
@@ -618,6 +712,11 @@ function Invoke-Request($ctx) {
             Send-Json $ctx 200 @{ ok = $true; message = $msg }; return
         }
         '^GET /health$'  { Send-Json $ctx 200 (Get-Health); return }
+        '^GET /processes$' { Send-Json $ctx 200 @(Get-ProcessList); return }
+        '^POST /endtask$' {
+            $b = Read-Body $ctx
+            Send-Json $ctx 200 @{ ok = $true; message = (Stop-Named ([string]$b.name)) }; return
+        }
         '^POST /rename$' {
             $b = Read-Body $ctx
             Set-DeckName ([string]$b.id) ([string]$b.page) ([string]$b.name)
