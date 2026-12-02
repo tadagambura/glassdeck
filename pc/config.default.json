@@ -54,30 +54,6 @@
       ]
     },
     {
-      "id": "control",
-      "title": "Control Centre",
-      "kind": "control",
-      "tiles": [
-        {
-          "id": "cputemp",
-          "widget": "gauge",
-          "metric": "cpuTemp",
-          "name": "CPU",
-          "unit": "°",
-          "min": 30,
-          "max": 95
-        },
-        { "id": "gputemp", "widget": "gauge", "metric": "gpuTemp", "name": "GPU", "unit": "°", "min": 30, "max": 90 },
-        { "id": "cpuload", "widget": "gauge", "metric": "cpuLoad", "name": "CPU load", "unit": "%", "min": 0, "max": 100 },
-        { "id": "health", "widget": "health", "name": "SYS HEALTH" },
-        { "id": "fans", "widget": "fans", "span": 2, "name": "Fans" },
-        { "id": "fanmode", "widget": "fanmode", "span": 2, "name": "Fan mode" },
-        { "id": "rgb", "widget": "rgb", "span": 2, "name": "Lighting" },
-        { "id": "sound", "widget": "playback", "name": "Sound" },
-        { "id": "power", "widget": "power", "name": "Power" }
-      ]
-    },
-    {
       "id": "custom",
       "title": "My Apps",
       "kind": "apps",
@@ -104,6 +80,30 @@
         null,
         null,
         null
+      ]
+    },
+    {
+      "id": "control",
+      "title": "Control Centre",
+      "kind": "control",
+      "tiles": [
+        {
+          "id": "cputemp",
+          "widget": "gauge",
+          "metric": "cpuTemp",
+          "name": "CPU",
+          "unit": "°",
+          "min": 30,
+          "max": 95
+        },
+        { "id": "gputemp", "widget": "gauge", "metric": "gpuTemp", "name": "GPU", "unit": "°", "min": 30, "max": 90 },
+        { "id": "cpuload", "widget": "gauge", "metric": "cpuLoad", "name": "CPU load", "unit": "%", "min": 0, "max": 100 },
+        { "id": "health", "widget": "health", "name": "SYS HEALTH" },
+        { "id": "fans", "widget": "fans", "span": 2, "name": "Fans" },
+        { "id": "fanmode", "widget": "fanmode", "span": 2, "name": "Fan mode" },
+        { "id": "rgb", "widget": "rgb", "span": 2, "name": "Lighting" },
+        { "id": "sound", "widget": "playback", "name": "Sound" },
+        { "id": "power", "widget": "power", "name": "Power" }
       ]
     },
     {
