@@ -15,7 +15,9 @@ Every button runs on the **PC**; the tablet is the remote.
 **Displays page:** drag a window onto a screen.
 Top edge → full screen · left/right edge → half · corners → quarter · on a portrait screen, upper/lower part → top/bottom half · middle → just move it. Long-press a window for the same options as a menu, plus Minimise and Close.
 
-Everything can be renamed: long-press a button, or the page title at the top.
+Everything can be renamed: long-press a button, or a page's tab in the top bar.
+
+**Look:** "Aether" liquid glass: charcoal glass panels, Discord-blurple accents, a floating command bar (pages, live CPU/GPU temperature, the PC's online status) and a hint bar with free disk space and uptime. The older colourful wallpapers are still in Settings.
 
 ---
 
@@ -80,4 +82,4 @@ You need: the PC and the tablet on the **same Wi-Fi / home network**.
 
 CI runs the server on a real Windows machine and tests every endpoint (including snapping a window and End task), and builds the APK.
 
-Brand icons from [Simple Icons](https://simpleicons.org) (CC0).
+Brand icons from [Simple Icons](https://simpleicons.org) (CC0). Fonts: Wix Madefor Display, Instrument Sans and Source Code Pro, under the SIL Open Font License (`ui/fonts/OFL-*.txt`).

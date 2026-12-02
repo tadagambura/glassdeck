@@ -28,7 +28,7 @@ const S = {
   online: false,
   fails: 0,
   page: store.get('page', 0),
-  prefs: Object.assign({ wall: 'aurora', animate: true, dimMin: 5, tablet: {} }, store.get('prefs', {})),
+  prefs: Object.assign({ wall: 'aether', animate: true, dimMin: 5, tablet: {} }, store.get('prefs', {})),
 };
 const savePrefs = () => store.set('prefs', S.prefs);
 
@@ -190,35 +190,46 @@ function pagesOf() { return (S.layout && S.layout.pages) || []; }
 
 function render() {
   const pager = $('#pager');
-  const dots = $('#dots');
+  const tabs = $('#tabs');
   pager.innerHTML = '';
-  dots.innerHTML = '';
+  tabs.innerHTML = '';
   pagesOf().forEach((page, pi) => {
     const sec = document.createElement('section');
     sec.className = 'page';
     sec.dataset.page = page.id;
     sec.dataset.kind = page.kind;
-    if (page.kind === 'displays') {
-      buildDisplays(sec);
-      pager.appendChild(sec);
-      const dd = document.createElement('button');
-      dd.setAttribute('aria-label', page.title);
-      dd.addEventListener('click', () => goPage(pi));
-      dots.appendChild(dd);
-      return;
+    if (page.kind === 'displays') buildDisplays(sec);
+    else {
+      const tiles = (page.tiles || []).slice();
+      if (page.kind === 'apps') while (tiles.length < 12) tiles.push(null);
+      tiles.forEach((tile, i) => sec.appendChild(makeTile(page, tile, i)));
     }
-    const tiles = (page.tiles || []).slice();
-    if (page.kind === 'apps') while (tiles.length < 12) tiles.push(null);
-    tiles.forEach((tile, i) => sec.appendChild(makeTile(page, tile, i)));
     pager.appendChild(sec);
-
-    const d = document.createElement('button');
-    d.setAttribute('aria-label', page.title);
-    d.addEventListener('click', () => goPage(pi));
-    dots.appendChild(d);
+    tabs.appendChild(makeTab(page, pi));
   });
   requestAnimationFrame(() => goPage(Math.min(S.page, pagesOf().length - 1), false));
   updateLive();
+}
+
+// One tab in the top bar per page: tap to go there, hold to rename it.
+const TAB_ICON = {
+  media: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm-2 14.5v-9l6 4.5-6 4.5Z',
+  control: 'M3 13h8V3H3v10Zm0 8h8v-6H3v6Zm10 0h8V11h-8v10Zm0-18v6h8V3h-8Z',
+  displays: 'M21 2H3a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h7v2H8v2h8v-2h-2v-2h7a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2Zm0 14H3V4h18v12Z',
+  apps: 'M3 3v8h8V3H3Zm6 6H5V5h4v4Zm-6 4v8h8v-8H3Zm6 6H5v-4h4v4Zm4-16v8h8V3h-8Zm6 6h-4V5h4v4Zm-6 4v8h8v-8h-8Zm6 6h-4v-4h4v4Z',
+};
+function makeTab(page, pi) {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.setAttribute('role', 'tab');
+  const d = TAB_ICON[page.id] || TAB_ICON[page.kind] || TAB_ICON.apps;
+  b.innerHTML = `<svg viewBox="0 0 24 24"><path d="${d}"/></svg><span>${esc(page.title)}</span>`;
+  attachPress(b, {
+    tap: () => { haptic(6); goPage(pi); },
+    long: () => renameSheet(page.title, (name) => ({ page: page.id, name })),
+    scale: false,
+  });
+  return b;
 }
 
 function makeTile(page, tile, index) {
@@ -241,7 +252,7 @@ function makeTile(page, tile, index) {
     });
     return el;
   }
-  el.innerHTML = `${iconHTML(tile)}<span class="label">${esc(tile.name)}</span><i class="run"></i>`;
+  el.innerHTML = `${iconHTML(tile)}<span class="label">${esc(tile.name)}</span><span class="run"><i></i>Running</span>`;
   attachPress(el, { tap: () => tapApp(tile), long: () => appMenu(el, page, tile, index) });
   return el;
 }
@@ -321,9 +332,11 @@ function goPage(i, smooth = true) {
 function setPage(i) {
   S.page = i;
   store.set('page', i);
-  [...$('#dots').children].forEach((d, k) => d.classList.toggle('on', k === i));
+  [...$('#tabs').children].forEach((d, k) => {
+    d.classList.toggle('on', k === i);
+    d.setAttribute('aria-selected', k === i ? 'true' : 'false');
+  });
   const p = pagesOf()[i];
-  $('#pageTitle').textContent = p ? p.title : '';
   if (p && p.kind === 'displays') refreshWindows();
 }
 
@@ -331,8 +344,9 @@ function pcLabel() { return S.prefs.pcLabel || S.pcName || 'PC'; }
 
 // ----------------------------------------------------------- live data
 function gaugeColor(frac) {
+  // blurple while relaxed, amber when busy, red when it's working hard
   const f = Math.max(0, Math.min(1, frac));
-  return `hsl(${Math.round(190 - 190 * f)} 95% 60%)`;
+  return f < 0.6 ? '#8c95ff' : f < 0.8 ? '#ffb689' : '#ff6b6b';
 }
 
 function setGauge(el, value, t) {
@@ -355,6 +369,7 @@ function updateLive() {
   const st = S.state || {};
   const sens = st.sensors || {};
   const running = new Set(st.running || []);
+  updateBars(sens);
   document.querySelectorAll('.tile[data-id]').forEach((el) => el.classList.toggle('running', running.has(el.dataset.id)));
 
   for (const page of pagesOf()) {
@@ -382,6 +397,24 @@ function updateLive() {
       if (t.widget === 'health') updateHealthTile(el);
     }
   }
+}
+
+function tempClass(c) { return c == null ? '' : c >= 85 ? 'hot' : c >= 72 ? 'warm' : 'cool'; }
+function updateBars(sens) {
+  const put = (id, v) => {
+    const el = $(id);
+    el.textContent = v != null && S.online ? `${Math.round(v)}°` : '--';
+    el.className = S.online ? tempClass(v) : '';
+  };
+  put('#tCpu', sens.cpuTemp);
+  put('#tGpu', sens.gpuTemp);
+  const h = S.health;
+  const bits = [];
+  if (S.online && h) {
+    (h.volumes || []).slice(0, 2).forEach((v) => { if (v.freeGB != null) bits.push(`${v.drive} ${v.freeGB} GB free`); });
+    if (h.uptimeH != null) bits.push(`up ${h.uptimeH < 48 ? Math.round(h.uptimeH) + ' h' : Math.round(h.uptimeH / 24) + ' d'}`);
+  }
+  $('#footInfo').textContent = bits.length ? ' · ' + bits.join(' · ') : '';
 }
 
 function updateHealthTile(el) {
@@ -1022,7 +1055,7 @@ function settingsSheet(firstRun = false) {
     <div class="row"><button class="btn" data-connect>Connect</button></div>
     ${firstRun ? '' : `
     <label>Wallpaper</label>
-    <div class="chips" data-wall>${['aurora', 'ocean', 'ember', 'mono'].map((w) => `<button data-w="${w}" class="${S.prefs.wall === w ? 'on' : ''}">${w[0].toUpperCase() + w.slice(1)}</button>`).join('')}</div>
+    <div class="chips" data-wall>${['aether', 'aurora', 'ocean', 'ember', 'mono'].map((w) => `<button data-w="${w}" class="${S.prefs.wall === w ? 'on' : ''}">${w[0].toUpperCase() + w.slice(1)}</button>`).join('')}</div>
     <div class="switch"><span>Moving wallpaper</span><input type="checkbox" data-anim ${S.prefs.animate ? 'checked' : ''}></div>
     <label>Dim to a clock after</label>
     <div class="chips" data-dim>${[0, 2, 5, 10, 30].map((m) => `<button data-m="${m}" class="${S.prefs.dimMin === m ? 'on' : ''}">${m ? m + ' min' : 'Never'}</button>`).join('')}</div>
@@ -1104,7 +1137,9 @@ function setOnline(on) {
   const pill = $('#status');
   pill.classList.toggle('on', on);
   pill.classList.toggle('off', !on && !!S.host);
-  $('.label', pill).textContent = on ? pcLabel() : S.host ? 'Offline' : 'Not connected';
+  $('.label', pill).textContent = S.host ? pcLabel() : 'Not connected';
+  $('.state', pill).textContent = on ? 'Online' : S.host ? 'Offline' : 'Tap to connect';
+  updateBars((S.state && S.state.sensors) || {});
   $('#offline').hidden = on || !S.host;
   $('#wakeBtn').hidden = !(S.mac && N && N.wake);
 }
@@ -1166,7 +1201,7 @@ function tickClock() {
   const time = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   const date = d.toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' });
   $('#time').textContent = time;
-  $('#date').textContent = date;
+  $('#date').textContent = d.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' });
   $('#ambientTime').textContent = time;
   const sens = (S.state && S.state.sensors) || {};
   $('#ambientSub').textContent = date + (sens.cpuTemp != null ? ` · CPU ${Math.round(sens.cpuTemp)}° · GPU ${Math.round(sens.gpuTemp || 0)}°` : '');
@@ -1185,6 +1220,7 @@ window.GlassDeck = {
 
 // ------------------------------------------------------------------ boot
 function boot() {
+  if (!S.prefs.skin) { S.prefs.skin = 2; S.prefs.wall = 'aether'; savePrefs(); }
   applyPrefs();
   tickClock();
   setInterval(tickClock, 1000 * 15);
@@ -1205,13 +1241,6 @@ function boot() {
     try { N.wake(S.mac); toast('Wake signal sent. Give it 30 seconds.'); } catch (e) { toast("Couldn't send the wake signal", true); }
   });
   $('#ambient').addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); hideAmbient(); });
-  attachPress($('#pageTitle'), {
-    long: () => {
-      const p = pagesOf()[S.page];
-      if (p) renameSheet(p.title, (name) => ({ page: p.id, name }));
-    },
-    scale: false,
-  });
   document.addEventListener('pointerdown', poke, true);
 
   let scrollT = null;
