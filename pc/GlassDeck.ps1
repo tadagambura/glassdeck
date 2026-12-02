@@ -347,6 +347,20 @@ function Get-Sensors {
         $out.fans = @($flat | Where-Object { $_.SensorId -match '/fan/' -and $_.Value -match 'RPM' } | ForEach-Object {
             [pscustomobject]@{ name = $_.Text; rpm = [int](ConvertTo-Number $_.Value) }
         } | Where-Object { $_.rpm -gt 0 } | Select-Object -First 6)
+        # Fan headers we can drive (motherboard and AIO, not the graphics card,
+        # which runs its own fans). Each control pairs with the fan of the same index.
+        $out.controls = @($flat | Where-Object { $_.SensorId -match '/control/\d+$' -and $_.SensorId -notmatch '^/gpu' } | ForEach-Object {
+            $fanId = $_.SensorId -replace '/control/', '/fan/'
+            $fan = $flat | Where-Object { $_.SensorId -eq $fanId } | Select-Object -First 1
+            [pscustomobject]@{
+                id   = $_.SensorId
+                name = if ($fan) { $fan.Text } else { $_.Text }
+                pct  = ConvertTo-Number $_.Value
+                rpm  = if ($fan) { [int](ConvertTo-Number $fan.Value) } else { $null }
+            }
+        })
+        $liq = $flat | Where-Object { $_.SensorId -match '/temperature/' -and $_.Text -match 'liquid|coolant|water' } | Select-Object -First 1
+        $out.liquidTemp = if ($liq) { ConvertTo-Number $liq.Value } else { $null }
         $out.ok = $true
     } catch {
         $out.error = 'Start LibreHardwareMonitor with its Remote Web Server on (port 8085).'
@@ -354,6 +368,139 @@ function Get-Sensors {
     $script:Sensors = $out
     $script:SensorsAt = Get-Date
     $out
+}
+
+# ---------------------------------------------------------------- cooling
+# Fans and the AIO pump are driven through LibreHardwareMonitor's web server
+# (bound to localhost by install.ps1), the way GIGABYTE Control Center's
+# Smart Fan would. 'auto' hands a header back to the BIOS curve, and nothing
+# is touched until a mode is picked on the tablet.
+$script:CoolAt = [datetime]::MinValue
+$script:CoolLast = @{}      # control id -> % we last set
+$script:CoolError = $null
+$script:PumpGuess = $null
+$script:Curves = @{         # hottest of CPU/GPU in °C -> fan %
+    quiet    = @(@(40, 30), @(60, 38), @(72, 55), @(80, 80), @(85, 100))
+    balanced = @(@(40, 38), @(60, 50), @(72, 70), @(80, 90), @(85, 100))
+    turbo    = @(@(40, 60), @(60, 75), @(70, 100))
+}
+$script:PumpPct = @{ quiet = 60; standard = 80; max = 100 }
+$FanFloor = 30              # never slower than this, whatever the curve says
+$HotLimit = 85              # at or above this, every fan goes straight to 100 %
+
+function Get-CoolingConfig {
+    $c = $script:Config.controls
+    if (-not $c.PSObject.Properties['cooling']) { $c | Add-Member -NotePropertyName cooling -NotePropertyValue ([pscustomobject]@{}) }
+    $k = $c.cooling
+    if (-not $k.PSObject.Properties['fanMode'])  { $k | Add-Member -NotePropertyName fanMode -NotePropertyValue 'auto' }
+    if (-not $k.PSObject.Properties['pumpMode']) { $k | Add-Member -NotePropertyName pumpMode -NotePropertyValue 'auto' }
+    if (-not $k.PSObject.Properties['pumpIds'])  { $k | Add-Member -NotePropertyName pumpIds -NotePropertyValue @() }
+    $k
+}
+
+function Get-CurvePct($points, [double]$t) {
+    if ($t -le $points[0][0]) { return $points[0][1] }
+    for ($i = 1; $i -lt $points.Count; $i++) {
+        if ($t -le $points[$i][0]) {
+            $a = $points[$i - 1]; $b = $points[$i]
+            return $a[1] + ($b[1] - $a[1]) * ($t - $a[0]) / ($b[0] - $a[0])
+        }
+    }
+    $points[$points.Count - 1][1]
+}
+
+# Which headers drive the AIO pump: the one picked on the tablet, otherwise a
+# guess made while the BIOS is in charge (named like a pump, or spinning
+# faster than case fans do).
+function Get-PumpIds($controls) {
+    $chosen = @((Get-CoolingConfig).pumpIds | Where-Object { $_ })
+    if ($chosen.Count) { return @($controls | Where-Object { $chosen -contains $_.id } | ForEach-Object { $_.id }) }
+    if ($null -eq $script:PumpGuess -or $script:CoolLast.Count -eq 0) {
+        $script:PumpGuess = @($controls | Where-Object { $_.name -match 'pump|aio|opt|liquid|water' -or ($_.rpm -ge 2200) } | ForEach-Object { $_.id })
+    }
+    @($script:PumpGuess | Where-Object { $id = $_; $controls | Where-Object { $_.id -eq $id } })
+}
+
+function Set-LhmControl([string]$id, $value) {
+    $base = $script:Config.controls.sensorsUrl -replace '/data\.json$', ''
+    $v = if ($null -eq $value) { 'null' } else { [string][int]$value }
+    $req = [Net.HttpWebRequest]::Create("$base/Sensor?action=Set&id=$([uri]::EscapeDataString($id))&value=$v")
+    $req.Method = 'POST'; $req.ContentLength = 0; $req.Timeout = 1500
+    $resp = $req.GetResponse()
+    $body = (New-Object IO.StreamReader($resp.GetResponseStream())).ReadToEnd()
+    $resp.Close()
+    if ($body -match '"result"\s*:\s*"fail"') { throw "LibreHardwareMonitor wouldn't set $id." }
+}
+
+function Update-Cooling([switch]$Force) {
+    if (-not $Force -and ((Get-Date) - $script:CoolAt).TotalSeconds -lt 2) { return }
+    $script:CoolAt = Get-Date
+    $cool = Get-CoolingConfig
+    if ($cool.fanMode -eq 'auto' -and $cool.pumpMode -eq 'auto' -and $script:CoolLast.Count -eq 0) { return }
+    $s = Get-Sensors
+    if (-not $s.ok) { return }
+    $ctrls = @($s.controls | Where-Object { $_ })
+    $pumps = @(Get-PumpIds $ctrls)
+    # until the pump's header is confirmed, CPU headers (where pumps usually
+    # sit) never drop below half speed, in case the pump is on one
+    $confirmed = @($cool.pumpIds | Where-Object { $_ }).Count -gt 0
+    $temps = @(@($s.cpuTemp, $s.gpuTemp) | Where-Object { $null -ne $_ })
+    $t = if ($temps.Count) { ($temps | Measure-Object -Maximum).Maximum } else { $null }
+    $script:CoolError = $null
+    foreach ($c in $ctrls) {
+        $isPump = $pumps -contains $c.id
+        $mode = if ($isPump) { $cool.pumpMode } else { $cool.fanMode }
+        if (-not $mode -or $mode -eq 'auto') {
+            if ($script:CoolLast.ContainsKey($c.id)) {
+                try { Set-LhmControl $c.id $null } catch { $script:CoolError = $_.Exception.Message }
+                $script:CoolLast.Remove($c.id)
+            }
+            continue
+        }
+        if ($isPump) {
+            $want = $script:PumpPct[$mode]
+            if (-not $want) { continue }
+        } elseif ($null -eq $t) {
+            $want = 70                                   # no temperature: play safe
+        } elseif ($t -ge $HotLimit) {
+            $want = 100
+        } else {
+            $curve = $script:Curves[$mode]
+            if (-not $curve) { continue }
+            $floor = if (-not $confirmed -and $c.name -match 'CPU') { 50 } else { $FanFloor }
+            $want = [math]::Max($floor, (Get-CurvePct $curve $t))
+            $prev = $script:CoolLast[$c.id]
+            # ramp up quickly, settle down slowly, so the fans don't surge
+            if ($null -ne $prev) { $want = if ($want -gt $prev) { [math]::Min($want, $prev + 15) } else { [math]::Max($want, $prev - 4) } }
+        }
+        $want = [int][math]::Round($want)
+        if ($Force -or $script:CoolLast[$c.id] -ne $want) {
+            try { Set-LhmControl $c.id $want; $script:CoolLast[$c.id] = $want } catch { $script:CoolError = $_.Exception.Message }
+        }
+    }
+}
+
+function Reset-Cooling {
+    foreach ($id in @($script:CoolLast.Keys)) { try { Set-LhmControl $id $null } catch { } }
+    $script:CoolLast.Clear()
+}
+
+function Get-CoolingState {
+    $cool = Get-CoolingConfig
+    $s = Get-Sensors
+    $ctrls = @($s.controls | Where-Object { $_ })
+    $pumps = @(Get-PumpIds $ctrls)
+    $p = $ctrls | Where-Object { $pumps -contains $_.id } | Select-Object -First 1
+    [ordered]@{
+        ok         = [bool]$s.ok
+        fanMode    = $cool.fanMode
+        pumpMode   = $cool.pumpMode
+        pump       = if ($p) { [ordered]@{ id = $p.id; name = $p.name; rpm = $p.rpm; pct = $p.pct } } else { $null }
+        pumpChosen = @($cool.pumpIds | Where-Object { $_ }).Count -gt 0
+        liquidTemp = $s.liquidTemp
+        headers    = @($ctrls | ForEach-Object { [ordered]@{ id = $_.id; name = $_.name; rpm = $_.rpm; pct = $_.pct; pump = ($pumps -contains $_.id) } })
+        error      = $script:CoolError
+    }
 }
 
 # ------------------------------------------------------------ sys health
@@ -589,8 +736,38 @@ function Invoke-Control([string]$type, [string]$value) {
         'fan' {
             $p = @($c.fanProfiles) | Where-Object { $_.id -eq $value } | Select-Object -First 1
             if (-not $p) { throw "Unknown fan profile." }
-            Invoke-External $p.exe $p.args 'FanControl'
-            $script:FanProfile = $p.id; return "Fans: $($p.name)"
+            if ($p.exe) {
+                # a profile can still hand over to FanControl, if config.json says so
+                Invoke-External $p.exe $p.args 'FanControl'
+                $script:FanProfile = $p.id; return "Fans: $($p.name)"
+            }
+            if ($p.id -ne 'auto' -and -not $script:Curves[$p.id]) { throw "Unknown fan profile." }
+            (Get-CoolingConfig).fanMode = $p.id; Save-Config
+            $script:FanProfile = $null
+            if (-not (Get-Sensors).ok) { throw 'Fan control needs LibreHardwareMonitor running. Run install.cmd on the PC.' }
+            Update-Cooling -Force
+            return "Fans: $($p.name)"
+        }
+        'pump' {
+            if ($value -notin @('auto', 'quiet', 'standard', 'max')) { throw "Unknown pump mode." }
+            $s = Get-Sensors
+            if (-not $s.ok) { throw 'Pump control needs LibreHardwareMonitor running. Run install.cmd on the PC.' }
+            if ($value -ne 'auto' -and -not @(Get-PumpIds @($s.controls | Where-Object { $_ })).Count) { throw 'Hold the AIO tile and pick which fan header the pump is on.' }
+            (Get-CoolingConfig).pumpMode = $value; Save-Config
+            Update-Cooling -Force
+            return "Pump: $((Get-Culture).TextInfo.ToTitleCase($value))"
+        }
+        'pumpheader' {
+            $s = Get-Sensors
+            if ($value -and -not (@($s.controls | Where-Object { $_ }) | Where-Object { $_.id -eq $value })) { throw "That fan header isn't there." }
+            $cool = Get-CoolingConfig
+            # whatever was the pump goes back to the BIOS before roles change
+            Reset-Cooling
+            $cool.pumpIds = @(@($value) | Where-Object { $_ })
+            $script:PumpGuess = $null
+            Save-Config
+            Update-Cooling -Force
+            return $(if ($value) { 'Pump header saved' } else { 'Pump header: automatic' })
         }
         'rgb' {
             if ($value -notmatch '^[0-9A-Fa-f]{6}$') { throw "Bad colour." }
@@ -713,6 +890,9 @@ function Get-Layout {
         closable = @(foreach ($p in $script:Config.pages) { foreach ($t in $p.tiles) { if ($t -and -not $t.widget -and (Get-ProcessNames $t).Count) { $t.id } } })
         controls = [ordered]@{
             fanProfiles = @(@($c.fanProfiles) | ForEach-Object { [ordered]@{ id = $_.id; name = $_.name } })
+            pumpModes   = @(
+                [ordered]@{ id = 'auto'; name = 'Auto' }, [ordered]@{ id = 'quiet'; name = 'Quiet' },
+                [ordered]@{ id = 'standard'; name = 'Standard' }, [ordered]@{ id = 'max'; name = 'Max' })
             rgbPresets  = @($c.rgbPresets)
         }
     }
@@ -735,10 +915,12 @@ function Get-State {
         $perf = Get-Perf
         if ($perf) { $sens.cpuLoad = $perf.cpuUtil }
     }
+    $cooling = Get-CoolingState
     [ordered]@{
         running    = @($running)
         sensors    = $sens
-        fanProfile = $script:FanProfile
+        fanProfile = if ($script:FanProfile) { $script:FanProfile } else { $cooling.fanMode }
+        cooling    = $cooling
         rgb        = $script:RgbColor
     }
 }
@@ -859,13 +1041,20 @@ Write-Host "  Address: $($ips -join ', ')  port $port"
 Write-Host "  PIN:     $($script:Config.pin)" -ForegroundColor Yellow
 Write-Host ''
 
-while ($listener.IsListening) {
-    $task = $listener.GetContextAsync()
-    while (-not $task.AsyncWaitHandle.WaitOne(500)) { }
-    $ctx = $task.GetAwaiter().GetResult()
-    try {
-        Invoke-Request $ctx
-    } catch {
-        try { Send-Json $ctx 400 @{ error = $_.Exception.Message } } catch { }
+try {
+    while ($listener.IsListening) {
+        $task = $listener.GetContextAsync()
+        # fan curves keep running between requests, tablet or not
+        while (-not $task.AsyncWaitHandle.WaitOne(500)) { try { Update-Cooling } catch { } }
+        $ctx = $task.GetAwaiter().GetResult()
+        try {
+            Invoke-Request $ctx
+        } catch {
+            try { Send-Json $ctx 400 @{ error = $_.Exception.Message } } catch { }
+        }
+        try { Update-Cooling } catch { }
     }
+} finally {
+    # hand every header back to the BIOS when GlassDeck stops
+    Reset-Cooling
 }

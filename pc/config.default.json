@@ -4,10 +4,12 @@
   "controls": {
     "sensorsUrl": "http://127.0.0.1:8085/data.json",
     "fanProfiles": [
-      { "id": "quiet", "name": "Quiet", "exe": "C:\\Program Files (x86)\\FanControl\\FanControl.exe", "args": "-c \"Quiet.json\"" },
-      { "id": "balanced", "name": "Balanced", "exe": "C:\\Program Files (x86)\\FanControl\\FanControl.exe", "args": "-c \"Balanced.json\"" },
-      { "id": "turbo", "name": "Turbo", "exe": "C:\\Program Files (x86)\\FanControl\\FanControl.exe", "args": "-c \"Turbo.json\"" }
+      { "id": "auto", "name": "Auto" },
+      { "id": "quiet", "name": "Quiet" },
+      { "id": "balanced", "name": "Balanced" },
+      { "id": "turbo", "name": "Turbo" }
     ],
+    "cooling": { "fanMode": "auto", "pumpMode": "auto", "pumpIds": [] },
     "rgb": {
       "exe": "C:\\Program Files\\OpenRGB\\OpenRGB.exe",
       "args": "--client 127.0.0.1:6742 --mode static --color {hex}"
@@ -99,8 +101,8 @@
         { "id": "gputemp", "widget": "gauge", "metric": "gpuTemp", "name": "GPU", "unit": "°", "min": 30, "max": 90 },
         { "id": "cpuload", "widget": "gauge", "metric": "cpuLoad", "name": "CPU load", "unit": "%", "min": 0, "max": 100 },
         { "id": "health", "widget": "health", "name": "SYS HEALTH" },
-        { "id": "fans", "widget": "fans", "span": 2, "name": "Fans" },
-        { "id": "fanmode", "widget": "fanmode", "span": 2, "name": "Fan mode" },
+        { "id": "fans", "widget": "fanmode", "span": 2, "name": "Fans" },
+        { "id": "aio", "widget": "aio", "span": 2, "name": "AIO" },
         { "id": "rgb", "widget": "rgb", "span": 2, "name": "Lighting" },
         { "id": "sound", "widget": "playback", "name": "Sound" },
         { "id": "power", "widget": "power", "name": "Power" }

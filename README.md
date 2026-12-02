@@ -6,7 +6,7 @@ Every button runs on the **PC**; the tablet is the remote.
 | Page | What's on it |
 |---|---|
 | **Media** | One tap opens Spotify, Netflix, Crunchyroll, Discord, Steam… on the PC |
-| **Control Centre** | Live CPU / GPU temperature and load, fans, fan mode, RGB colour, sound, power, and **SYS HEALTH** (a Task Manager: performance, disks, network, processes with End task) |
+| **Control Centre** | Live CPU / GPU temperature and load, **fans** (Auto / Quiet / Balanced / Turbo), the **AIO** (pump speed, coolant temperature, pump mode), **lighting** (colour wheel or hex code, for fans, RAM, board and GPU), sound, power, and **SYS HEALTH** (a Task Manager: performance, disks, network, processes with End task) |
 | **My Apps** | Any app installed on the PC. Tap an empty slot to add one |
 | **Displays** | His monitors as Windows arranges them, with every open window. Drag a window to snap it |
 
@@ -29,14 +29,13 @@ You need: the PC and the tablet on the **same Wi-Fi / home network**.
 
 1. **Download GlassDeck**: on the [repo page](https://github.com/tadagambura/glassdeck) click **Code → Download ZIP**.
    Unzip it somewhere it can stay, e.g. `C:\GlassDeck`.
-2. **Temperatures and fans** (recommended): install
-   [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/releases) and open it.
-   - *Options → Remote Web Server → Run* (leave the port at **8085**)
-   - *Options → Run On Windows Startup*, *Start Minimized*, *Minimize To Tray*
+2. Open the `pc` folder and **double-click `install.cmd`**. Say **Yes** to the admin prompt.
+   It opens port 8787 to the home network only, makes GlassDeck start at every log-on, and sets up two free helpers
+   that start with Windows and only listen to this PC:
+   - [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor): temperatures, fan speeds, fan modes and the AIO pump
+   - [OpenRGB](https://openrgb.org): lighting
 
-   Without it everything else still works; the temperature and fan tiles just say so.
-3. Open the `pc` folder and **double-click `install.cmd`**. Say **Yes** to the admin prompt.
-   It opens port 8787 to the home network only, makes GlassDeck start at every log-on, and shows:
+   Then it shows:
    ```
    GlassDeck is set up.
    On the tablet, tap Find my PC, or type: 192.168.1.23
@@ -56,10 +55,19 @@ You need: the PC and the tablet on the **same Wi-Fi / home network**.
 
 | For | Do this |
 |---|---|
-| **Fan mode** buttons | Install [FanControl](https://getfancontrol.com) and save three configs named `Quiet.json`, `Balanced.json`, `Turbo.json`. Paths are in `pc\config.json` → `controls.fanProfiles`. |
-| **Lighting** colours | Install [OpenRGB](https://openrgb.org), turn on *SDK Server* (port 6742). Path is in `controls.rgb`. |
+| **GIGABYTE Control Center** | Keep it for drivers and BIOS updates, but let the tablet do fans and lighting: both drive the same chips and would fight. Stop Control Center starting with Windows (*Task Manager → Startup apps*). `install.cmd` reminds you if it's installed. |
+| **AIO pump** | GlassDeck guesses the pump's fan header (named *pump* / *OPT*, or spinning much faster than the fans). If it guesses wrong, **hold the AIO tile → Which header is the pump?** |
 | **Wake PC** from the tablet | Turn on *Wake on LAN* in the BIOS and in the network adapter's settings (*Power Management → Allow this device to wake the computer*). The tablet shows **Wake PC** when the PC is off. |
 | Keep the tablet on | It stays awake while GlassDeck is open and dims to a clock after 5 minutes idle (Settings → *Dim to a clock after*). |
+
+### Fans, pump and lighting
+
+- **Auto** (the default) leaves every fan and the pump on the BIOS curves. Nothing changes until you pick a mode.
+- **Quiet / Balanced / Turbo** follow the hotter of CPU and GPU. Fans never drop below 30 % (CPU headers 50 % until the pump's header is confirmed, in case the pump is on one), and at 85 °C everything goes to 100 %.
+- **Pump:** Quiet 60 %, Standard 80 %, Max 100 %.
+- Stopping GlassDeck hands everything back to the BIOS.
+- **Lighting:** the colour goes to everything OpenRGB finds (fans on the board's ARGB headers, RAM, board, graphics card).
+- To use [FanControl](https://getfancontrol.com) curves instead, give a fan mode in `pc\config.json` → `controls.fanProfiles` an `exe` and `args`.
 
 ### If it won't connect
 
@@ -67,7 +75,7 @@ You need: the PC and the tablet on the **same Wi-Fi / home network**.
 - **Find my PC finds nothing**: type the PC's address by hand (shown by `install.cmd`, or run `ipconfig` and use the *IPv4 Address*).
 - **Wrong PIN**: use the PIN in `pc\config.json`. Delete the `pin` value and restart GlassDeck to get a new one.
 - **Different network**: the PC's firewall rule only allows devices on the same local network.
-- **Uninstall**: right-click `pc\uninstall.ps1` → *Run with PowerShell*.
+- **Uninstall**: right-click `pc\uninstall.ps1` → *Run with PowerShell*. Fans go back to the BIOS; OpenRGB stays installed.
 
 ---
 

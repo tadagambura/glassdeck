@@ -103,6 +103,83 @@ jobs:
           Stop-Job $job
           Write-Host 'All server checks passed'
 
+      - name: Fans and AIO pump against a fake LibreHardwareMonitor
+        run: |
+          # A stand-in for LibreHardwareMonitor's web server: a Gigabyte-style
+          # board at 70 °C with two case fans and the AIO pump on CPU_OPT.
+          # It records every fan command GlassDeck sends.
+          $log = "$env:RUNNER_TEMP\lhm-set.log"
+          $lhm = Start-Job -ArgumentList $log {
+            param($log)
+            function S($id, $text, $value) { @{ SensorId = $id; Text = $text; Value = $value; Children = @() } }
+            $tree = @{ Text = 'Sensor'; Children = @(
+              @{ Text = 'CPU'; Children = @((S '/amdcpu/0/temperature/2' 'Core (Tctl/Tdie)' '70.0 °C'), (S '/amdcpu/0/load/0' 'CPU Total' '20.0 %')) },
+              @{ Text = 'GPU'; Children = @((S '/gpu-nvidia/0/temperature/0' 'GPU Core' '55.0 °C'), (S '/gpu-nvidia/0/control/0' 'GPU Fan' '40.0 %')) },
+              @{ Text = 'Board'; Children = @(
+                (S '/lpc/it8689e/0/fan/0' 'CPU Fan' '1100 RPM'), (S '/lpc/it8689e/0/control/0' 'CPU Fan' '45.0 %'),
+                (S '/lpc/it8689e/0/fan/1' 'System Fan #1' '800 RPM'), (S '/lpc/it8689e/0/control/1' 'System Fan #1' '40.0 %'),
+                (S '/lpc/it8689e/0/fan/4' 'CPU Optional Fan' '2700 RPM'), (S '/lpc/it8689e/0/control/4' 'CPU Optional Fan' '72.0 %')) }) }
+            $json = [Text.Encoding]::UTF8.GetBytes((ConvertTo-Json $tree -Depth 10))
+            $l = New-Object System.Net.HttpListener
+            $l.Prefixes.Add('http://+:8085/')
+            $l.Start()
+            while ($true) {
+              $c = $l.GetContext()
+              $out = $json
+              if ($c.Request.HttpMethod -eq 'POST') {
+                $q = $c.Request.QueryString
+                Add-Content $log "$($q['id'])=$($q['value'])"
+                $out = [Text.Encoding]::UTF8.GetBytes('{"result":"ok"}')
+              }
+              $c.Response.ContentType = 'application/json'
+              $c.Response.OutputStream.Write($out, 0, $out.Length)
+              $c.Response.Close()
+            }
+          }
+          $job = Start-Job { powershell -NoProfile -ExecutionPolicy Bypass -File "$using:PWD\pc\GlassDeck.ps1" }
+          $ok = $false
+          for ($i = 0; $i -lt 40 -and -not $ok; $i++) {
+            Start-Sleep -Milliseconds 500
+            try { $null = Invoke-RestMethod http://localhost:8787/hello; $ok = $true } catch { }
+          }
+          if (-not $ok) { Receive-Job $job; throw 'Server did not start' }
+          $h = @{ 'X-Deck-Pin' = (Get-Content pc\config.json -Raw | ConvertFrom-Json).pin }
+          function Send-Control($type, $value) {
+            $b = @{ type = $type; value = $value } | ConvertTo-Json
+            (Invoke-RestMethod http://localhost:8787/control -Method Post -Headers $h -Body $b -ContentType 'application/json').message
+          }
+          function Sets { if (Test-Path $log) { @(Get-Content $log) } else { @() } }
+
+          $st = Invoke-RestMethod http://localhost:8787/state -Headers $h
+          Write-Host "cooling: $($st.cooling | ConvertTo-Json -Compress -Depth 5)"
+          if ($st.cooling.pump.name -ne 'CPU Optional Fan') { throw 'Pump header not recognised' }
+          if (@($st.cooling.headers).Count -ne 3) { throw 'Expected 3 board fan headers (the GPU fan is left alone)' }
+          if (Sets) { throw 'Fans were touched before any mode was picked' }
+
+          Write-Host (Send-Control 'fan' 'turbo')
+          Start-Sleep 1
+          $s = Sets; Write-Host "after turbo: $($s -join ', ')"
+          if ($s -notcontains '/lpc/it8689e/0/control/0=100' -or $s -notcontains '/lpc/it8689e/0/control/1=100') { throw 'Turbo at 70 °C should run case fans at 100 %' }
+          if ($s -match 'control/4' -or $s -match 'gpu') { throw 'Fan mode touched the pump or the GPU' }
+
+          Write-Host (Send-Control 'pump' 'quiet')
+          Start-Sleep 1
+          if ((Sets) -notcontains '/lpc/it8689e/0/control/4=60') { throw 'Pump quiet should be 60 %' }
+
+          Write-Host (Send-Control 'fan' 'auto')
+          Write-Host (Send-Control 'pump' 'auto')
+          Start-Sleep 1
+          $s = Sets; Write-Host "after auto: $($s -join ', ')"
+          foreach ($n in 0, 1, 4) { if ($s -notcontains "/lpc/it8689e/0/control/$n=null") { throw "Header $n was not handed back to the BIOS" } }
+
+          try { Send-Control 'pumpheader' '/lpc/nope/0/control/9'; throw 'Unknown pump header accepted' }
+          catch { if ($_.Exception.Response.StatusCode.value__ -ne 400) { throw } }
+          try { Send-Control 'fan' 'warp'; throw 'Unknown fan mode accepted' }
+          catch { if ($_.Exception.Response.StatusCode.value__ -ne 400) { throw } }
+
+          Stop-Job $job, $lhm
+          Write-Host 'Cooling checks passed'
+
   web:
     name: Tablet UI and layout
     runs-on: ubuntu-latest
