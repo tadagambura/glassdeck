@@ -280,11 +280,11 @@ function buildWidget(el, t) {
       break;
     case 'health':
       el.classList.add('health');
-      el.innerHTML = `<div class="w-head"><span>${SVG.heart.replace('<svg', '<svg width="22" height="22"')}</span><span class="up"></span></div>
-        <div class="big">${name}</div>
+      el.innerHTML = `<div class="w-head"><span class="hname">${SVG.heart.replace('<svg', '<svg width="18" height="18"')}<b>${name}</b></span><span class="up"></span></div>
         <div class="status"><i></i><span class="st">Checking…</span></div>
-        <div class="mini"><span>RAM <b class="ram">--</b></span><span>Ping <b class="ping">--</b></span>
-        <span>↓ <b class="down">--</b></span><span>↑ <b class="upr">--</b></span></div>`;
+        <div class="mini">
+          <span><em>RAM</em><b class="ram">--</b></span><span><em>Ping</em><b class="ping">--</b></span>
+          <span><em>↓</em><b class="down">--</b></span><span><em>↑</em><b class="upr">--</b></span></div>`;
       break;
     case 'fans':
       el.innerHTML = `<div class="w-head"><span>${name}</span><span class="sub"></span></div><div class="fans-list"><div class="hint">Waiting for sensors…</div></div>`;
