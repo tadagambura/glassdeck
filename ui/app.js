@@ -291,7 +291,8 @@ function buildWidget(el, t) {
       break;
     case 'fanmode': {
       const profiles = (S.layout.controls && S.layout.controls.fanProfiles) || [];
-      el.innerHTML = `<div class="w-head"><span>${name}</span></div>
+      el.innerHTML = `<div class="w-head"><span>${name}</span><span class="sub"></span></div>
+        <div class="fanrow"></div>
         <div class="seg">${profiles.map((p) => `<button data-p="${esc(p.id)}">${esc(p.name)}</button>`).join('')}</div>`;
       el.querySelectorAll('.seg button').forEach((b) => attachPress(b, { scale: false, tap: () => {
         el.querySelectorAll('.seg button').forEach((x) => x.classList.toggle('on', x === b));
@@ -310,6 +311,21 @@ function buildWidget(el, t) {
         </div>`;
       buildWheel(el);
       break;
+    case 'aio': {
+      const modes = (S.layout.controls && S.layout.controls.pumpModes) || [];
+      el.innerHTML = `<div class="w-head"><span>${name}</span><span class="sub"></span></div>
+        <div class="aiostats">
+          <span><b class="a-rpm">--</b><em>Pump rpm</em></span>
+          <span><b class="a-liq">--</b><em>Coolant</em></span>
+          <span><b class="a-pct">--</b><em>Pump speed</em></span>
+        </div>
+        <div class="seg">${modes.map((m) => `<button data-m="${esc(m.id)}">${esc(m.name)}</button>`).join('')}</div>`;
+      el.querySelectorAll('.seg button').forEach((b) => attachPress(b, { scale: false, tap: () => {
+        el.querySelectorAll('.seg button').forEach((x) => x.classList.toggle('on', x === b));
+        control('pump', b.dataset.m);
+      } }));
+      break;
+    }
     case 'playback':
       el.innerHTML = `<div class="w-head"><span>${name}</span></div><div class="keys">
         ${['prev', 'playpause', 'next', 'voldown', 'mute', 'volup'].map((k) => `<button class="key" data-k="${k}" aria-label="${k}">${SVG[k === 'playpause' ? 'play' : k]}</button>`).join('')}</div>`;
@@ -472,9 +488,8 @@ function updateLive() {
             <div><div class="r">${f.rpm}</div><div class="n">${esc(f.name)}</div></div></div>`).join('');
         }
       }
-      if (t.widget === 'fanmode' && st.fanProfile) {
-        el.querySelectorAll('.seg button').forEach((b) => b.classList.toggle('on', b.dataset.p === st.fanProfile));
-      }
+      if (t.widget === 'fanmode') updateFanTile(el, st, sens);
+      if (t.widget === 'aio') updateAioTile(el, st.cooling);
       if (t.widget === 'rgb' && st.rgb && !el.dataset.busy && document.activeElement !== el.querySelector('.hexin')) {
         const hex = cleanHex(st.rgb);
         if (hex && hex !== '000000' && hex !== el.dataset.hex) showRgb(el, hex);
@@ -482,6 +497,51 @@ function updateLive() {
       if (t.widget === 'health') updateHealthTile(el);
     }
   }
+}
+
+// Fans tile: the mode buttons plus each fan's speed (not the pump's)
+function updateFanTile(el, st, sens) {
+  if (st.fanProfile) el.querySelectorAll('.seg button').forEach((b) => b.classList.toggle('on', b.dataset.p === st.fanProfile));
+  const cool = st.cooling || {};
+  const heads = (cool.headers || []).filter((h) => !h.pump && h.rpm > 0);
+  const list = heads.length ? heads.map((h) => ({ name: h.name, rpm: h.rpm, pct: h.pct })) : (sens.fans || []);
+  const row = el.querySelector('.fanrow');
+  row.innerHTML = !sens.ok ? `<div class="hint">${esc(sens.error || 'Waiting for sensors…')}</div>`
+    : !list.length ? '<div class="hint">No fans found</div>'
+      : list.slice(0, 4).map((f) => `<div class="fan" style="--spin:${f.rpm ? Math.max(0.18, 500 / f.rpm).toFixed(2) + 's' : '0s'}">${SVG.fan}
+        <div><div class="r">${f.rpm}</div><div class="n">${esc(shortFan(f.name))}</div></div></div>`).join('');
+  el.querySelector('.w-head .sub').textContent = cool.error ? 'Not responding' : '';
+}
+
+// "System Fan #1" -> "SYS 1", "CPU Optional Fan" -> "CPU OPT"
+function shortFan(n) {
+  return String(n || '').replace(/system/i, 'SYS').replace(/optional/i, 'OPT').replace(/\s*fan\b/i, '').replace(/#\s*/, ' ').replace(/\s+/g, ' ').trim().replace(/^(\d+)$/, 'Fan $1') || n;
+}
+
+function updateAioTile(el, cool) {
+  cool = cool || {};
+  el.querySelectorAll('.seg button').forEach((b) => b.classList.toggle('on', b.dataset.m === cool.pumpMode));
+  const p = cool.pump;
+  el.querySelector('.a-rpm').textContent = p && p.rpm != null ? p.rpm : '--';
+  el.querySelector('.a-pct').textContent = p && p.pct != null ? `${Math.round(p.pct)}%` : '--';
+  el.querySelector('.a-liq').textContent = cool.liquidTemp != null ? `${cool.liquidTemp.toFixed(1)}°` : '--';
+  el.querySelector('.w-head .sub').textContent = !cool.ok ? 'No sensors' : p ? `${p.name}${cool.pumpChosen ? '' : ' · guessed'}` : 'Hold to pick the pump';
+  el.classList.toggle('nopump', !p);
+}
+
+// Long-press on the AIO tile: say which fan header the pump is on.
+function pumpHeaderItems() {
+  const cool = (S.state && S.state.cooling) || {};
+  const heads = cool.headers || [];
+  if (!heads.length) return [{ label: 'No fan headers found', disabled: true, action: () => {} }];
+  return [
+    { label: `Automatic${cool.pumpChosen ? '' : ' ✓'}`, action: () => control('pumpheader', '') },
+    '-',
+    ...heads.map((h) => ({
+      label: `${h.name}${h.rpm ? ` · ${h.rpm} rpm` : ''}${cool.pumpChosen && h.pump ? ' ✓' : ''}`,
+      action: () => control('pumpheader', h.id),
+    })),
+  ];
 }
 
 function tempClass(c) { return c == null ? '' : c >= 85 ? 'hot' : c >= 72 ? 'warm' : 'cool'; }
@@ -678,6 +738,7 @@ function appMenu(el, page, tile, index) {
 function widgetMenu(el, tile) {
   const items = [{ label: 'Rename', icon: 'rename', action: () => renameSheet(tile.name, (name) => ({ id: tile.id, name })) }];
   if (tile.widget === 'health') items.unshift({ label: 'Open SYS HEALTH', icon: 'open', action: openHealth });
+  if (tile.widget === 'aio') items.unshift({ label: 'Which header is the pump?', sub: pumpHeaderItems }, '-');
   if (tile.widget === 'power') {
     items.unshift(
       { label: 'Lock', icon: 'lock', action: () => power('lock') },

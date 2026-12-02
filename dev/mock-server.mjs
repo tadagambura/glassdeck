@@ -12,7 +12,7 @@ const PIN = '123456';
 const PORT = Number(process.env.PORT || 8787);
 const config = JSON.parse(fs.readFileSync(path.join(root, 'pc/config.default.json'), 'utf8'));
 const running = new Set(['spotify', 'discord', 'steam', 'chrome']);
-let fanProfile = 'balanced';
+let fanProfile = 'auto';
 let rgb = '64D2FF';
 const t0 = Date.now();
 
@@ -61,7 +61,11 @@ const layout = () => ({
   pages: config.pages,
   monitors,
   closable: closable(),
-  controls: { fanProfiles: config.controls.fanProfiles.map(({ id, name }) => ({ id, name })), rgbPresets: config.controls.rgbPresets },
+  controls: {
+    fanProfiles: config.controls.fanProfiles.map(({ id, name }) => ({ id, name })),
+    pumpModes: [['auto', 'Auto'], ['quiet', 'Quiet'], ['standard', 'Standard'], ['max', 'Max']].map(([id, name]) => ({ id, name })),
+    rgbPresets: config.controls.rgbPresets,
+  },
 });
 
 const sensors = () => ({
@@ -69,6 +73,27 @@ const sensors = () => ({
   cpuTemp: wave(58, 8, 4000), gpuTemp: wave(64, 10, 5000), cpuLoad: wave(22, 15, 3000), gpuLoad: wave(40, 30, 3500), ram: 48,
   fans: [{ name: 'CPU Fan', rpm: Math.round(wave(1150, 200, 4000)) }, { name: 'System Fan #1', rpm: 820 }, { name: 'System Fan #2', rpm: 790 }, { name: 'GPU Fan', rpm: Math.round(wave(1500, 300, 5000)) }],
 });
+
+// A Gigabyte board with the AIO pump on CPU_OPT, like the real one is likely to be
+let pumpMode = 'auto';
+let pumpId = '';
+const PUMP_PCT = { quiet: 60, standard: 80, max: 100 };
+const FAN_PCT = { auto: null, quiet: 38, balanced: 55, turbo: 85 };
+const cooling = () => {
+  const fp = FAN_PCT[fanProfile] ?? null;
+  const pp = PUMP_PCT[pumpMode] ?? null;
+  const heads = [
+    ['/lpc/it8689e/0/control/0', 'CPU Fan', 1150], ['/lpc/it8689e/0/control/1', 'System Fan #1', 820],
+    ['/lpc/it8689e/0/control/2', 'System Fan #2', 790], ['/lpc/it8689e/0/control/4', 'CPU Optional Fan', 2650],
+  ].map(([id, name, base]) => {
+    const isPump = pumpId ? id === pumpId : name === 'CPU Optional Fan';
+    const pct = isPump ? (pp ?? 72) : (fp ?? 45);
+    return { id, name, pct, rpm: Math.round(isPump ? base * (pct / 72) : wave(base * (pct / 45), 40, 3000)), pump: isPump };
+  });
+  const p = heads.find((h) => h.pump);
+  return { ok: true, fanMode: fanProfile, pumpMode, pump: p ? { id: p.id, name: p.name, rpm: p.rpm, pct: p.pct } : null,
+    pumpChosen: !!pumpId, liquidTemp: +wave(31.5, 1.5, 6000).toFixed(1), headers: heads, error: null };
+};
 
 const health = () => {
   const s = sensors();
@@ -134,7 +159,7 @@ http.createServer(async (req, res) => {
   try {
     const key = `${req.method} ${p}`;
     if (key === 'GET /layout') return send(res, 200, layout());
-    if (key === 'GET /state') return send(res, 200, { running: [...running], sensors: sensors(), fanProfile, rgb });
+    if (key === 'GET /state') return send(res, 200, { running: [...running], sensors: sensors(), fanProfile, cooling: cooling(), rgb });
     if (key === 'GET /health') return send(res, 200, health());
     if (key === 'GET /processes') return send(res, 200, procs());
     if (key === 'GET /windows') return send(res, 200, { monitors, windows });
@@ -166,8 +191,11 @@ http.createServer(async (req, res) => {
       const b = await body(req);
       console.log('control', b.type, b.value);
       if (b.type === 'fan') fanProfile = b.value;
+      if (b.type === 'pump') pumpMode = b.value;
+      if (b.type === 'pumpheader') pumpId = b.value;
       if (b.type === 'rgb') rgb = b.value.toUpperCase();
-      return send(res, 200, { ok: true, message: b.type === 'fan' ? `Fans: ${b.value}` : '' });
+      const msg = { fan: `Fans: ${b.value}`, pump: `Pump: ${b.value}`, pumpheader: b.value ? 'Pump header saved' : 'Pump header: automatic' }[b.type] || '';
+      return send(res, 200, { ok: true, message: msg });
     }
     if (key === 'POST /endtask') {
       const b = await body(req);
