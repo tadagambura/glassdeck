@@ -119,7 +119,10 @@ jobs:
           catch { if ($_.Exception.Response.StatusCode.value__ -ne 400) { throw } }
           $body = @{ op = 'play'; file = $up.file } | ConvertTo-Json
           try { Invoke-RestMethod http://localhost:8787/sound -Method Post -Headers $h -Body ([Text.Encoding]::UTF8.GetBytes($body)) -ContentType 'application/json' | Out-Null; Write-Host 'play: ok' }
-          catch { Write-Host "play (no sound card on CI is fine): $($_.ErrorDetails.Message)" }
+          catch {
+            Write-Host "play (no sound card on CI is fine): $($_.ErrorDetails.Message)"
+            if ($_.ErrorDetails.Message -match 'Exception calling') { throw 'Play error is not readable' }
+          }
           $body = @{ op = 'delete'; file = $up.file } | ConvertTo-Json
           $r = Invoke-RestMethod http://localhost:8787/sound -Method Post -Headers $h -Body ([Text.Encoding]::UTF8.GetBytes($body)) -ContentType 'application/json'
           Write-Host "delete: $($r.message)"
