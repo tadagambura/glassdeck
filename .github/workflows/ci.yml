@@ -111,25 +111,32 @@ jobs:
           $log = "$env:RUNNER_TEMP\lhm-set.log"
           $lhm = Start-Job -ArgumentList $log {
             param($log)
+            # GET /gcc?id=..&value=.. plays GIGABYTE Control Center changing a fan
             function S($id, $text, $value) { @{ SensorId = $id; Text = $text; Value = $value; Children = @() } }
-            $tree = @{ Text = 'Sensor'; Children = @(
-              @{ Text = 'CPU'; Children = @((S '/amdcpu/0/temperature/2' 'Core (Tctl/Tdie)' '70.0 °C'), (S '/amdcpu/0/load/0' 'CPU Total' '20.0 %')) },
-              @{ Text = 'GPU'; Children = @((S '/gpu-nvidia/0/temperature/0' 'GPU Core' '55.0 °C'), (S '/gpu-nvidia/0/control/0' 'GPU Fan' '40.0 %')) },
-              @{ Text = 'Board'; Children = @(
-                (S '/lpc/it8689e/0/fan/0' 'CPU Fan' '1100 RPM'), (S '/lpc/it8689e/0/control/0' 'CPU Fan' '45.0 %'),
-                (S '/lpc/it8689e/0/fan/1' 'System Fan #1' '800 RPM'), (S '/lpc/it8689e/0/control/1' 'System Fan #1' '40.0 %'),
-                (S '/lpc/it8689e/0/fan/4' 'CPU Optional Fan' '2700 RPM'), (S '/lpc/it8689e/0/control/4' 'CPU Optional Fan' '72.0 %')) }) }
-            $json = [Text.Encoding]::UTF8.GetBytes((ConvertTo-Json $tree -Depth 10))
+            $bios = @{ '/lpc/it8689e/0/control/0' = 45; '/lpc/it8689e/0/control/1' = 40; '/lpc/it8689e/0/control/4' = 72 }
+            $pct = $bios.Clone()
             $l = New-Object System.Net.HttpListener
             $l.Prefixes.Add('http://+:8085/')
             $l.Start()
             while ($true) {
               $c = $l.GetContext()
-              $out = $json
+              $q = $c.Request.QueryString
               if ($c.Request.HttpMethod -eq 'POST') {
-                $q = $c.Request.QueryString
                 Add-Content $log "$($q['id'])=$($q['value'])"
+                $pct[$q['id']] = if ($q['value'] -eq 'null') { $bios[$q['id']] } else { [int]$q['value'] }
                 $out = [Text.Encoding]::UTF8.GetBytes('{"result":"ok"}')
+              } elseif ($c.Request.Url.AbsolutePath -eq '/gcc') {
+                $pct[$q['id']] = [int]$q['value']
+                $out = [Text.Encoding]::UTF8.GetBytes('{}')
+              } else {
+                $tree = @{ Text = 'Sensor'; Children = @(
+                  @{ Text = 'CPU'; Children = @((S '/amdcpu/0/temperature/2' 'Core (Tctl/Tdie)' '70.0 °C'), (S '/amdcpu/0/load/0' 'CPU Total' '20.0 %')) },
+                  @{ Text = 'GPU'; Children = @((S '/gpu-nvidia/0/temperature/0' 'GPU Core' '55.0 °C'), (S '/gpu-nvidia/0/control/0' 'GPU Fan' '40.0 %')) },
+                  @{ Text = 'Board'; Children = @(
+                    (S '/lpc/it8689e/0/fan/0' 'CPU Fan' '1100 RPM'), (S '/lpc/it8689e/0/control/0' 'CPU Fan' "$($pct['/lpc/it8689e/0/control/0']).0 %"),
+                    (S '/lpc/it8689e/0/fan/1' 'System Fan #1' '800 RPM'), (S '/lpc/it8689e/0/control/1' 'System Fan #1' "$($pct['/lpc/it8689e/0/control/1']).0 %"),
+                    (S '/lpc/it8689e/0/fan/4' 'CPU Optional Fan' '2700 RPM'), (S '/lpc/it8689e/0/control/4' 'CPU Optional Fan' "$($pct['/lpc/it8689e/0/control/4']).0 %")) }) }
+                $out = [Text.Encoding]::UTF8.GetBytes((ConvertTo-Json $tree -Depth 10))
               }
               $c.Response.ContentType = 'application/json'
               $c.Response.OutputStream.Write($out, 0, $out.Length)
@@ -171,6 +178,30 @@ jobs:
           Start-Sleep 1
           $s = Sets; Write-Host "after auto: $($s -join ', ')"
           foreach ($n in 0, 1, 4) { if ($s -notcontains "/lpc/it8689e/0/control/$n=null") { throw "Header $n was not handed back to the BIOS" } }
+
+          # an edited curve: flat 40 % on CPU temperature (CPU header floor is 50 % until the pump is confirmed)
+          $curve = @{ id = 'quiet'; name = 'Silent'; source = 'cpu'; points = @(@(30, 40), @(90, 40)) } | ConvertTo-Json -Compress -Depth 4
+          Write-Host (Send-Control 'fancurve' $curve)
+          Remove-Item $log -ErrorAction SilentlyContinue
+          Write-Host (Send-Control 'fan' 'quiet')
+          Start-Sleep 1
+          $s = Sets; Write-Host "after edited quiet: $($s -join ', ')"
+          if ($s -notcontains '/lpc/it8689e/0/control/1=40' -or $s -notcontains '/lpc/it8689e/0/control/0=50') { throw 'Edited curve not followed' }
+          $lay = Invoke-RestMethod http://localhost:8787/layout -Headers $h
+          $q = @($lay.controls.fanProfiles) | Where-Object { $_.id -eq 'quiet' }
+          if ($q.name -ne 'Silent' -or -not $q.edited -or $q.source -ne 'cpu') { throw 'Edited curve not in the layout' }
+          try { Send-Control 'fancurve' (@{ id = 'quiet'; points = @(@(60, 40), @(30, 50)) } | ConvertTo-Json -Compress); throw 'Backwards curve accepted' }
+          catch { if ($_.Exception.Response.StatusCode.value__ -ne 400) { throw } }
+
+          # GIGABYTE Control Center applies a profile: the tablet must let go, not fight
+          Start-Sleep 7
+          Remove-Item $log -ErrorAction SilentlyContinue
+          $null = Invoke-RestMethod 'http://127.0.0.1:8085/gcc?id=/lpc/it8689e/0/control/1&value=77'
+          Start-Sleep 8
+          $st = Invoke-RestMethod http://localhost:8787/state -Headers $h
+          Write-Host "after GCC change: mode $($st.cooling.fanMode), note: $($st.cooling.note); sent: $((Sets) -join ', ')"
+          if ($st.cooling.fanMode -ne 'auto' -or -not $st.cooling.note) { throw 'Did not step back when something else changed the fans' }
+          if ((Sets) -match 'control/1=') { throw 'Fought GIGABYTE Control Center over System Fan #1' }
 
           try { Send-Control 'pumpheader' '/lpc/nope/0/control/9'; throw 'Unknown pump header accepted' }
           catch { if ($_.Exception.Response.StatusCode.value__ -ne 400) { throw } }
