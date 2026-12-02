@@ -59,9 +59,6 @@ function buildSound(sec) {
   if (SND.list) drawPads();
   if (SND.mixer) drawMixer();
   if (!SND.timer) SND.timer = setInterval(soundTick, 500);
-  // five pages don't fit in the top bar with every label showing
-  const tabs = document.getElementById('tabs');
-  if (tabs) tabs.classList.toggle('many', pagesOf().length > 4);
 }
 
 // Every half second while the page is showing: pads light up from the
