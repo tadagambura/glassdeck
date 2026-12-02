@@ -111,7 +111,7 @@ public static class GlassDeckNative
         wp.length = Marshal.SizeOf(typeof(WINDOWPLACEMENT));
         GetWindowPlacement(h, ref wp);
         if (wp.showCmd == 2) ShowWindow(h, SW_RESTORE);
-        SetForegroundWindow(h);
+        Front(h);
     }
 
     // --------------------------------------------------------------- icons
@@ -205,4 +205,97 @@ public static class GlassDeckNative
     {
         using (var ms = new MemoryStream()) { img.Save(ms, ImageFormat.Png); return ms.ToArray(); }
     }
+    // ------------------------------------------------- all windows & snapping
+    [DllImport("user32.dll")] static extern bool SetProcessDpiAwarenessContext(IntPtr ctx);
+    [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder sb, int max);
+    [DllImport("user32.dll")] static extern bool IsZoomed(IntPtr h);
+    [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongW")] static extern int GetWindowLong(IntPtr h, int idx);
+    [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
+    [DllImport("user32.dll")] static extern bool IsWindow(IntPtr h);
+    [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr hWnd, int attr, out RECT value, int size);
+
+    /// Real pixels everywhere, even with different scaling per monitor.
+    public static void MakeDpiAware()
+    {
+        try { if (SetProcessDpiAwarenessContext(new IntPtr(-4))) return; } catch { }  // per-monitor v2
+        try { SetProcessDPIAware(); } catch { }
+    }
+
+    public class WinInfo
+    {
+        public long Handle; public int Pid; public string Title;
+        public int X, Y, W, H; public bool Max, Min;
+    }
+
+    static RECT VisibleRect(IntPtr h)
+    {
+        RECT r;
+        if (DwmGetWindowAttribute(h, 9 /*EXTENDED_FRAME_BOUNDS*/, out r, Marshal.SizeOf(typeof(RECT))) == 0) return r;
+        GetWindowRect(h, out r);
+        return r;
+    }
+
+    /// The windows Alt-Tab would show, front to back.
+    public static WinInfo[] AllWindows()
+    {
+        var list = new List<WinInfo>();
+        EnumWindows(delegate (IntPtr h, IntPtr l)
+        {
+            if (!IsWindowVisible(h) || GetWindow(h, 4) != IntPtr.Zero || IsCloaked(h)) return true;
+            int ex = GetWindowLong(h, -20);
+            if ((ex & 0x80) != 0 /*TOOLWINDOW*/ || (ex & 0x08000000) != 0 /*NOACTIVATE*/) return true;
+            int len = GetWindowTextLength(h);
+            if (len == 0) return true;
+            var sb = new StringBuilder(len + 1);
+            GetWindowText(h, sb, sb.Capacity);
+            uint pid; GetWindowThreadProcessId(h, out pid);
+            var w = new WinInfo { Handle = h.ToInt64(), Pid = (int)pid, Title = sb.ToString(), Max = IsZoomed(h), Min = IsIconic(h) };
+            RECT r;
+            if (w.Min)
+            {
+                var wp = new WINDOWPLACEMENT();
+                wp.length = Marshal.SizeOf(typeof(WINDOWPLACEMENT));
+                GetWindowPlacement(h, ref wp);
+                r = wp.rcNormalPosition;
+            }
+            else r = VisibleRect(h);
+            w.X = r.Left; w.Y = r.Top; w.W = r.Right - r.Left; w.H = r.Bottom - r.Top;
+            if (w.W > 0 && w.H > 0) list.Add(w);
+            return true;
+        }, IntPtr.Zero);
+        return list.ToArray();
+    }
+
+    // Lets a background process bring a window to the front.
+    static void Front(IntPtr h)
+    {
+        keybd_event(0x12, 0, 0, UIntPtr.Zero);
+        keybd_event(0x12, 0, 2, UIntPtr.Zero);
+        SetForegroundWindow(h);
+    }
+
+    /// Puts the window's visible edges exactly on (x, y, w, h), or maximises
+    /// it on the monitor that area belongs to.
+    public static bool Snap(long handle, int x, int y, int w, int hgt, bool maximize)
+    {
+        var h = new IntPtr(handle);
+        if (!IsWindow(h)) return false;
+        ShowWindow(h, SW_RESTORE);
+        RECT wr, fr;
+        GetWindowRect(h, out wr);
+        fr = VisibleRect(h);
+        // the invisible resize border Windows 10/11 puts around most windows
+        int l = fr.Left - wr.Left, t = fr.Top - wr.Top, r = wr.Right - fr.Right, b = wr.Bottom - fr.Bottom;
+        if (l < 0 || l > 20) { l = t = r = b = 0; }
+        SetWindowPos(h, IntPtr.Zero, x - l, y - t, w + l + r, hgt + t + b, SWP_NOZORDER);
+        if (maximize) ShowWindow(h, SW_MAXIMIZE);
+        Front(h);
+        return true;
+    }
+
+    public static bool Minimize(long handle) { return ShowWindow(new IntPtr(handle), 6); }
+    public static bool CloseWindow(long handle) { return PostMessage(new IntPtr(handle), 0x0010 /*WM_CLOSE*/, IntPtr.Zero, IntPtr.Zero); }
+    public static void FocusHandle(long handle) { Focus(new IntPtr(handle)); }
 }
