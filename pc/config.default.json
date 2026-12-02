@@ -111,6 +111,11 @@
     {
       "id": "displays", "title": "Displays", "kind": "displays",
       "tiles": []
+    },
+    {
+      "id": "sound", "title": "Sound", "kind": "sound",
+      "tiles": []
     }
-  ]
+  ],
+  "soundPageAdded": true
 }

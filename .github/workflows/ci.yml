@@ -45,7 +45,7 @@ jobs:
           catch { if ($_.Exception.Response.StatusCode.value__ -ne 401) { throw } }
 
           $layout = Invoke-RestMethod http://localhost:8787/layout -Headers $h
-          if (@($layout.pages).Count -ne 4) { throw 'Expected 4 pages' }
+          if (@($layout.pages).Count -ne 5) { throw 'Expected 5 pages' }
           $state = Invoke-RestMethod http://localhost:8787/state -Headers $h
           $health = Invoke-RestMethod http://localhost:8787/health -Headers $h
           Write-Host "health: $($health | ConvertTo-Json -Compress -Depth 6)"
@@ -98,6 +98,36 @@ jobs:
 
           $body = @{ page = 'custom'; index = 9; tile = @{ appId = 'C:\definitely\not\installed.exe' } } | ConvertTo-Json
           try { Invoke-RestMethod http://localhost:8787/tile -Method Put -Headers $h -Body $body -ContentType 'application/json'; throw 'Uninstalled app was added' }
+          catch { if ($_.Exception.Response.StatusCode.value__ -ne 400) { throw } }
+
+          # soundboard: upload a half-second WAV, rename it, refuse junk, delete it
+          $rate = 8000; $n = 4000
+          $ms = New-Object IO.MemoryStream; $w = New-Object IO.BinaryWriter($ms)
+          $w.Write([Text.Encoding]::ASCII.GetBytes('RIFF')); $w.Write([int](36 + $n)); $w.Write([Text.Encoding]::ASCII.GetBytes('WAVEfmt '))
+          $w.Write([int]16); $w.Write([int16]1); $w.Write([int16]1); $w.Write([int]$rate); $w.Write([int]$rate); $w.Write([int16]1); $w.Write([int16]8)
+          $w.Write([Text.Encoding]::ASCII.GetBytes('data')); $w.Write([int]$n); for ($i = 0; $i -lt $n; $i++) { $w.Write([byte](128 + 60 * [math]::Sin($i / 4))) }
+          $wav = $ms.ToArray()
+          $uni = "Airhorn $([char]0xFC)n$([char]0xEF)code"
+          $up = Invoke-RestMethod "http://localhost:8787/sound/upload?name=$([uri]::EscapeDataString("$uni.mp3"))" -Method Post -Headers $h -Body $wav -ContentType 'application/octet-stream'
+          Write-Host "upload: $($up.message) -> $($up.file)"
+          if ($up.file -ne "$uni.wav") { throw "Uploaded file named $($up.file)" }
+          $body = @{ op = 'update'; file = $up.file; name = 'Horn'; volume = 70; color = '#5865f2' } | ConvertTo-Json
+          $r = Invoke-RestMethod http://localhost:8787/sound -Method Post -Headers $h -Body ([Text.Encoding]::UTF8.GetBytes($body)) -ContentType 'application/json'
+          $pad = @($r.sounds.items) | Where-Object { $_.file -eq $up.file }
+          if ($pad.name -ne 'Horn' -or $pad.volume -ne 70) { throw 'Sound edit did not stick' }
+          try { Invoke-RestMethod http://localhost:8787/sound/upload?name=x -Method Post -Headers $h -Body ([Text.Encoding]::ASCII.GetBytes('<html>not a sound</html>')) -ContentType 'application/octet-stream'; throw 'Junk accepted as a sound' }
+          catch { if ($_.Exception.Response.StatusCode.value__ -ne 400) { throw } }
+          $body = @{ op = 'play'; file = $up.file } | ConvertTo-Json
+          try { Invoke-RestMethod http://localhost:8787/sound -Method Post -Headers $h -Body ([Text.Encoding]::UTF8.GetBytes($body)) -ContentType 'application/json' | Out-Null; Write-Host 'play: ok' }
+          catch { Write-Host "play (no sound card on CI is fine): $($_.ErrorDetails.Message)" }
+          $body = @{ op = 'delete'; file = $up.file } | ConvertTo-Json
+          $r = Invoke-RestMethod http://localhost:8787/sound -Method Post -Headers $h -Body ([Text.Encoding]::UTF8.GetBytes($body)) -ContentType 'application/json'
+          Write-Host "delete: $($r.message)"
+          if (@($r.sounds.items | Where-Object { $_.file -eq $up.file }).Count) { throw 'Sound not deleted' }
+          $mix = Invoke-RestMethod http://localhost:8787/mixer -Headers $h
+          Write-Host "mixer: $($mix | ConvertTo-Json -Compress -Depth 5)"
+          $body = @{ op = 'appvolume'; key = 'no-such-app'; value = 50 } | ConvertTo-Json
+          try { Invoke-RestMethod http://localhost:8787/mixer -Method Post -Headers $h -Body $body -ContentType 'application/json'; throw 'Missing app accepted' }
           catch { if ($_.Exception.Response.StatusCode.value__ -ne 400) { throw } }
 
           Stop-Job $job
@@ -221,7 +251,7 @@ jobs:
           node-version: 22
       - name: Check layout and scripts
         run: |
-          node -e 'const c=require("./pc/config.default.json"); for (const p of c.pages.filter(p=>p.kind!=="displays")) { const cells=p.tiles.reduce((n,t)=>n+((t&&t.span)||1),0); if (cells!==12) throw new Error(p.id+" has "+cells+" cells, needs 12"); } console.log("layout ok")'
+          node -e 'const c=require("./pc/config.default.json"); for (const p of c.pages.filter(p=>!["displays","sound"].includes(p.kind))) { const cells=p.tiles.reduce((n,t)=>n+((t&&t.span)||1),0); if (cells!==12) throw new Error(p.id+" has "+cells+" cells, needs 12"); } console.log("layout ok")'
           for f in $(git ls-files '*.js' '*.mjs'); do node --check "$f"; done
           node dev/make-icons.mjs && git diff --exit-code ui/icons.js
 

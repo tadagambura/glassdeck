@@ -11,6 +11,8 @@ import android.view.View;
 import android.view.Window;
 import android.view.WindowManager;
 import android.webkit.JavascriptInterface;
+import android.webkit.ValueCallback;
+import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
@@ -27,6 +29,8 @@ import java.util.Collections;
 /** Full-screen, always-on host for the GlassDeck UI (assets/index.html). */
 public class MainActivity extends Activity {
     private WebView web;
+    private ValueCallback<Uri[]> filePick;
+    private static final int PICK_FILE = 7;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -60,10 +64,48 @@ public class MainActivity extends Activity {
             }
         });
 
+        // <input type="file"> (adding sounds from the tablet)
+        web.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> cb, FileChooserParams params) {
+                if (filePick != null) filePick.onReceiveValue(null);
+                filePick = cb;
+                Intent i = new Intent(Intent.ACTION_GET_CONTENT);
+                i.addCategory(Intent.CATEGORY_OPENABLE);
+                i.setType("audio/*");
+                i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, params.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE);
+                try {
+                    startActivityForResult(Intent.createChooser(i, "Pick sounds"), PICK_FILE);
+                } catch (Exception e) {
+                    filePick = null;
+                    return false;
+                }
+                return true;
+            }
+        });
+
         setContentView(web);
         if (state != null) web.restoreState(state);
         else web.loadUrl("file:///android_asset/index.html");
         hideBars();
+    }
+
+    @Override
+    @SuppressWarnings("deprecation")
+    protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        if (request != PICK_FILE || filePick == null) return;
+        Uri[] picked = null;
+        if (result == RESULT_OK && data != null) {
+            if (data.getClipData() != null) {
+                picked = new Uri[data.getClipData().getItemCount()];
+                for (int i = 0; i < picked.length; i++) picked[i] = data.getClipData().getItemAt(i).getUri();
+            } else if (data.getData() != null) {
+                picked = new Uri[]{data.getData()};
+            }
+        }
+        filePick.onReceiveValue(picked);
+        filePick = null;
     }
 
     @Override
@@ -77,7 +119,7 @@ public class MainActivity extends Activity {
         super.onResume();
         hideBars();
         web.onResume();
-        web.evaluateJavascript("window.GlassDeck && GlassDeck.resume()", null);
+        web.evaluateJavascript("window.GlassDeck && GlassDeck.resume(); window.GlassDeckSound && GlassDeckSound.refresh()", null);
     }
 
     @Override
@@ -176,6 +218,19 @@ public class MainActivity extends Activity {
                 } catch (Exception ignored) { }
             }).start();
             return true;
+        }
+
+        /** Opens a sound website; its downloads go to the PC at pcBase with this PIN. */
+        @JavascriptInterface
+        public void browse(String url, String pcBase, String pin, String pcName) {
+            if (url == null || !(url.startsWith("https://") || url.startsWith("http://"))) return;
+            if (pcBase == null || !pcBase.startsWith("http://")) return;
+            Intent i = new Intent(MainActivity.this, BrowseActivity.class);
+            i.putExtra(BrowseActivity.EXTRA_URL, url);
+            i.putExtra(BrowseActivity.EXTRA_PC, pcBase);
+            i.putExtra(BrowseActivity.EXTRA_PIN, pin);
+            i.putExtra(BrowseActivity.EXTRA_NAME, pcName);
+            runOnUiThread(() -> startActivity(i));
         }
 
         @JavascriptInterface
