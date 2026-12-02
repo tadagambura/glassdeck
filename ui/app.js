@@ -145,15 +145,25 @@ function toast(msg, err = false) {
 }
 
 // ---------------------------------------------------------- press logic
+// The tap fires on finger-up, not on the browser's click: inside the swipeable
+// pager, click is lost when the finger wobbles, when it lifts just outside a
+// tile that shrank under it, or when a swipe was still settling. The click
+// the browser sends afterwards is swallowed, so whatever the tap opened under
+// the finger doesn't get pressed too.
+let swallowClickUntil = 0;
+document.addEventListener('click', (e) => {
+  if (Date.now() < swallowClickUntil) { swallowClickUntil = 0; e.stopPropagation(); e.preventDefault(); }
+}, true);
+
 function attachPress(el, { tap, long, scale = true }) {
-  // Visual press and long-press come from pointer events; the tap itself
-  // comes from the browser's click, which never fires after a scroll and
-  // fires before anything we open could sit under the finger.
-  let timer = null, sx = 0, sy = 0, active = false, fired = false, moved = false;
+  let timer = null, sx = 0, sy = 0, active = false, fired = false, moved = false, inner = false;
   const cancel = () => { active = false; clearTimeout(timer); el.classList.remove('pressed'); };
   el.addEventListener('pointerdown', (e) => {
     if (e.button > 0) return;
     active = true; fired = false; moved = false; sx = e.clientX; sy = e.clientY;
+    // a press on a button inside this element (a key, a swatch) is that button's
+    const c = e.target.closest && e.target.closest('button, input, label, select');
+    inner = !!c && c !== el && el.contains(c);
     const r = el.getBoundingClientRect();
     el.style.setProperty('--px', `${e.clientX - r.left}px`);
     el.style.setProperty('--py', `${e.clientY - r.top}px`);
@@ -170,7 +180,13 @@ function attachPress(el, { tap, long, scale = true }) {
   });
   el.addEventListener('pointerup', (e) => {
     if (Math.hypot(e.clientX - sx, e.clientY - sy) > 12) moved = true;
+    const go = active && !moved && !fired && !inner && !!tap;
     cancel();
+    if (!go) return;
+    swallowClickUntil = Date.now() + 600;
+    el.classList.add('tapped');
+    setTimeout(() => el.classList.remove('tapped'), 220);
+    haptic(8); tap(e);
   });
   el.addEventListener('pointercancel', () => { moved = true; cancel(); });
   el.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -178,11 +194,6 @@ function attachPress(el, { tap, long, scale = true }) {
   el.addEventListener('click', (e) => {
     if (fired) { e.stopPropagation(); e.preventDefault(); fired = false; }
   }, true);
-  el.addEventListener('click', (e) => {
-    if (!tap || moved) return;
-    if (e.target !== el && e.target.closest('button, input, label') && el.contains(e.target.closest('button, input, label'))) return;
-    haptic(8); tap(e);
-  });
 }
 
 // --------------------------------------------------------------- render
@@ -282,11 +293,10 @@ function buildWidget(el, t) {
       const profiles = (S.layout.controls && S.layout.controls.fanProfiles) || [];
       el.innerHTML = `<div class="w-head"><span>${name}</span></div>
         <div class="seg">${profiles.map((p) => `<button data-p="${esc(p.id)}">${esc(p.name)}</button>`).join('')}</div>`;
-      el.querySelectorAll('.seg button').forEach((b) => b.addEventListener('click', () => {
-        haptic(10);
+      el.querySelectorAll('.seg button').forEach((b) => attachPress(b, { scale: false, tap: () => {
         el.querySelectorAll('.seg button').forEach((x) => x.classList.toggle('on', x === b));
         control('fan', b.dataset.p);
-      }));
+      } }));
       break;
     }
     case 'rgb': {
@@ -295,21 +305,21 @@ function buildWidget(el, t) {
         <div class="swatches">${presets.map((h) => `<button class="swatch" data-c="${esc(h)}" style="--c:#${esc(h)}"></button>`).join('')}
         <label class="swatch custom" aria-label="Pick a colour"><input type="color" value="#64d2ff"></label>
         <button class="swatch off" data-c="000000">OFF</button></div>`;
-      el.querySelectorAll('.swatch[data-c]').forEach((b) => b.addEventListener('click', () => setRgb(el, b.dataset.c)));
+      el.querySelectorAll('.swatch[data-c]').forEach((b) => attachPress(b, { scale: false, tap: () => setRgb(el, b.dataset.c) }));
       el.querySelector('input[type=color]').addEventListener('change', (e) => setRgb(el, e.target.value.slice(1)));
       break;
     }
     case 'playback':
       el.innerHTML = `<div class="w-head"><span>${name}</span></div><div class="keys">
         ${['prev', 'playpause', 'next', 'voldown', 'mute', 'volup'].map((k) => `<button class="key" data-k="${k}" aria-label="${k}">${SVG[k === 'playpause' ? 'play' : k]}</button>`).join('')}</div>`;
-      el.querySelectorAll('.key').forEach((b) => b.addEventListener('click', () => { haptic(8); control('media', b.dataset.k, true); }));
+      el.querySelectorAll('.key').forEach((b) => attachPress(b, { scale: false, tap: () => control('media', b.dataset.k, true) }));
       break;
     case 'power':
       el.innerHTML = `<div class="w-head"><span>${name}</span></div><div class="keys" style="grid-template-columns:1fr 1fr">
         <button class="key" data-p="lock" aria-label="Lock">${SVG.lock}</button>
         <button class="key" data-p="sleep" aria-label="Sleep">${SVG.sleep}</button></div>
         <div class="hint">Hold for restart / shut down</div>`;
-      el.querySelectorAll('.key').forEach((b) => b.addEventListener('click', () => { haptic(10); power(b.dataset.p); }));
+      el.querySelectorAll('.key').forEach((b) => attachPress(b, { scale: false, tap: () => power(b.dataset.p) }));
       break;
     default:
       el.innerHTML = `<span class="label">${name}</span>`;
