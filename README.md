@@ -55,15 +55,15 @@ You need: the PC and the tablet on the **same Wi-Fi / home network**.
 
 | For | Do this |
 |---|---|
-| **GIGABYTE Control Center** | Keep it for drivers and BIOS updates, but let the tablet do fans and lighting: both drive the same chips and would fight. Stop Control Center starting with Windows (*Task Manager → Startup apps*). `install.cmd` reminds you if it's installed. |
 | **AIO pump** | GlassDeck guesses the pump's fan header (named *pump* / *OPT*, or spinning much faster than the fans). If it guesses wrong, **hold the AIO tile → Which header is the pump?** |
 | **Wake PC** from the tablet | Turn on *Wake on LAN* in the BIOS and in the network adapter's settings (*Power Management → Allow this device to wake the computer*). The tablet shows **Wake PC** when the PC is off. |
 | Keep the tablet on | It stays awake while GlassDeck is open and dims to a clock after 5 minutes idle (Settings → *Dim to a clock after*). |
 
 ### Fans, pump and lighting
 
-- **Auto** (the default) leaves every fan and the pump on the BIOS curves. Nothing changes until you pick a mode.
-- **Quiet / Balanced / Turbo** follow the hotter of CPU and GPU. Fans never drop below 30 % (CPU headers 50 % until the pump's header is confirmed, in case the pump is on one), and at 85 °C everything goes to 100 %.
+- **GIGABYTE** (called *BIOS* on other boards; the default) leaves every fan and the pump on the board's own curves: on a GIGABYTE board, the Smart Fan profiles saved in GIGABYTE Control Center or the BIOS. Nothing changes until you pick another mode.
+- **Quiet / Balanced / Turbo** are the tablet's own curves. Hold the Fans tile → **Edit fan curves…** to drag the points (copy them from Control Center's Smart Fan graph), rename them, and pick what they follow: CPU, GPU or the hotter of the two. Fans never drop below 20 % (CPU headers 50 % until the pump's header is confirmed, in case the pump is on one), and at 85 °C everything goes to 100 %.
+- **With GIGABYTE Control Center:** both can stay installed. Whoever changed the fans last is in charge. If Control Center (or anything else) changes a fan while the tablet is driving it, the tablet hands the fans back and says so, instead of fighting. The fan speeds on the tablet are always live, whoever is in charge.
 - **Pump:** Quiet 60 %, Standard 80 %, Max 100 %.
 - Stopping GlassDeck hands everything back to the BIOS.
 - **Lighting:** the colour goes to everything OpenRGB finds (fans on the board's ARGB headers, RAM, board, graphics card).
