@@ -166,7 +166,7 @@ body:not(.still) .backdrop svg { animation: sway 70s ease-in-out infinite altern
 
 /* ---------------------------------------------------------------- pages */
 .pager { flex: 1; min-height: 0; display: flex; overflow-x: auto; overflow-y: hidden; scroll-snap-type: x mandatory;
-  scrollbar-width: none; overscroll-behavior: contain; border-radius: 16px; gap: 14px; }
+  scrollbar-width: none; overscroll-behavior: contain; border-radius: 16px; gap: 14px; container-type: size; }
 .pager::-webkit-scrollbar { display: none; }
 .page { flex: 0 0 100%; min-width: 0; min-height: 0; scroll-snap-align: center; scroll-snap-stop: always;
   display: grid; gap: var(--gap); grid-auto-flow: row dense;
@@ -261,7 +261,7 @@ body:not(.still) .backdrop svg { animation: sway 70s ease-in-out infinite altern
 .net .c-head { max-width: 34%; min-width: 120px; }
 
 /* welcome card */
-.welcome { padding: 24px 24px 20px; justify-content: space-between; background: #0c0c0e; }
+.welcome { padding: 24px 24px 20px; justify-content: space-between; background: #0c0c0e; container-type: inline-size; }
 .welcome .art { opacity: .95; }
 .welcome small { font-size: 13px; color: var(--ink-3); }
 .welcome h2 { margin: 2px 0 0; font-family: var(--display); font-size: clamp(28px, 3.4vw, 42px); font-weight: 800; letter-spacing: -1px; line-height: 1.1;
@@ -527,6 +527,45 @@ body.nospin .fan svg { animation: none; }
 }
 @media (max-width: 760px) {
   .pill-toggle, .me .who { display: none; }
+}
+
+/* A narrow welcome card: the SYS HEALTH button goes under the checks */
+@container (max-width: 380px) {
+  .checks { padding-right: 0; gap: 8px; }
+  .welcome .pill-btn { position: relative; right: auto; bottom: auto; align-self: flex-start; margin-top: 12px; }
+  .welcome h2 { font-size: 30px; }
+}
+
+/* Short or narrow landscape tablets (a MatePad is 1024 x 640): Home is two
+   screens that snap, status on the first, controls on the second, so every
+   card keeps room for its buttons. The next row peeks in at the bottom. */
+@media (orientation: landscape) and (max-width: 1180px), (orientation: landscape) and (max-height: 760px) {
+  .frame { top: calc(6px + env(safe-area-inset-top)); bottom: calc(6px + env(safe-area-inset-bottom));
+    left: calc(6px + env(safe-area-inset-left)); right: calc(6px + env(safe-area-inset-right)); padding: 8px; gap: 10px; border-radius: 18px; }
+  .side { padding-top: 16px; }
+  .brand { padding-bottom: 14px; }
+  .ni { min-height: 42px; }
+  .nav .sec { padding-top: 12px; }
+  .nav .sub button { height: 34px; }
+  /* the header's avatar opens the same settings, so the PC row can go */
+  .device, #pcSub { display: none; }
+  .pc-card { padding: 12px; }
+  .pc-row { margin-bottom: 10px; }
+  .head { min-height: 50px; padding-top: 2px; }
+  .titles h1 { font-size: 23px; }
+  .main { gap: 8px; }
+  :root { --gap: 10px; }
+  .page.dash { grid-template-columns: repeat(6, minmax(0, 1fr)); grid-template-rows: none;
+    grid-auto-rows: calc((100cqh - 2 * var(--gap) - 22px) / 3);
+    grid-template-areas: "wel wel cpu cpu ram ram" "wel wel gpu gpu sto sto" "net net net net net net"
+      "fan fan fan aio aio aio" "rgb rgb rgb set set set" "snd snd snd set set set";
+    scroll-snap-type: y mandatory; }
+  .page.dash > [data-area="wel"], .page.dash > [data-area="fan"] { scroll-snap-align: start; }
+  .card { padding: 14px 16px; }
+  .stat { padding-right: 44px; }
+  .ring { --rs: clamp(54px, calc(100cqh - 64px), 80px); }
+  .net .c-head { max-width: 30%; }
+  .spark { left: 30%; width: calc(70% - 44px); }
 }
 
 @media (prefers-reduced-motion: reduce) {
