@@ -135,6 +135,27 @@ function find(id) {
   return null;
 }
 
+// ------------------------------------------------------- soundboard & mixer
+const sounds = { volume: 80, items: [
+  ['Airhorn.mp3', 'Airhorn', '#ff6b6b', 3200], ['Bruh.mp3', 'Bruh', '', 900], ['Vine boom.mp3', 'Vine boom', '#5865f2', 1400],
+  ['Sad trombone.mp3', 'Sad trombone', '#ffb689', 4100], ['Applause.wav', 'Applause', '#23a55a', 6000], ['Emotional damage.mp3', 'Emotional damage', '', 1800],
+  ['Rizz.mp3', 'Rizz', '#c77dff', 1200],
+].map(([file, name, color, len]) => ({ file, name, color, volume: 100, kb: 40 + len / 50, len })) };
+const playing = new Map(); // file -> started at
+const soundList = () => ({ folder: 'C:\\Users\\Tao\\Music\\GlassDeck Sounds', volume: sounds.volume, items: sounds.items.map(({ len, ...i }) => i) });
+const nowPlaying = () => [...playing].flatMap(([file, t]) => {
+  const it = sounds.items.find((i) => i.file === file);
+  const pos = Date.now() - t;
+  if (!it || pos > it.len) { playing.delete(file); return []; }
+  return [{ file, pos, len: it.len }];
+});
+const mixer = {
+  output: { devices: [{ id: 'o1', name: 'Speakers (Realtek(R) Audio)', default: true }, { id: 'o2', name: 'Headset (HyperX Cloud II)', default: false }, { id: 'o3', name: 'LG ULTRAGEAR (NVIDIA High Definition Audio)', default: false }], volume: 42, muted: false },
+  input: { devices: [{ id: 'i1', name: 'Microphone (HyperX Cloud II)', default: true }, { id: 'i2', name: 'Microphone (Realtek(R) Audio)', default: false }], volume: 80, muted: false },
+  apps: [['spotify', 'Spotify', 64, true], ['discord', 'Discord', 100, true], ['chrome', 'Google Chrome', 80, false], ['steam', 'Steam', 50, false], ['valorant', 'VALORANT', 70, true], ['system', 'System sounds', 30, false]]
+    .map(([key, name, volume, active]) => ({ key, name, volume, muted: false, active })),
+};
+
 function send(res, status, obj, type = 'application/json') {
   res.writeHead(status, { 'Content-Type': type, 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store' });
   res.end(type === 'application/json' ? JSON.stringify(obj) : obj);
@@ -167,7 +188,52 @@ http.createServer(async (req, res) => {
   try {
     const key = `${req.method} ${p}`;
     if (key === 'GET /layout') return send(res, 200, layout());
-    if (key === 'GET /state') return send(res, 200, { running: [...running], sensors: sensors(), fanProfile, cooling: cooling(), rgb });
+    if (key === 'GET /state') return send(res, 200, { playing: nowPlaying(), running: [...running], sensors: sensors(), fanProfile, cooling: cooling(), rgb });
+    if (key === 'GET /sounds') return send(res, 200, soundList());
+    if (key === 'POST /sound') {
+      const b = await body(req);
+      console.log('sound', b.op, b.file || b.url || b.value || '');
+      const it = sounds.items.find((i) => i.file === b.file);
+      let message = '';
+      if (b.op === 'play') { if (playing.has(b.file)) playing.delete(b.file); else playing.set(b.file, Date.now()); }
+      else if (b.op === 'stop') { if (b.file) playing.delete(b.file); else playing.clear(); }
+      else if (b.op === 'update' && it) { if (b.name) it.name = b.name; if (b.volume != null) it.volume = b.volume; if (b.color != null) it.color = b.color; message = 'Saved'; }
+      else if (b.op === 'move' && it) { sounds.items.splice(sounds.items.indexOf(it), 1); sounds.items.splice(b.index, 0, it); }
+      else if (b.op === 'delete' && it) { sounds.items.splice(sounds.items.indexOf(it), 1); message = `Moved ${it.name} to the Recycle Bin`; }
+      else if (b.op === 'volume') sounds.volume = b.value;
+      else if (b.op === 'folder') message = 'The sounds folder is open on the PC';
+      else if (b.op === 'import') {
+        if (!/^https?:\/\//.test(b.url || '')) return send(res, 400, { error: 'Paste a link that starts with https://' });
+        const name = b.name || decodeURIComponent(b.url.split('/').pop().replace(/\.\w+(\?.*)?$/, ''));
+        sounds.items.push({ file: `${name}.mp3`, name, color: '', volume: 100, kb: 50, len: 2000 }); message = `Added ${name}`;
+      } else return send(res, 400, { error: 'Unknown sound action.' });
+      return send(res, 200, { ok: true, message, sounds: soundList() });
+    }
+    if (key === 'POST /sound/upload') {
+      let n = 0; for await (const c of req) n += c.length;
+      const name = (url.searchParams.get('name') || 'Sound').replace(/\.\w+$/, '');
+      console.log('upload', name, n, 'bytes');
+      sounds.items.push({ file: `${name}.mp3`, name, color: '', volume: 100, kb: Math.round(n / 1024), len: 2500 });
+      return send(res, 200, { ok: true, message: `Added ${name}`, file: `${name}.mp3`, sounds: soundList() });
+    }
+    if (key === 'GET /mixer') return send(res, 200, { ok: true, ...mixer, apps: mixer.apps.map((a) => ({ ...a, active: a.active && Math.random() > 0.1 })) });
+    if (key === 'POST /mixer') {
+      const b = await body(req);
+      console.log('mixer', b.op, b.flow ?? '', b.key || b.id || '', b.value ?? '');
+      const side = b.flow === 1 ? mixer.input : mixer.output;
+      let message = '';
+      if (b.op === 'volume') side.volume = b.value;
+      else if (b.op === 'mute') side.muted = b.value;
+      else if (b.op === 'appvolume' || b.op === 'appmute') {
+        const a = mixer.apps.find((x) => x.key === b.key);
+        if (!a) return send(res, 400, { error: "That app isn't playing sound any more." });
+        if (b.op === 'appvolume') a.volume = b.value; else a.muted = b.value;
+      } else if (b.op === 'device') {
+        side.devices.forEach((d) => { d.default = d.id === b.id; });
+        message = `${b.flow === 1 ? 'Mic' : 'Sound'}: ${side.devices.find((d) => d.id === b.id).name}`;
+      }
+      return send(res, 200, { ok: true, message, mixer: { ok: true, ...mixer } });
+    }
     if (key === 'GET /health') return send(res, 200, health());
     if (key === 'GET /processes') return send(res, 200, procs());
     if (key === 'GET /windows') return send(res, 200, { monitors, windows });
