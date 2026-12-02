@@ -145,11 +145,14 @@ function toast(msg, err = false) {
 
 // ---------------------------------------------------------- press logic
 function attachPress(el, { tap, long, scale = true }) {
-  let timer = null, sx = 0, sy = 0, active = false, fired = false;
+  // Visual press and long-press come from pointer events; the tap itself
+  // comes from the browser's click, which never fires after a scroll and
+  // fires before anything we open could sit under the finger.
+  let timer = null, sx = 0, sy = 0, active = false, fired = false, moved = false;
   const cancel = () => { active = false; clearTimeout(timer); el.classList.remove('pressed'); };
   el.addEventListener('pointerdown', (e) => {
     if (e.button > 0) return;
-    active = true; fired = false; sx = e.clientX; sy = e.clientY;
+    active = true; fired = false; moved = false; sx = e.clientX; sy = e.clientY;
     const r = el.getBoundingClientRect();
     el.style.setProperty('--px', `${e.clientX - r.left}px`);
     el.style.setProperty('--py', `${e.clientY - r.top}px`);
@@ -161,16 +164,24 @@ function attachPress(el, { tap, long, scale = true }) {
       }, 480);
     }
   });
-  el.addEventListener('pointermove', (e) => { if (active && Math.hypot(e.clientX - sx, e.clientY - sy) > 12) cancel(); });
-  el.addEventListener('pointerup', (e) => {
-    if (!active) return;
-    cancel();
-    if (!fired && tap) { haptic(8); tap(e); }
+  el.addEventListener('pointermove', (e) => {
+    if (active && Math.hypot(e.clientX - sx, e.clientY - sy) > 12) { moved = true; cancel(); }
   });
-  el.addEventListener('pointercancel', cancel);
+  el.addEventListener('pointerup', (e) => {
+    if (Math.hypot(e.clientX - sx, e.clientY - sy) > 12) moved = true;
+    cancel();
+  });
+  el.addEventListener('pointercancel', () => { moved = true; cancel(); });
   el.addEventListener('contextmenu', (e) => e.preventDefault());
-  // after a long-press, swallow the click that follows on inner buttons
-  el.addEventListener('click', (e) => { if (fired) { e.stopPropagation(); e.preventDefault(); fired = false; } }, true);
+  // after a long-press, swallow the click that follows (also on inner buttons)
+  el.addEventListener('click', (e) => {
+    if (fired) { e.stopPropagation(); e.preventDefault(); fired = false; }
+  }, true);
+  el.addEventListener('click', (e) => {
+    if (!tap || moved) return;
+    if (e.target !== el && e.target.closest('button, input, label') && el.contains(e.target.closest('button, input, label'))) return;
+    haptic(8); tap(e);
+  });
 }
 
 // --------------------------------------------------------------- render
@@ -920,7 +931,15 @@ function boot() {
   tickClock();
   setInterval(tickClock, 1000 * 15);
 
-  $('#scrim').addEventListener('click', () => { closeMenu(); if ($('#sheet').dataset.dismiss) closeSheet(); });
+  // only a touch that starts on the backdrop closes things
+  let scrimDown = false;
+  $('#scrim').addEventListener('pointerdown', () => { scrimDown = true; });
+  $('#scrim').addEventListener('click', () => {
+    if (!scrimDown) return;
+    scrimDown = false;
+    closeMenu();
+    if ($('#sheet').dataset.dismiss) closeSheet();
+  });
   $('#settingsBtn').addEventListener('click', () => settingsSheet(false));
   $('#status').addEventListener('click', () => settingsSheet(false));
   $('#retryBtn').addEventListener('click', () => { toast('Trying again…'); refreshState(); });

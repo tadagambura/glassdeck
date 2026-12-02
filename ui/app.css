@@ -103,7 +103,7 @@ body[data-wall="mono"] .blob { filter: grayscale(1); opacity: .5; }
 .round svg { width: 21px; height: 21px; opacity: .9; }
 
 /* ---------------------------------------------------------------- pages */
-.pager { z-index: 1; position: fixed; top: 76px; bottom: 48px; left: 0; right: 0; display: flex;
+.pager { position: fixed; top: 76px; bottom: 48px; left: 0; right: 0; display: flex;
   overflow-x: auto; overflow-y: hidden; scroll-snap-type: x mandatory; scrollbar-width: none; overscroll-behavior: contain; }
 .pager::-webkit-scrollbar { display: none; }
 .page { flex: 0 0 100%; scroll-snap-align: center; scroll-snap-stop: always; padding: 14px 26px 8px;
