@@ -663,16 +663,17 @@ function Start-Sound([string]$file) {
     $script:AliasN++
     $alias = "gdsound$($script:AliasN)"
     $path = Join-Path (Get-SoundFolder) $it.file
-    [GlassDeckAudio]::Mci("open `"$path`" type mpegvideo alias $alias") | Out-Null
     try {
+        [GlassDeckAudio]::Mci("open `"$path`" type mpegvideo alias $alias") | Out-Null
         [GlassDeckAudio]::Mci("set $alias time format milliseconds") | Out-Null
         $vol = [int](10 * [double](Get-SoundConfig).volume * [double]$it.volume / 100)
         [GlassDeckAudio]::Mci("setaudio $alias volume to $vol") | Out-Null
         $len = 0; [void][int]::TryParse([GlassDeckAudio]::Mci("status $alias length"), [ref]$len)
         [GlassDeckAudio]::Mci("play $alias from 0") | Out-Null
     } catch {
+        $why = if ($_.Exception.InnerException) { $_.Exception.InnerException.Message } else { $_.Exception.Message }
         try { [GlassDeckAudio]::Mci("close $alias") | Out-Null } catch { }
-        throw "Couldn't play $($it.name): $($_.Exception.Message)"
+        throw "Couldn't play $($it.name): $why"
     }
     $script:Playing[$file] = @{ alias = $alias; len = $len }
     ''
