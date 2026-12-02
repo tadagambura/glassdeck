@@ -1,0 +1,84 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  pc-server:
+    name: PC server (Windows PowerShell 5.1)
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Parse every script
+        run: |
+          $bad = 0
+          Get-ChildItem pc -Filter *.ps1 | ForEach-Object {
+            $errors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile($_.FullName, [ref]$null, [ref]$errors)
+            foreach ($e in $errors) { Write-Host "::error file=pc/$($_.Name),line=$($e.Extent.StartLineNumber)::$($e.Message)"; $bad++ }
+          }
+          if ($bad) { exit 1 }
+
+      - name: Self-test (compiles native helpers, reads layout and state)
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File pc/GlassDeck.ps1 -SelfTest
+
+      - name: Serve and answer the tablet's requests
+        run: |
+          $job = Start-Job { powershell -NoProfile -ExecutionPolicy Bypass -File "$using:PWD\pc\GlassDeck.ps1" }
+          $ok = $false
+          for ($i = 0; $i -lt 40 -and -not $ok; $i++) {
+            Start-Sleep -Milliseconds 500
+            try { $hello = Invoke-RestMethod http://localhost:8787/hello; $ok = $true } catch { }
+          }
+          if (-not $ok) { Receive-Job $job; throw 'Server did not start' }
+          Write-Host "hello: $($hello | ConvertTo-Json -Compress)"
+          $pin = (Get-Content pc\config.json -Raw | ConvertFrom-Json).pin
+          $h = @{ 'X-Deck-Pin' = $pin }
+
+          try { Invoke-RestMethod http://localhost:8787/layout -Headers @{ 'X-Deck-Pin' = 'nope' }; throw 'Wrong PIN was accepted' }
+          catch { if ($_.Exception.Response.StatusCode.value__ -ne 401) { throw } }
+
+          $layout = Invoke-RestMethod http://localhost:8787/layout -Headers $h
+          if (@($layout.pages).Count -ne 3) { throw 'Expected 3 pages' }
+          $state = Invoke-RestMethod http://localhost:8787/state -Headers $h
+          $health = Invoke-RestMethod http://localhost:8787/health -Headers $h
+          Write-Host "health: $($health | ConvertTo-Json -Compress -Depth 6)"
+          $apps = Invoke-RestMethod http://localhost:8787/apps -Headers $h
+          Write-Host "apps found: $(@($apps).Count)"
+          $mons = Invoke-RestMethod http://localhost:8787/monitors -Headers $h
+          Write-Host "monitors: $(@($mons).Count)"
+
+          $body = @{ id = 'spotify'; name = 'Tunes' } | ConvertTo-Json
+          $l2 = Invoke-RestMethod http://localhost:8787/rename -Method Post -Headers $h -Body $body -ContentType 'application/json'
+          $sp = $l2.pages[0].tiles | Where-Object { $_.id -eq 'spotify' }
+          if ($sp.name -ne 'Tunes') { throw 'Rename did not stick' }
+
+          $body = @{ type = 'media'; value = 'nonsense' } | ConvertTo-Json
+          try { Invoke-RestMethod http://localhost:8787/control -Method Post -Headers $h -Body $body -ContentType 'application/json'; throw 'Bad control was accepted' }
+          catch { if ($_.Exception.Response.StatusCode.value__ -ne 400) { throw } }
+
+          $body = @{ page = 'custom'; index = 9; tile = @{ appId = 'C:\definitely\not\installed.exe' } } | ConvertTo-Json
+          try { Invoke-RestMethod http://localhost:8787/tile -Method Put -Headers $h -Body $body -ContentType 'application/json'; throw 'Uninstalled app was added' }
+          catch { if ($_.Exception.Response.StatusCode.value__ -ne 400) { throw } }
+
+          Stop-Job $job
+          Write-Host 'All server checks passed'
+
+  web:
+    name: Tablet UI and layout
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Check layout and scripts
+        run: |
+          node -e 'const c=require("./pc/config.default.json"); for (const p of c.pages) { const cells=p.tiles.reduce((n,t)=>n+((t&&t.span)||1),0); if (cells!==12) throw new Error(p.id+" has "+cells+" cells, needs 12"); } console.log("layout ok")'
+          for f in $(git ls-files '*.js' '*.mjs'); do node --check "$f"; done
