@@ -19,6 +19,8 @@ $Version = '0.1.0'
 
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
 Add-Type -Path (Join-Path $PSScriptRoot 'GlassDeck.Native.cs') -ReferencedAssemblies System.Drawing -IgnoreWarnings
+Add-Type -Path (Join-Path $PSScriptRoot 'GlassDeck.Audio.cs') -IgnoreWarnings
+Add-Type -AssemblyName Microsoft.VisualBasic
 [GlassDeckNative]::MakeDpiAware()
 
 # ------------------------------------------------------------------ config
@@ -37,6 +39,12 @@ function Read-Config {
         Copy-Item (Join-Path $PSScriptRoot 'config.default.json') $ConfigPath
     }
     $script:Config = Get-Content $ConfigPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    # pages added in later versions show up once in an existing layout
+    if (-not @($script:Config.pages | Where-Object { $_.kind -eq 'sound' }).Count -and -not $script:Config.PSObject.Properties['soundPageAdded']) {
+        $script:Config.pages = @($script:Config.pages) + [pscustomobject]@{ id = 'sound'; title = 'Sound'; kind = 'sound' }
+        $script:Config | Add-Member -NotePropertyName soundPageAdded -NotePropertyValue $true
+        Save-Config
+    }
     if (-not $script:Config.pin) {
         $script:Config.pin = New-Pin
         Save-Config
@@ -564,6 +572,271 @@ function Get-CoolingState {
     }
 }
 
+# ------------------------------------------------------------------ sound
+# The soundboard plays files from Music\GlassDeck Sounds through the PC's
+# default playback device. Tao can drop files in there, or add them from
+# the tablet (a sound website, a link, or a file on the tablet).
+$SoundExts = @('.mp3', '.wav', '.wma', '.m4a')
+$SoundMaxBytes = 8MB
+$script:Playing = @{}       # file -> @{ alias; len }
+$script:AliasN = 0
+
+function Get-SoundFolder {
+    $music = [Environment]::GetFolderPath('MyMusic')
+    $dir = if ($music) { Join-Path $music 'GlassDeck Sounds' } else { Join-Path (Split-Path $PSScriptRoot -Parent) 'sounds' }
+    if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Force $dir | Out-Null }
+    $dir
+}
+
+function Get-SoundConfig {
+    $c = $script:Config
+    if (-not $c.PSObject.Properties['soundboard']) {
+        $c | Add-Member -NotePropertyName soundboard -NotePropertyValue ([pscustomobject]@{ volume = 80; items = @() })
+    }
+    $c.soundboard
+}
+
+# The pads in their saved order; files that appeared in the folder go last.
+function Get-SoundItems {
+    $dir = Get-SoundFolder
+    $cfg = Get-SoundConfig
+    $files = @(Get-ChildItem -LiteralPath $dir -File -ErrorAction SilentlyContinue | Where-Object { $SoundExts -contains $_.Extension.ToLower() })
+    $names = @{}; foreach ($f in $files) { $names[$f.Name.ToLower()] = $f }
+    $items = New-Object System.Collections.ArrayList
+    $seen = @{}
+    foreach ($it in @($cfg.items)) {
+        if ($it -and $names.ContainsKey(([string]$it.file).ToLower()) -and -not $seen[([string]$it.file).ToLower()]) {
+            if (-not $it.PSObject.Properties['color']) { $it | Add-Member -NotePropertyName color -NotePropertyValue '' }
+            [void]$items.Add($it); $seen[([string]$it.file).ToLower()] = $true
+        }
+    }
+    $changed = $items.Count -ne @($cfg.items).Count
+    foreach ($f in $files | Sort-Object CreationTime) {
+        if ($seen[$f.Name.ToLower()]) { continue }
+        [void]$items.Add([pscustomobject]@{ file = $f.Name; name = [IO.Path]::GetFileNameWithoutExtension($f.Name); volume = 100; color = '' })
+        $changed = $true
+    }
+    if ($changed) { $cfg.items = @($items); Save-Config }
+    @($items)
+}
+
+function Find-SoundItem([string]$file) {
+    if (-not $file -or [IO.Path]::GetFileName($file) -ne $file) { throw 'Unknown sound.' }
+    $it = Get-SoundItems | Where-Object { $_.file -eq $file } | Select-Object -First 1
+    if (-not $it) { throw "That sound isn't on the PC any more." }
+    $it
+}
+
+function Get-SoundList {
+    $dir = Get-SoundFolder
+    [ordered]@{
+        folder = $dir
+        volume = [int](Get-SoundConfig).volume
+        items  = @(Get-SoundItems | ForEach-Object {
+            $len = try { (Get-Item -LiteralPath (Join-Path $dir $_.file)).Length } catch { 0 }
+            [ordered]@{ file = $_.file; name = $_.name; volume = [int]$_.volume; color = [string]$_.color; kb = [int]($len / 1KB) }
+        })
+    }
+}
+
+function Update-Sounds {
+    foreach ($f in @($script:Playing.Keys)) {
+        $a = $script:Playing[$f].alias
+        $mode = try { [GlassDeckAudio]::Mci("status $a mode") } catch { 'gone' }
+        if ($mode -ne 'playing' -and $mode -ne 'seeking') { Stop-Sound $f }
+    }
+}
+
+function Stop-Sound([string]$file) {
+    $p = $script:Playing[$file]
+    if (-not $p) { return }
+    try { [GlassDeckAudio]::Mci("close $($p.alias)") | Out-Null } catch { }
+    $script:Playing.Remove($file)
+}
+
+function Stop-AllSounds { foreach ($f in @($script:Playing.Keys)) { Stop-Sound $f } }
+
+# Tap a pad: play it; tap it again while it plays: stop it.
+function Start-Sound([string]$file) {
+    $it = Find-SoundItem $file
+    if ($script:Playing.ContainsKey($file)) { Stop-Sound $file; return '' }
+    $script:AliasN++
+    $alias = "gdsound$($script:AliasN)"
+    $path = Join-Path (Get-SoundFolder) $it.file
+    [GlassDeckAudio]::Mci("open `"$path`" type mpegvideo alias $alias") | Out-Null
+    try {
+        [GlassDeckAudio]::Mci("set $alias time format milliseconds") | Out-Null
+        $vol = [int](10 * [double](Get-SoundConfig).volume * [double]$it.volume / 100)
+        [GlassDeckAudio]::Mci("setaudio $alias volume to $vol") | Out-Null
+        $len = 0; [void][int]::TryParse([GlassDeckAudio]::Mci("status $alias length"), [ref]$len)
+        [GlassDeckAudio]::Mci("play $alias from 0") | Out-Null
+    } catch {
+        try { [GlassDeckAudio]::Mci("close $alias") | Out-Null } catch { }
+        throw "Couldn't play $($it.name): $($_.Exception.Message)"
+    }
+    $script:Playing[$file] = @{ alias = $alias; len = $len }
+    ''
+}
+
+function Get-SoundsPlaying {
+    Update-Sounds
+    @($script:Playing.Keys | ForEach-Object {
+        $p = $script:Playing[$_]
+        $pos = 0; try { [void][int]::TryParse([GlassDeckAudio]::Mci("status $($p.alias) position"), [ref]$pos) } catch { }
+        [ordered]@{ file = $_; pos = $pos; len = $p.len }
+    })
+}
+
+# What kind of audio file the bytes are, by their first bytes, not the name.
+function Get-AudioType([byte[]]$b) {
+    if (-not $b -or $b.Length -lt 12) { return $null }
+    $a = [Text.Encoding]::ASCII
+    if ($a.GetString($b, 0, 3) -eq 'ID3') { return '.mp3' }
+    if ($b[0] -eq 0xFF -and ($b[1] -band 0xE0) -eq 0xE0) { return '.mp3' }
+    if ($a.GetString($b, 0, 4) -eq 'RIFF' -and $a.GetString($b, 8, 4) -eq 'WAVE') { return '.wav' }
+    if ($a.GetString($b, 4, 4) -eq 'ftyp') { return '.m4a' }
+    if ($b[0] -eq 0x30 -and $b[1] -eq 0x26 -and $b[2] -eq 0xB2 -and $b[3] -eq 0x75) { return '.wma' }
+    if ($a.GetString($b, 0, 4) -eq 'OggS') { throw "That's an OGG file, which Windows can't play. Pick the MP3 instead." }
+    $null
+}
+
+function Save-SoundBytes([byte[]]$bytes, [string]$name) {
+    if ($bytes.Length -gt $SoundMaxBytes) { throw 'Sounds can be up to 8 MB.' }
+    $ext = Get-AudioType $bytes
+    if (-not $ext) { throw "That isn't a sound file (MP3, WAV, M4A or WMA)." }
+    $clean = (($name -replace '\.(mp3|wav|m4a|wma|ogg)$', '') -replace '[_]+', ' ' -replace "[^\p{L}\p{N} \-\(\)\.,!'&]", '').Trim(' .')
+    if ($clean.Length -gt 60) { $clean = $clean.Substring(0, 60).Trim(' .') }
+    if (-not $clean) { $clean = 'Sound' }
+    $dir = Get-SoundFolder
+    $file = "$clean$ext"; $n = 2
+    while (Test-Path -LiteralPath (Join-Path $dir $file)) { $file = "$clean ($n)$ext"; $n++ }
+    [IO.File]::WriteAllBytes((Join-Path $dir $file), $bytes)
+    $null = Get-SoundItems
+    $file
+}
+
+function Read-Capped($stream, [int]$max) {
+    $ms = New-Object IO.MemoryStream
+    $buf = New-Object byte[] 65536
+    while (($r = $stream.Read($buf, 0, $buf.Length)) -gt 0) {
+        $ms.Write($buf, 0, $r)
+        if ($ms.Length -gt $max) { throw 'Sounds can be up to 8 MB.' }
+    }
+    , $ms.ToArray()
+}
+
+function Import-SoundUrl([string]$url, [string]$name) {
+    $u = $null
+    if (-not [uri]::TryCreate($url.Trim(), [UriKind]::Absolute, [ref]$u) -or $u.Scheme -notin @('http', 'https')) { throw 'Paste a link that starts with https://' }
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+    $req = [Net.HttpWebRequest]::Create($u)
+    $req.UserAgent = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) GlassDeck'
+    $req.Timeout = 20000
+    $resp = $req.GetResponse()
+    try {
+        if ($resp.ContentLength -gt $SoundMaxBytes) { throw 'Sounds can be up to 8 MB.' }
+        $bytes = Read-Capped $resp.GetResponseStream() $SoundMaxBytes
+        $final = $resp.ResponseUri
+    } finally { $resp.Close() }
+    if (-not $name) { $name = [uri]::UnescapeDataString([IO.Path]::GetFileNameWithoutExtension($final.AbsolutePath)) }
+    $file = Save-SoundBytes $bytes $name
+    "Added $([IO.Path]::GetFileNameWithoutExtension($file))"
+}
+
+# Query values decoded as UTF-8 (HttpListener would use the ANSI code page).
+function Get-QueryValue($req, [string]$key) {
+    foreach ($pair in ($req.Url.Query.TrimStart('?') -split '&')) {
+        $kv = $pair -split '=', 2
+        if ([uri]::UnescapeDataString($kv[0]) -eq $key -and $kv.Count -eq 2) { return [uri]::UnescapeDataString(($kv[1] -replace '\+', ' ')) }
+    }
+    $null
+}
+
+function Invoke-Sound($b) {
+    switch ([string]$b.op) {
+        'play' { return Start-Sound ([string]$b.file) }
+        'stop' {
+            if ($b.file) { Stop-Sound ([string]$b.file) } else { Stop-AllSounds }
+            return ''
+        }
+        'update' {
+            $it = Find-SoundItem ([string]$b.file)
+            $nm = ([string]$b.name).Trim()
+            if ($nm) { $it.name = $nm.Substring(0, [math]::Min(32, $nm.Length)) }
+            if ($null -ne $b.volume) { $it.volume = [int][math]::Max(0, [math]::Min(100, [double]$b.volume)) }
+            if ($null -ne $b.color) {
+                if ([string]$b.color -notmatch '^(#[0-9A-Fa-f]{6})?$') { throw 'Bad colour.' }
+                $it.color = [string]$b.color
+            }
+            Save-Config; return 'Saved'
+        }
+        'move' {
+            $items = New-Object System.Collections.ArrayList (, @(Get-SoundItems))
+            $it = Find-SoundItem ([string]$b.file)
+            $to = [int][math]::Max(0, [math]::Min($items.Count - 1, [int]$b.index))
+            $items.Remove($it); $items.Insert($to, $it)
+            (Get-SoundConfig).items = @($items); Save-Config; return ''
+        }
+        'delete' {
+            $it = Find-SoundItem ([string]$b.file)
+            Stop-Sound $it.file
+            [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile((Join-Path (Get-SoundFolder) $it.file), 'OnlyErrorDialogs', 'SendToRecycleBin')
+            $null = Get-SoundItems
+            return "Moved $($it.name) to the Recycle Bin"
+        }
+        'volume' {
+            (Get-SoundConfig).volume = [int][math]::Max(0, [math]::Min(100, [double]$b.value)); Save-Config
+            return ''
+        }
+        'folder' {
+            Start-Process explorer.exe -ArgumentList "`"$(Get-SoundFolder)`""
+            return 'The sounds folder is open on the PC'
+        }
+        'import' { return Import-SoundUrl ([string]$b.url) ([string]$b.name) }
+    }
+    throw 'Unknown sound action.'
+}
+
+# ------------------------------------------------------------------ mixer
+function Get-Mixer {
+    $out = [ordered]@{ ok = $true; output = $null; input = $null; apps = @() }
+    try {
+        foreach ($f in 0, 1) {
+            $has = [GlassDeckAudio]::HasDevice($f)
+            $out[$(if ($f) { 'input' } else { 'output' })] = [ordered]@{
+                devices = @([GlassDeckAudio]::Devices($f) | ForEach-Object { [ordered]@{ id = $_.Id; name = $_.Name; default = $_.IsDefault } })
+                volume  = if ($has) { [int][math]::Round(100 * [GlassDeckAudio]::GetVolume($f)) } else { $null }
+                muted   = if ($has) { [GlassDeckAudio]::GetMute($f) } else { $null }
+            }
+        }
+        $out.apps = @([GlassDeckAudio]::Apps() | Sort-Object { $_.Key -eq 'system' }, Name | ForEach-Object {
+            [ordered]@{ key = $_.Key; name = $_.Name; volume = [int][math]::Round(100 * $_.Volume); muted = $_.Muted; active = $_.Active }
+        })
+    } catch {
+        $out.ok = $false; $out.error = $_.Exception.Message
+    }
+    $out
+}
+
+function Invoke-Mixer($b) {
+    $flow = if ([int]$b.flow -eq 1) { 1 } else { 0 }
+    $level = [float]([math]::Max(0, [math]::Min(100, [double]$b.value)) / 100)
+    $on = $b.value -eq $true
+    switch ([string]$b.op) {
+        'volume' { [GlassDeckAudio]::SetVolume($flow, $level); return '' }
+        'mute' { [GlassDeckAudio]::SetMute($flow, $on); return '' }
+        'appvolume' { if (-not [GlassDeckAudio]::SetAppVolume([string]$b.key, $level)) { throw "That app isn't playing sound any more." }; return '' }
+        'appmute' { if (-not [GlassDeckAudio]::SetAppMute([string]$b.key, $on)) { throw "That app isn't playing sound any more." }; return '' }
+        'device' {
+            $d = @([GlassDeckAudio]::Devices($flow)) | Where-Object { $_.Id -eq [string]$b.id } | Select-Object -First 1
+            if (-not $d) { throw "That device isn't connected." }
+            [GlassDeckAudio]::SetDefault($d.Id)
+            return "$(if ($flow) { 'Mic' } else { 'Sound' }): $($d.Name)"
+        }
+    }
+    throw 'Unknown mixer action.'
+}
+
 # ------------------------------------------------------------ sys health
 $script:Slow = @{}          # name -> @{ at; value } for things worth caching
 $script:NetPrev = $null
@@ -1008,7 +1281,9 @@ function Get-State {
         if ($perf) { $sens.cpuLoad = $perf.cpuUtil }
     }
     $cooling = Get-CoolingState
+    $playing = try { @(Get-SoundsPlaying) } catch { @() }
     [ordered]@{
+        playing    = $playing
         running    = @($running)
         sensors    = $sens
         fanProfile = if ($script:FanProfile) { $script:FanProfile } else { $cooling.fanMode }
@@ -1093,6 +1368,25 @@ function Invoke-Request($ctx) {
             Set-DeckName ([string]$b.id) ([string]$b.page) ([string]$b.name)
             Send-Json $ctx 200 (Get-Layout); return
         }
+        '^GET /sounds$' { Send-Json $ctx 200 (Get-SoundList); return }
+        '^POST /sound$' {
+            $b = Read-Body $ctx
+            $msg = Invoke-Sound $b
+            Send-Json $ctx 200 @{ ok = $true; message = $msg; sounds = (Get-SoundList) }; return
+        }
+        '^POST /sound/upload$' {
+            # raw bytes, name in the query: big files never go through JSON
+            if ($req.ContentLength64 -gt $SoundMaxBytes) { throw 'Sounds can be up to 8 MB.' }
+            $bytes = Read-Capped $req.InputStream $SoundMaxBytes
+            $file = Save-SoundBytes $bytes ([string](Get-QueryValue $req 'name'))
+            Send-Json $ctx 200 @{ ok = $true; message = "Added $([IO.Path]::GetFileNameWithoutExtension($file))"; file = $file; sounds = (Get-SoundList) }; return
+        }
+        '^GET /mixer$' { Send-Json $ctx 200 (Get-Mixer); return }
+        '^POST /mixer$' {
+            $b = Read-Body $ctx
+            $msg = Invoke-Mixer $b
+            Send-Json $ctx 200 @{ ok = $true; message = $msg; mixer = (Get-Mixer) }; return
+        }
         '^PUT /tile$' {
             $b = Read-Body $ctx
             Set-Tile ([string]$b.page) ([int]$b.index) $b.tile
@@ -1109,6 +1403,9 @@ if ($SelfTest) {
     # Used by CI: everything but the listener.
     $null = Get-Layout | ConvertTo-Json -Depth 20
     $null = Get-State | ConvertTo-Json -Depth 20
+    $mix = Get-Mixer
+    Write-Output "mixer: ok=$($mix.ok) $($mix.error) outputs=$(@($mix.output.devices).Count) apps=$(@($mix.apps).Count)"
+    Write-Output "sounds folder: $((Get-SoundList).folder)"
     Write-Output "SELFTEST OK: $(@(Get-InstalledApps).Count) apps, $(@(Get-Monitors).Count) display(s)"
     return
 }
@@ -1137,7 +1434,7 @@ try {
     while ($listener.IsListening) {
         $task = $listener.GetContextAsync()
         # fan curves keep running between requests, tablet or not
-        while (-not $task.AsyncWaitHandle.WaitOne(500)) { try { Update-Cooling } catch { } }
+        while (-not $task.AsyncWaitHandle.WaitOne(500)) { try { Update-Cooling } catch { }; try { Update-Sounds } catch { } }
         $ctx = $task.GetAwaiter().GetResult()
         try {
             Invoke-Request $ctx
@@ -1149,4 +1446,5 @@ try {
 } finally {
     # hand every header back to the BIOS when GlassDeck stops
     Reset-Cooling
+    Stop-AllSounds
 }
