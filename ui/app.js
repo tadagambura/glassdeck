@@ -210,6 +210,7 @@ function render() {
     sec.dataset.page = page.id;
     sec.dataset.kind = page.kind;
     if (page.kind === 'displays') buildDisplays(sec);
+    else if (page.kind === 'sound') buildSound(sec);
     else {
       const tiles = (page.tiles || []).slice();
       if (page.kind === 'apps') while (tiles.length < 12) tiles.push(null);
@@ -228,6 +229,7 @@ const TAB_ICON = {
   control: 'M3 13h8V3H3v10Zm0 8h8v-6H3v6Zm10 0h8V11h-8v10Zm0-18v6h8V3h-8Z',
   displays: 'M21 2H3a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h7v2H8v2h8v-2h-2v-2h7a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2Zm0 14H3V4h18v12Z',
   apps: 'M3 3v8h8V3H3Zm6 6H5V5h4v4Zm-6 4v8h8v-8H3Zm6 6H5v-4h4v4Zm4-16v8h8V3h-8Zm6 6h-4V5h4v4Zm-6 4v8h8v-8h-8Zm6 6h-4v-4h4v4Z',
+  sound: 'M4 9v6h3l4 4V5L7 9H4Zm12 3a4 4 0 0 0-2-3.5v7A4 4 0 0 0 16 12Zm-2-8.8v2.1a7 7 0 0 1 0 13.4v2.1a9 9 0 0 0 0-17.6ZM19 6h2v12h-2z',
 };
 function makeTab(page, pi) {
   const b = document.createElement('button');
