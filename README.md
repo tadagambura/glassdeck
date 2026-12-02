@@ -9,6 +9,7 @@ Every button runs on the **PC**; the tablet is the remote.
 | **Control Centre** | Live CPU / GPU temperature and load, **fans** (Auto / Quiet / Balanced / Turbo), the **AIO** (pump speed, coolant temperature, pump mode), **lighting** (colour wheel or hex code, for fans, RAM, board and GPU), sound, power, and **SYS HEALTH** (a Task Manager: performance, disks, network, processes with End task) |
 | **My Apps** | Any app installed on the PC. Tap an empty slot to add one |
 | **Displays** | His monitors as Windows arranges them, with every open window. Drag a window to snap it |
+| **Sound** | A **mixer**: speakers, mic and every app's own volume and mute, and which speakers or mic Windows uses. A **soundboard**: pads that play on the PC; **+ Add sounds** opens sound websites in the app, and their Download buttons put the sound straight on the board |
 
 **Long-press any app** for: Open on PC · Open on this tablet · Open on display… · Move to display… · Restart · Close · Force quit · Rename · Change app · Remove · Uninstall…
 
@@ -68,6 +69,13 @@ You need: the PC and the tablet on the **same Wi-Fi / home network**.
 - Stopping GlassDeck hands everything back to the BIOS.
 - **Lighting:** the colour goes to everything OpenRGB finds (fans on the board's ARGB headers, RAM, board, graphics card).
 - To use [FanControl](https://getfancontrol.com) curves instead, give a fan mode in `pc\config.json` → `controls.fanProfiles` an `exe` and `args`.
+
+### Soundboard
+
+- Sounds live in **Music\GlassDeck Sounds** on the PC. Anything dropped in there shows up as a pad.
+- **Add sounds** on the tablet: browse [Myinstants](https://www.myinstants.com) or [Pixabay](https://pixabay.com/sound-effects/) inside the app and tap a sound's *Download* button, paste a link to an MP3, or pick a file on the tablet. MP3, WAV, M4A or WMA, up to 8 MB.
+- Tap a pad to play it on the PC; tap it again to stop. Hold a pad to rename it, set its volume and colour, move it, or delete it (to the Recycle Bin).
+- Sounds play through Windows' default speakers or headset, so friends in Discord don't hear them. Sending them into a call needs an audio router such as [VoiceMeeter](https://vb-audio.com/Voicemeeter/) that mixes them into the mic; GlassDeck doesn't set that up.
 
 ### If it won't connect
 
