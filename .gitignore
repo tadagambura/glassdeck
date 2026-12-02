@@ -1,0 +1,17 @@
+# Generated on the PC: holds the pairing PIN and his layout
+pc/config.json
+pc/*.log
+
+# Android build output and signing keys
+android/build/
+*.apk
+*.idsig
+*.keystore
+*.jks
+
+# Editors / OS
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+node_modules/
