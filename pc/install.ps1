@@ -144,7 +144,7 @@ if (-not $NoExtras) {
     # GIGABYTE Control Center drives the same fan and lighting chips
     $gcc = @("$env:ProgramFiles\GIGABYTE\Control Center", "${env:ProgramFiles(x86)}\GIGABYTE\Control Center") | Where-Object { Test-Path $_ }
     if ($gcc) {
-        [void]$notes.Add('GIGABYTE Control Center is installed. Its Smart Fan and RGB Fusion fight GlassDeck for the same fans and lights: keep using it for driver and BIOS updates, but leave fans and lighting to the tablet, and stop it starting with Windows (Task Manager > Startup apps).')
+        [void]$notes.Add('GIGABYTE Control Center is installed. Both can stay: whoever changed the fans or lights last is in charge, and the tablet backs off when Control Center changes a fan. GIGABYTE mode on the tablet uses your Smart Fan profiles.')
     }
 }
 

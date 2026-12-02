@@ -62,8 +62,9 @@ const layout = () => ({
   monitors,
   closable: closable(),
   controls: {
-    fanProfiles: config.controls.fanProfiles.map(({ id, name }) => ({ id, name })),
-    pumpModes: [['auto', 'Auto'], ['quiet', 'Quiet'], ['standard', 'Standard'], ['max', 'Max']].map(([id, name]) => ({ id, name })),
+    fanProfiles: config.controls.fanProfiles.map(({ id, name }) => (id === 'auto' ? { id, name: 'GIGABYTE' }
+      : { id, name: curves[id].name || name, points: curves[id].points, source: curves[id].source, edited: !!curves[id].edited })),
+    pumpModes: [['auto', 'GIGABYTE'], ['quiet', 'Quiet'], ['standard', 'Standard'], ['max', 'Max']].map(([id, name]) => ({ id, name })),
     rgbPresets: config.controls.rgbPresets,
   },
 });
@@ -75,6 +76,12 @@ const sensors = () => ({
 });
 
 // A Gigabyte board with the AIO pump on CPU_OPT, like the real one is likely to be
+const curves = {
+  quiet: { points: [[40, 30], [60, 38], [72, 55], [80, 80], [85, 100]], source: 'max' },
+  balanced: { points: [[40, 38], [60, 50], [72, 70], [80, 90], [85, 100]], source: 'max' },
+  turbo: { points: [[40, 60], [60, 75], [70, 100]], source: 'max' },
+};
+let note = null, noteAt = null;
 let pumpMode = 'auto';
 let pumpId = '';
 const PUMP_PCT = { quiet: 60, standard: 80, max: 100 };
@@ -92,7 +99,8 @@ const cooling = () => {
   });
   const p = heads.find((h) => h.pump);
   return { ok: true, fanMode: fanProfile, pumpMode, pump: p ? { id: p.id, name: p.name, rpm: p.rpm, pct: p.pct } : null,
-    pumpChosen: !!pumpId, liquidTemp: +wave(31.5, 1.5, 6000).toFixed(1), headers: heads, error: null };
+    pumpChosen: !!pumpId, liquidTemp: +wave(31.5, 1.5, 6000).toFixed(1), headers: heads, error: null,
+    autoName: 'GIGABYTE', board: 'Gigabyte Technology Co., Ltd. B550M GAMING WIFI', note, noteAt };
 };
 
 const health = () => {
@@ -193,9 +201,18 @@ http.createServer(async (req, res) => {
       if (b.type === 'fan') fanProfile = b.value;
       if (b.type === 'pump') pumpMode = b.value;
       if (b.type === 'pumpheader') pumpId = b.value;
+      if (b.type === 'fancurve') {
+        const v = JSON.parse(b.value);
+        if (v.reset) curves[v.id] = { ...curves[v.id], edited: false };
+        else curves[v.id] = { points: v.points, source: v.source, name: v.name, edited: true };
+      }
       if (b.type === 'rgb') rgb = b.value.toUpperCase();
       const msg = { fan: `Fans: ${b.value}`, pump: `Pump: ${b.value}`, pumpheader: b.value ? 'Pump header saved' : 'Pump header: automatic' }[b.type] || '';
       return send(res, 200, { ok: true, message: msg });
+    }
+    if (key === 'POST /dev/gcc') { // pretend GIGABYTE Control Center took over
+      fanProfile = 'auto'; note = 'Something else changed the fans (GIGABYTE Control Center?), so the tablet handed them back to GIGABYTE.'; noteAt = new Date().toISOString();
+      return send(res, 200, { ok: true });
     }
     if (key === 'POST /endtask') {
       const b = await body(req);

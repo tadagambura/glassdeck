@@ -252,6 +252,29 @@ kbd.pri { background: var(--primary); color: #fff; }
 .fan .n { font-size: 12px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .fan .r { font-family: var(--mono); font-size: 17px; font-weight: 500; font-variant-numeric: tabular-nums; }
 @keyframes spin { to { transform: rotate(360deg); } }
+/* fan curve editor */
+.sheet .ctabs { margin-bottom: 10px; }
+.sheet .ctabs button, .sheet .csrc button { height: 42px; padding: 0 16px; min-width: 72px; }
+.curve { display: block; width: 100%; height: auto; max-height: 40vh; touch-action: none; background: rgba(0,0,0,.22); border: 1px solid var(--outline); border-radius: 12px; }
+.curve .grid { stroke: rgba(255,255,255,.06); stroke-width: 1; }
+.curve .ax { fill: var(--ink-3); font: 500 11px var(--mono); text-anchor: middle; }
+.curve .ay { text-anchor: end; }
+.curve .hot { fill: rgba(255,107,107,.09); }
+.curve .hotl { fill: var(--hot); font: 600 11px var(--body); text-anchor: middle; }
+.curve .floor { fill: rgba(255,255,255,.035); }
+.curve .now { stroke: var(--warn); stroke-width: 1.5; stroke-dasharray: 4 4; }
+.curve .nowl { fill: var(--warn); font: 600 11px var(--body); text-anchor: middle; }
+.curve .area { fill: rgba(88,101,242,.16); }
+.curve .line { fill: none; stroke: var(--primary-ink); stroke-width: 2.5; stroke-linejoin: round; }
+.curve .pt circle:not(.hit) { fill: var(--bg); stroke: var(--primary-ink); stroke-width: 3; }
+.curve .pt .hit { fill: transparent; }
+.curve .pt text { fill: var(--ink-2); font: 500 11.5px var(--mono); text-anchor: middle; pointer-events: none; paint-order: stroke; stroke: #15171b; stroke-width: 5px; stroke-linejoin: round; }
+.curve .pt.on circle:not(.hit) { fill: var(--primary); stroke: #fff; }
+.curve .pt.on text { fill: #fff; }
+.sheet .curve-opts { flex-wrap: nowrap; margin-bottom: 0; }
+.curve-opts input { flex: 1; min-width: 120px; }
+.curve-opts .seg { flex: 0 0 auto; display: flex; }
+
 /* Fans (mode + speeds) and AIO tiles: three bands that fit a short tile */
 .w-fanmode, .w-aio { container-type: size; gap: 8px; }
 .fanrow { flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; align-items: center; }

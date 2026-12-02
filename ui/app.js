@@ -141,7 +141,7 @@ function toast(msg, err = false) {
   el.hidden = false;
   el.style.animation = 'none'; void el.offsetWidth; el.style.animation = '';
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { el.hidden = true; }, err ? 4200 : 2400);
+  toastTimer = setTimeout(() => { el.hidden = true; }, Math.max(err ? 4200 : 2400, String(msg).length * 55));
 }
 
 // ---------------------------------------------------------- press logic
@@ -529,6 +529,105 @@ function updateAioTile(el, cool) {
   el.classList.toggle('nopump', !p);
 }
 
+// ------------------------------------------------------------ fan curves
+// A graph like GIGABYTE Control Center's Smart Fan: drag five points.
+const CURVE_T = [20, 100], CURVE_P = [20, 100], HOT = 85;
+function curveAt(points, t) {
+  if (t <= points[0][0]) return points[0][1];
+  for (let i = 1; i < points.length; i++) {
+    if (t <= points[i][0]) { const [a, b] = [points[i - 1], points[i]]; return a[1] + (b[1] - a[1]) * (t - a[0]) / (b[0] - a[0]); }
+  }
+  return points[points.length - 1][1];
+}
+function fivePoints(points) {
+  if (points && points.length === 5) return points.map((p) => [Math.round(p[0]), Math.round(p[1])]);
+  return [30, 45, 60, 75, 90].map((t) => [t, Math.round(Math.max(CURVE_P[0], curveAt(points, t)))]);
+}
+
+function curveSheet(startId) {
+  const profs = ((S.layout.controls && S.layout.controls.fanProfiles) || []).filter((p) => p.points);
+  if (!profs.length) { toast('No fan modes to edit', true); return; }
+  const cool = (S.state && S.state.cooling) || {};
+  const W = 640, H = 300, L = 44, R = 16, T = 14, B = 34;
+  const x = (t) => L + (t - CURVE_T[0]) / (CURVE_T[1] - CURVE_T[0]) * (W - L - R);
+  const y = (p) => T + (1 - (p - 0) / 100) * (H - T - B);
+  let cur, pts, src, drag = -1;
+  const sh = openSheet(`<h2>Fan curves</h2>
+    <p class="sub">Drag the points to match a curve from GIGABYTE Control Center's Smart Fan. Drives every case fan; ${esc(cool.autoName || 'GIGABYTE')} mode keeps the board's own curves.</p>
+    <div class="seg ctabs">${profs.map((p) => `<button data-id="${esc(p.id)}">${esc(p.name)}</button>`).join('')}</div>
+    <svg class="curve" viewBox="0 0 ${W} ${H}" data-svg></svg>
+    <div class="row curve-opts">
+      <input type="text" maxlength="20" data-name aria-label="Name">
+      <div class="seg csrc" aria-label="Follows">${[['cpu', 'CPU'], ['gpu', 'GPU'], ['max', 'Hottest']].map(([v, n]) => `<button data-src="${v}">${n}</button>`).join('')}</div>
+      <button class="btn ghost" data-reset>Reset</button><button class="btn" data-save>Save</button>
+    </div>`, { wide: true });
+  const svg = sh.querySelector('[data-svg]');
+  sh.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', closeSheet));
+
+  const draw = () => {
+    const sens = (S.state && S.state.sensors) || {};
+    const now = src === 'cpu' ? sens.cpuTemp : src === 'gpu' ? sens.gpuTemp : Math.max(sens.cpuTemp || 0, sens.gpuTemp || 0) || null;
+    let g = '';
+    for (let t = 20; t <= 100; t += 10) g += `<line class="grid" x1="${x(t)}" x2="${x(t)}" y1="${T}" y2="${H - B}"/><text class="ax" x="${x(t)}" y="${H - 10}">${t}°</text>`;
+    for (let p = 0; p <= 100; p += 20) g += `<line class="grid" x1="${L}" x2="${W - R}" y1="${y(p)}" y2="${y(p)}"/><text class="ax ay" x="${L - 8}" y="${y(p) + 4}">${p}%</text>`;
+    g += `<rect class="hot" x="${x(HOT)}" y="${T}" width="${W - R - x(HOT)}" height="${H - T - B}"/><text class="hotl" x="${(x(HOT) + W - R) / 2}" y="${(T + H - B) / 2}">always</text><text class="hotl" x="${(x(HOT) + W - R) / 2}" y="${(T + H - B) / 2 + 14}">100%</text>`;
+    g += `<rect class="floor" x="${L}" y="${y(20)}" width="${W - L - R}" height="${H - B - y(20)}"/>`;
+    if (now) g += `<line class="now" x1="${x(Math.min(100, Math.max(20, now)))}" x2="${x(Math.min(100, Math.max(20, now)))}" y1="${T}" y2="${H - B}"/><text class="nowl" x="${x(Math.min(96, Math.max(24, now)))}" y="${H - B - 8}">${Math.round(now)}° now</text>`;
+    const line = [[CURVE_T[0], pts[0][1]], ...pts, [CURVE_T[1], pts[4][1]]].map(([t, p]) => `${x(t)},${y(p)}`).join(' ');
+    g += `<polygon class="area" points="${x(CURVE_T[0])},${y(0)} ${line} ${x(CURVE_T[1])},${y(0)}"/><polyline class="line" points="${line}"/>`;
+    pts.forEach(([t, p], i) => {
+      g += `<g class="pt${i === drag ? ' on' : ''}" data-i="${i}"><circle class="hit" cx="${x(t)}" cy="${y(p)}" r="22"/><circle cx="${x(t)}" cy="${y(p)}" r="8"/>
+        <text x="${x(t)}" y="${y(p) - 16 < T + 8 ? y(p) + 26 : y(p) - 16}">${t}° · ${p}%</text></g>`;
+    });
+    svg.innerHTML = g;
+  };
+  const load = (p) => {
+    cur = p; pts = fivePoints(p.points); src = p.source || 'max';
+    sh.querySelectorAll('.ctabs button').forEach((b) => b.classList.toggle('on', b.dataset.id === p.id));
+    sh.querySelectorAll('.csrc button').forEach((b) => b.classList.toggle('on', b.dataset.src === src));
+    sh.querySelector('[data-name]').value = p.name;
+    sh.querySelector('[data-reset]').hidden = !p.edited;
+    draw();
+  };
+  sh.querySelectorAll('.ctabs button').forEach((b) => b.addEventListener('click', () => load(profs.find((p) => p.id === b.dataset.id))));
+  sh.querySelectorAll('.csrc button').forEach((b) => b.addEventListener('click', () => {
+    src = b.dataset.src; sh.querySelectorAll('.csrc button').forEach((o) => o.classList.toggle('on', o === b)); draw();
+  }));
+
+  const toSvg = (e) => {
+    const pt = svg.createSVGPoint(); pt.x = e.clientX; pt.y = e.clientY;
+    return pt.matrixTransform(svg.getScreenCTM().inverse());
+  };
+  svg.addEventListener('pointerdown', (e) => {
+    const g = e.target.closest('.pt');
+    if (!g) return;
+    e.preventDefault(); e.stopPropagation();
+    drag = +g.dataset.i; svg.setPointerCapture(e.pointerId); haptic(6); draw();
+  });
+  svg.addEventListener('pointermove', (e) => {
+    if (drag < 0) return;
+    const q = toSvg(e);
+    const lo = drag ? pts[drag - 1][0] + 1 : CURVE_T[0], hi = drag < 4 ? pts[drag + 1][0] - 1 : CURVE_T[1];
+    const t = Math.round(Math.min(hi, Math.max(lo, CURVE_T[0] + (q.x - L) / (W - L - R) * (CURVE_T[1] - CURVE_T[0]))));
+    const p = Math.round(Math.min(CURVE_P[1], Math.max(CURVE_P[0], (1 - (q.y - T) / (H - T - B)) * 100)));
+    if (t !== pts[drag][0] || p !== pts[drag][1]) { pts[drag] = [t, p]; draw(); }
+  });
+  const end = () => { if (drag >= 0) { drag = -1; draw(); } };
+  svg.addEventListener('pointerup', end);
+  svg.addEventListener('pointercancel', end);
+
+  const send = async (body) => {
+    try {
+      const r = await api('/control', { method: 'POST', body: { type: 'fancurve', value: JSON.stringify(body) } });
+      S.layout = await api('/layout'); store.set('layout', S.layout);
+      closeSheet(); render(); if (r.message) toast(r.message);
+    } catch (e) { toast(e.message, true); }
+  };
+  sh.querySelector('[data-save]').addEventListener('click', () => send({ id: cur.id, name: sh.querySelector('[data-name]').value.trim(), source: src, points: pts }));
+  sh.querySelector('[data-reset]').addEventListener('click', () => send({ id: cur.id, reset: true }));
+  load(profs.find((p) => p.id === startId) || profs.find((p) => p.id === cool.fanMode) || profs[0]);
+}
+
 // Long-press on the AIO tile: say which fan header the pump is on.
 function pumpHeaderItems() {
   const cool = (S.state && S.state.cooling) || {};
@@ -738,6 +837,7 @@ function appMenu(el, page, tile, index) {
 function widgetMenu(el, tile) {
   const items = [{ label: 'Rename', icon: 'rename', action: () => renameSheet(tile.name, (name) => ({ id: tile.id, name })) }];
   if (tile.widget === 'health') items.unshift({ label: 'Open SYS HEALTH', icon: 'open', action: openHealth });
+  if (tile.widget === 'fanmode') items.unshift({ label: 'Edit fan curves…', icon: 'fan', action: () => curveSheet() }, '-');
   if (tile.widget === 'aio') items.unshift({ label: 'Which header is the pump?', sub: pumpHeaderItems }, '-');
   if (tile.widget === 'power') {
     items.unshift(
@@ -1305,6 +1405,8 @@ async function refreshState() {
         render();
       } catch (e) { /* keep cached */ }
     }
+    const note = S.state.cooling && S.state.cooling.note;
+    if (note && S.state.cooling.noteAt !== S.noteAt) { S.noteAt = S.state.cooling.noteAt; toast(note); }
     updateLive();
   } catch (e) {
     S.fails++;

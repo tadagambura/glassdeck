@@ -385,7 +385,7 @@ $script:Curves = @{         # hottest of CPU/GPU in °C -> fan %
     turbo    = @(@(40, 60), @(60, 75), @(70, 100))
 }
 $script:PumpPct = @{ quiet = 60; standard = 80; max = 100 }
-$FanFloor = 30              # never slower than this, whatever the curve says
+$FanFloor = 20              # never slower than this, whatever the curve says
 $HotLimit = 85              # at or above this, every fan goes straight to 100 %
 
 function Get-CoolingConfig {
@@ -396,6 +396,32 @@ function Get-CoolingConfig {
     if (-not $k.PSObject.Properties['pumpMode']) { $k | Add-Member -NotePropertyName pumpMode -NotePropertyValue 'auto' }
     if (-not $k.PSObject.Properties['pumpIds'])  { $k | Add-Member -NotePropertyName pumpIds -NotePropertyValue @() }
     $k
+}
+
+$script:CoolWrote = @{}     # control id -> list of [time, %] we wrote lately
+$script:CoolDrift = @{}     # control id -> readings in a row that weren't ours
+$script:CoolNote = $null    # what the tablet should be told, e.g. GCC took over
+$script:CoolNoteAt = [datetime]::MinValue
+
+# What 'auto' means on this PC: the board maker's own fan curves (on a
+# GIGABYTE board, the ones set in Control Center's Smart Fan or the BIOS).
+$script:Board = try { Get-CimInstance Win32_BaseBoard -ErrorAction Stop | Select-Object -First 1 } catch { $null }
+$script:AutoName = if ($script:Board -and $script:Board.Manufacturer -match 'gigabyte') { 'GIGABYTE' } else { 'BIOS' }
+
+# A fan mode's curve: the one edited on the tablet (saved in config.json),
+# otherwise the built-in one.
+function Get-FanProfile([string]$id) {
+    @($script:Config.controls.fanProfiles) | Where-Object { $_.id -eq $id } | Select-Object -First 1
+}
+function Get-Curve([string]$id) {
+    $p = Get-FanProfile $id
+    if ($p -and $p.PSObject.Properties['points'] -and @($p.points).Count -ge 2) { return @($p.points | ForEach-Object { , @([double]$_[0], [double]$_[1]) }) }
+    $script:Curves[$id]
+}
+function Get-CurveSource([string]$id) {
+    $p = Get-FanProfile $id
+    if ($p -and $p.PSObject.Properties['source'] -and $p.source -in @('cpu', 'gpu', 'max')) { return $p.source }
+    'max'
 }
 
 function Get-CurvePct($points, [double]$t) {
@@ -445,8 +471,35 @@ function Update-Cooling([switch]$Force) {
     # sit) never drop below half speed, in case the pump is on one
     $confirmed = @($cool.pumpIds | Where-Object { $_ }).Count -gt 0
     $temps = @(@($s.cpuTemp, $s.gpuTemp) | Where-Object { $null -ne $_ })
-    $t = if ($temps.Count) { ($temps | Measure-Object -Maximum).Maximum } else { $null }
+    $hottest = if ($temps.Count) { ($temps | Measure-Object -Maximum).Maximum } else { $null }
+    $src = Get-CurveSource $cool.fanMode
+    $t = switch ($src) { 'cpu' { $s.cpuTemp } 'gpu' { $s.gpuTemp } default { $hottest } }
+    if ($null -eq $t) { $t = $hottest }
     $script:CoolError = $null
+
+    # Someone else (GIGABYTE Control Center applying a profile) changed a fan
+    # we're driving: step back to the board's curves instead of fighting it.
+    foreach ($c in $ctrls) {
+        if (-not $script:CoolLast.ContainsKey($c.id) -or $null -eq $c.pct) { continue }
+        # ours if it's near what we last set, or anything we set in the last
+        # 6 s (LibreHardwareMonitor reads the chip a moment behind)
+        $recent = @($script:CoolWrote[$c.id] | Where-Object { $_ -and ((Get-Date) - $_[0]).TotalSeconds -lt 6 } | ForEach-Object { $_[1] })
+        $ours = @(@($script:CoolLast[$c.id]) + $recent | Where-Object { [math]::Abs($c.pct - $_) -le 8 }).Count -gt 0
+        if ($ours) { $script:CoolDrift[$c.id] = 0; continue }
+        $script:CoolDrift[$c.id] = 1 + [int]$script:CoolDrift[$c.id]
+        if ($script:CoolDrift[$c.id] -lt 2) { continue }
+        $isPump = $pumps -contains $c.id
+        if ($isPump) { $cool.pumpMode = 'auto' } else { $cool.fanMode = 'auto' }
+        Save-Config
+        # let go without resetting: the new settings are someone else's now
+        foreach ($o in $ctrls) {
+            if (($pumps -contains $o.id) -eq $isPump) { [void]$script:CoolLast.Remove($o.id); $script:CoolDrift[$o.id] = 0 }
+        }
+        $what = if ($isPump) { 'the pump' } else { 'the fans' }
+        $script:CoolNote = "Something else changed $what (GIGABYTE Control Center?), so the tablet handed them back to $($script:AutoName)."
+        $script:CoolNoteAt = Get-Date
+    }
+
     foreach ($c in $ctrls) {
         $isPump = $pumps -contains $c.id
         $mode = if ($isPump) { $cool.pumpMode } else { $cool.fanMode }
@@ -465,7 +518,7 @@ function Update-Cooling([switch]$Force) {
         } elseif ($t -ge $HotLimit) {
             $want = 100
         } else {
-            $curve = $script:Curves[$mode]
+            $curve = Get-Curve $mode
             if (-not $curve) { continue }
             $floor = if (-not $confirmed -and $c.name -match 'CPU') { 50 } else { $FanFloor }
             $want = [math]::Max($floor, (Get-CurvePct $curve $t))
@@ -475,7 +528,11 @@ function Update-Cooling([switch]$Force) {
         }
         $want = [int][math]::Round($want)
         if ($Force -or $script:CoolLast[$c.id] -ne $want) {
-            try { Set-LhmControl $c.id $want; $script:CoolLast[$c.id] = $want } catch { $script:CoolError = $_.Exception.Message }
+            try {
+                Set-LhmControl $c.id $want
+                $script:CoolLast[$c.id] = $want
+                $script:CoolWrote[$c.id] = @(@($script:CoolWrote[$c.id] | Where-Object { $_ -and ((Get-Date) - $_[0]).TotalSeconds -lt 6 }) + , @((Get-Date), $want))
+            } catch { $script:CoolError = $_.Exception.Message }
         }
     }
 }
@@ -500,6 +557,10 @@ function Get-CoolingState {
         liquidTemp = $s.liquidTemp
         headers    = @($ctrls | ForEach-Object { [ordered]@{ id = $_.id; name = $_.name; rpm = $_.rpm; pct = $_.pct; pump = ($pumps -contains $_.id) } })
         error      = $script:CoolError
+        autoName   = $script:AutoName
+        board      = if ($script:Board) { "$($script:Board.Manufacturer) $($script:Board.Product)".Trim() } else { $null }
+        note       = if (((Get-Date) - $script:CoolNoteAt).TotalSeconds -lt 60) { $script:CoolNote } else { $null }
+        noteAt     = if ($script:CoolNote) { $script:CoolNoteAt.ToString('o') } else { $null }
     }
 }
 
@@ -741,12 +802,39 @@ function Invoke-Control([string]$type, [string]$value) {
                 Invoke-External $p.exe $p.args 'FanControl'
                 $script:FanProfile = $p.id; return "Fans: $($p.name)"
             }
-            if ($p.id -ne 'auto' -and -not $script:Curves[$p.id]) { throw "Unknown fan profile." }
+            if ($p.id -ne 'auto' -and -not (Get-Curve $p.id)) { throw "Unknown fan profile." }
             (Get-CoolingConfig).fanMode = $p.id; Save-Config
             $script:FanProfile = $null
             if (-not (Get-Sensors).ok) { throw 'Fan control needs LibreHardwareMonitor running. Run install.cmd on the PC.' }
             Update-Cooling -Force
-            return "Fans: $($p.name)"
+            return "Fans: $(if ($p.id -eq 'auto') { $script:AutoName } else { $p.name })"
+        }
+        'fancurve' {
+            # value: {"id":"quiet","name":"Silent","source":"cpu","points":[[30,25],...]}
+            $v = try { $value | ConvertFrom-Json } catch { $null }
+            if (-not $v) { throw 'Bad fan curve.' }
+            $p = Get-FanProfile ([string]$v.id)
+            if (-not $p -or $p.id -eq 'auto' -or $p.exe) { throw "That fan mode can't be edited." }
+            if ([string]$v.reset -eq 'true' -or $v.reset -eq $true) {
+                foreach ($k in 'points', 'source') { if ($p.PSObject.Properties[$k]) { $p.PSObject.Properties.Remove($k) } }
+            } else {
+                $pts = @($v.points)
+                if ($pts.Count -lt 2 -or $pts.Count -gt 8) { throw 'A curve needs 2 to 8 points.' }
+                $clean = @(); $lastT = -1
+                foreach ($pt in $pts) {
+                    $tt = [double]$pt[0]; $pc = [double]$pt[1]
+                    if ($tt -le $lastT -or $tt -lt 0 -or $tt -gt 110 -or $pc -lt 0 -or $pc -gt 100) { throw 'Curve points must go left to right, 0-110 °C, 0-100 %.' }
+                    $clean += , @([math]::Round($tt), [math]::Round($pc)); $lastT = $tt
+                }
+                $src = if ([string]$v.source -in @('cpu', 'gpu', 'max')) { [string]$v.source } else { 'max' }
+                $p | Add-Member -Force -NotePropertyName points -NotePropertyValue $clean
+                $p | Add-Member -Force -NotePropertyName source -NotePropertyValue $src
+                $name = ([string]$v.name).Trim()
+                if ($name) { $p.name = $name.Substring(0, [math]::Min(20, $name.Length)) }
+            }
+            Save-Config
+            if ((Get-CoolingConfig).fanMode -eq $p.id) { Update-Cooling -Force }
+            return "Saved $($p.name)"
         }
         'pump' {
             if ($value -notin @('auto', 'quiet', 'standard', 'max')) { throw "Unknown pump mode." }
@@ -755,7 +843,7 @@ function Invoke-Control([string]$type, [string]$value) {
             if ($value -ne 'auto' -and -not @(Get-PumpIds @($s.controls | Where-Object { $_ })).Count) { throw 'Hold the AIO tile and pick which fan header the pump is on.' }
             (Get-CoolingConfig).pumpMode = $value; Save-Config
             Update-Cooling -Force
-            return "Pump: $((Get-Culture).TextInfo.ToTitleCase($value))"
+            return "Pump: $(if ($value -eq 'auto') { $script:AutoName } else { (Get-Culture).TextInfo.ToTitleCase($value) })"
         }
         'pumpheader' {
             $s = Get-Sensors
@@ -889,9 +977,13 @@ function Get-Layout {
         monitors = Get-MonitorsPublic
         closable = @(foreach ($p in $script:Config.pages) { foreach ($t in $p.tiles) { if ($t -and -not $t.widget -and (Get-ProcessNames $t).Count) { $t.id } } })
         controls = [ordered]@{
-            fanProfiles = @(@($c.fanProfiles) | ForEach-Object { [ordered]@{ id = $_.id; name = $_.name } })
+            fanProfiles = @(@($c.fanProfiles) | ForEach-Object {
+                $o = [ordered]@{ id = $_.id; name = $(if ($_.id -eq 'auto') { $script:AutoName } else { $_.name }) }
+                if ($_.id -ne 'auto' -and -not $_.exe) { $o.points = @(Get-Curve $_.id); $o.source = Get-CurveSource $_.id; $o.edited = [bool]$_.PSObject.Properties['points'] }
+                $o
+            })
             pumpModes   = @(
-                [ordered]@{ id = 'auto'; name = 'Auto' }, [ordered]@{ id = 'quiet'; name = 'Quiet' },
+                [ordered]@{ id = 'auto'; name = $script:AutoName }, [ordered]@{ id = 'quiet'; name = 'Quiet' },
                 [ordered]@{ id = 'standard'; name = 'Standard' }, [ordered]@{ id = 'max'; name = 'Max' })
             rgbPresets  = @($c.rgbPresets)
         }
