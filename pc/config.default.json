@@ -86,7 +86,7 @@
     },
     {
       "id": "control",
-      "title": "Control Centre",
+      "title": "Home",
       "kind": "control",
       "tiles": [
         {
