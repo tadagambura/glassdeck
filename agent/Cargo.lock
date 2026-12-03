@@ -626,7 +626,10 @@ name = "gd-mod-apps"
 version = "0.1.0"
 dependencies = [
  "gd-core",
+ "gd-mod-process",
  "serde_json",
+ "tokio",
+ "tokio-util",
 ]
 
 [[package]]
