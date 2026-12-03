@@ -1,9 +1,10 @@
 {
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:glassdeck:v1:system",
   "title": "system: host facts and live telemetry (scope monitor.read)",
+  "$comment": "A gd-core SchemaStore bundle; see gen_modules.py.",
   "$defs": {
     "InfoParams": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:system:InfoParams",
       "type": "object",
       "properties": {},
       "required": [],
@@ -11,6 +12,8 @@
       "description": "No parameters."
     },
     "InfoResult": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:system:InfoResult",
       "type": "object",
       "properties": {
         "hostname": {
@@ -144,6 +147,8 @@
       "additionalProperties": false
     },
     "TelemetryParams": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:system:TelemetryParams",
       "type": "object",
       "properties": {
         "interval_ms": {
@@ -158,6 +163,8 @@
       "additionalProperties": false
     },
     "TelemetryEvent": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:system:TelemetryEvent",
       "type": "object",
       "properties": {
         "cpu": {

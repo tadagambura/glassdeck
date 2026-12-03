@@ -1,9 +1,10 @@
 {
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:glassdeck:v1:audio",
   "title": "audio: PipeWire mixer (scope audio, Benign)",
+  "$comment": "A gd-core SchemaStore bundle; see gen_modules.py.",
   "$defs": {
     "Device": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:audio:Device",
       "type": "object",
       "properties": {
         "id": {
@@ -50,6 +51,8 @@
       "additionalProperties": false
     },
     "AppStream": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:audio:AppStream",
       "type": "object",
       "properties": {
         "app": {
@@ -107,6 +110,8 @@
       "description": "All of one app's streams of one kind, merged."
     },
     "MixerParams": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:audio:MixerParams",
       "type": "object",
       "properties": {},
       "required": [],
@@ -114,24 +119,166 @@
       "description": "No parameters."
     },
     "MixerResult": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:audio:MixerResult",
       "type": "object",
       "properties": {
         "outputs": {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/Device"
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "PipeWire node id, as listed by mixer."
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "node_name": {
+                "type": "string"
+              },
+              "kind": {
+                "enum": [
+                  "output",
+                  "input"
+                ]
+              },
+              "default": {
+                "type": "boolean"
+              },
+              "volume_pct": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 150,
+                "description": "Percent; above 100 amplifies."
+              },
+              "muted": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "default",
+              "id",
+              "kind",
+              "muted",
+              "name",
+              "node_name",
+              "volume_pct"
+            ],
+            "additionalProperties": false
           }
         },
         "inputs": {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/Device"
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "PipeWire node id, as listed by mixer."
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "node_name": {
+                "type": "string"
+              },
+              "kind": {
+                "enum": [
+                  "output",
+                  "input"
+                ]
+              },
+              "default": {
+                "type": "boolean"
+              },
+              "volume_pct": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 150,
+                "description": "Percent; above 100 amplifies."
+              },
+              "muted": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "default",
+              "id",
+              "kind",
+              "muted",
+              "name",
+              "node_name",
+              "volume_pct"
+            ],
+            "additionalProperties": false
           }
         },
         "apps": {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/AppStream"
+            "type": "object",
+            "properties": {
+              "app": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200,
+                "description": "application.name; app_volume targets this."
+              },
+              "binary": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "icon_name": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "kind": {
+                "enum": [
+                  "playback",
+                  "record"
+                ]
+              },
+              "streams": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "volume_pct": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 150,
+                "description": "Percent; above 100 amplifies."
+              },
+              "muted": {
+                "type": "boolean"
+              },
+              "active": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "active",
+              "app",
+              "binary",
+              "icon_name",
+              "kind",
+              "muted",
+              "streams",
+              "volume_pct"
+            ],
+            "additionalProperties": false,
+            "description": "All of one app's streams of one kind, merged."
           }
         }
       },
@@ -143,6 +290,8 @@
       "additionalProperties": false
     },
     "SetVolumeParams": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:audio:SetVolumeParams",
       "type": "object",
       "properties": {
         "id": {
@@ -164,6 +313,8 @@
       "additionalProperties": false
     },
     "SetMuteParams": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:audio:SetMuteParams",
       "type": "object",
       "properties": {
         "id": {
@@ -182,6 +333,8 @@
       "additionalProperties": false
     },
     "SetDefaultParams": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:audio:SetDefaultParams",
       "type": "object",
       "properties": {
         "id": {
@@ -196,6 +349,8 @@
       "additionalProperties": false
     },
     "AppVolumeParams": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:audio:AppVolumeParams",
       "type": "object",
       "properties": {
         "app": {
@@ -226,6 +381,8 @@
       "additionalProperties": false
     },
     "Ok": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:audio:Ok",
       "type": "object",
       "properties": {
         "ok": {
@@ -238,6 +395,8 @@
       "additionalProperties": false
     },
     "MixerTopicParams": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:audio:MixerTopicParams",
       "type": "object",
       "properties": {
         "interval_ms": {
@@ -252,7 +411,175 @@
       "additionalProperties": false
     },
     "MixerEvent": {
-      "$ref": "#/$defs/MixerResult"
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:audio:MixerEvent",
+      "type": "object",
+      "properties": {
+        "outputs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "PipeWire node id, as listed by mixer."
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "node_name": {
+                "type": "string"
+              },
+              "kind": {
+                "enum": [
+                  "output",
+                  "input"
+                ]
+              },
+              "default": {
+                "type": "boolean"
+              },
+              "volume_pct": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 150,
+                "description": "Percent; above 100 amplifies."
+              },
+              "muted": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "default",
+              "id",
+              "kind",
+              "muted",
+              "name",
+              "node_name",
+              "volume_pct"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "inputs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "PipeWire node id, as listed by mixer."
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "node_name": {
+                "type": "string"
+              },
+              "kind": {
+                "enum": [
+                  "output",
+                  "input"
+                ]
+              },
+              "default": {
+                "type": "boolean"
+              },
+              "volume_pct": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 150,
+                "description": "Percent; above 100 amplifies."
+              },
+              "muted": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "default",
+              "id",
+              "kind",
+              "muted",
+              "name",
+              "node_name",
+              "volume_pct"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "apps": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "app": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200,
+                "description": "application.name; app_volume targets this."
+              },
+              "binary": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "icon_name": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "kind": {
+                "enum": [
+                  "playback",
+                  "record"
+                ]
+              },
+              "streams": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "volume_pct": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 150,
+                "description": "Percent; above 100 amplifies."
+              },
+              "muted": {
+                "type": "boolean"
+              },
+              "active": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "active",
+              "app",
+              "binary",
+              "icon_name",
+              "kind",
+              "muted",
+              "streams",
+              "volume_pct"
+            ],
+            "additionalProperties": false,
+            "description": "All of one app's streams of one kind, merged."
+          }
+        }
+      },
+      "required": [
+        "apps",
+        "inputs",
+        "outputs"
+      ],
+      "additionalProperties": false
     }
   }
 }

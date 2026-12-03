@@ -1,9 +1,10 @@
 {
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:glassdeck:v1:soundboard",
   "title": "soundboard: pads that play on the host (scope audio; delete is Consequential)",
+  "$comment": "A gd-core SchemaStore bundle; see gen_modules.py.",
   "$defs": {
     "Sound": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:soundboard:Sound",
       "type": "object",
       "properties": {
         "id": {
@@ -51,6 +52,8 @@
       "additionalProperties": false
     },
     "ListParams": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:soundboard:ListParams",
       "type": "object",
       "properties": {},
       "required": [],
@@ -58,6 +61,8 @@
       "description": "No parameters."
     },
     "ListResult": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:soundboard:ListResult",
       "type": "object",
       "properties": {
         "volume_pct": {
@@ -68,7 +73,51 @@
         "items": {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/Sound"
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9._ -]{1,120}$",
+                "description": "File name in the sounds folder, as listed."
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "volume_pct": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 100
+              },
+              "color": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "pattern": "^#[0-9A-Fa-f]{6}$"
+              },
+              "bytes": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "length_ms": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0
+              }
+            },
+            "required": [
+              "bytes",
+              "color",
+              "id",
+              "length_ms",
+              "name",
+              "volume_pct"
+            ],
+            "additionalProperties": false
           }
         },
         "folder": {
@@ -83,6 +132,8 @@
       "additionalProperties": false
     },
     "PlayParams": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:soundboard:PlayParams",
       "type": "object",
       "properties": {
         "id": {
@@ -97,6 +148,8 @@
       "additionalProperties": false
     },
     "PlayResult": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:soundboard:PlayResult",
       "type": "object",
       "properties": {
         "playing": {
@@ -110,6 +163,8 @@
       "additionalProperties": false
     },
     "StopParams": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:soundboard:StopParams",
       "type": "object",
       "properties": {
         "id": {
@@ -123,6 +178,8 @@
       "description": "Without id: stop everything."
     },
     "UpdateParams": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:soundboard:UpdateParams",
       "type": "object",
       "properties": {
         "id": {
@@ -158,6 +215,8 @@
       "additionalProperties": false
     },
     "SetVolumeParams": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:soundboard:SetVolumeParams",
       "type": "object",
       "properties": {
         "volume_pct": {
@@ -173,6 +232,8 @@
       "description": "The board's master volume."
     },
     "DeleteParams": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:soundboard:DeleteParams",
       "type": "object",
       "properties": {
         "id": {
@@ -188,6 +249,8 @@
       "description": "Moves the file to the trash, not a hard delete."
     },
     "UploadTokenParams": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:soundboard:UploadTokenParams",
       "type": "object",
       "properties": {
         "name": {
@@ -218,6 +281,8 @@
       "additionalProperties": false
     },
     "UploadTokenResult": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:soundboard:UploadTokenResult",
       "type": "object",
       "properties": {
         "path": {
@@ -239,6 +304,8 @@
       "description": "A single-use bulk transfer token (PROTOCOL.md §2, Bulk)."
     },
     "Ok": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:soundboard:Ok",
       "type": "object",
       "properties": {
         "ok": {
@@ -251,6 +318,8 @@
       "additionalProperties": false
     },
     "PlayingEvent": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:soundboard:PlayingEvent",
       "type": "object",
       "properties": {
         "playing": {

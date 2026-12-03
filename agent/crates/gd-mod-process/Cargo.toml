@@ -1,0 +1,16 @@
+[package]
+name = "gd-mod-process"
+description = "GlassDeck process module: process list and end (procfs, signals)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+serde_json.workspace = true
+
+[dev-dependencies]
+gd-core = { path = "../gd-core" }
+
+[lints]
+workspace = true

@@ -3,10 +3,11 @@
 
 Run `python3 protocol/v1/gen_modules.py` after changing this file; CI checks the
 JSON files match. Conventions:
-- JSON Schema 2020-12, "$id": "urn:glassdeck:v1:<module>".
-- Types live in "$defs" with CamelCase names (typify turns them into Rust types).
-  Method params/results are <Method>Params / <Method>Result; topic payloads are
-  <Topic>Event. MethodSpec.params_schema is "urn:glassdeck:v1:audio#/$defs/SetVolumeParams".
+- JSON Schema 2020-12. Each file is a gd-core SchemaStore bundle: no top-level
+  "$id"; every entry in "$defs" carries its own "$id", "urn:glassdeck:v1:<module>:<Type>",
+  and is complete on its own (shared types are inlined, no "$ref").
+- CamelCase type names: <Method>Params / <Method>Result / <Topic>Event, so
+  MethodSpec.params_schema = "urn:glassdeck:v1:audio:SetVolumeParams".
 - Objects are closed (additionalProperties: false). A reading the host can't
   take is null, never 0 (PROTOCOL.md §3 rule 4).
 - Targets are ids the module itself listed (PROTOCOL.md §3 rule 2).
@@ -59,13 +60,27 @@ TOKEN = obj({
 }, desc="A single-use bulk transfer token (PROTOCOL.md §2, Bulk).")
 
 
+def _inline(node, defs, seen=()):
+    if isinstance(node, dict):
+        r = node.get("$ref")
+        if isinstance(r, str) and r.startswith("#/$defs/"):
+            name = r.split("/")[-1]
+            if name in seen:
+                raise ValueError(f"recursive type {name}")
+            target = {k: v for k, v in defs[name].items() if k not in ("$id", "$schema")}
+            return _inline(target, defs, seen + (name,))
+        return {k: _inline(v, defs, seen) for k, v in node.items()}
+    if isinstance(node, list):
+        return [_inline(x, defs, seen) for x in node]
+    return node
+
+
 def module(mid, title, defs):
-    return {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "$id": f"urn:glassdeck:v1:{mid}",
-        "title": title,
-        "$defs": defs,
-    }
+    out = {}
+    for name, d in defs.items():
+        d = _inline(d, defs)
+        out[name] = {"$schema": "https://json-schema.org/draft/2020-12/schema", "$id": f"urn:glassdeck:v1:{mid}:{name}", **d}
+    return {"title": title, "$comment": "A gd-core SchemaStore bundle; see gen_modules.py.", "$defs": out}
 
 
 # ------------------------------------------------------------------ system

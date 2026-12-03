@@ -1,9 +1,10 @@
 {
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:glassdeck:v1:media",
   "title": "media: MPRIS players (scope media, Benign)",
+  "$comment": "A gd-core SchemaStore bundle; see gen_modules.py.",
   "$defs": {
     "Player": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:media:Player",
       "type": "object",
       "properties": {
         "id": {
@@ -106,6 +107,8 @@
       "additionalProperties": false
     },
     "PlayersParams": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:media:PlayersParams",
       "type": "object",
       "properties": {},
       "required": [],
@@ -113,12 +116,113 @@
       "description": "No parameters."
     },
     "PlayersResult": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:media:PlayersResult",
       "type": "object",
       "properties": {
         "players": {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/Player"
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_.-]{1,200}$",
+                "description": "MPRIS bus name after org.mpris.MediaPlayer2."
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "status": {
+                "enum": [
+                  "playing",
+                  "paused",
+                  "stopped"
+                ]
+              },
+              "can_play_pause": {
+                "type": "boolean"
+              },
+              "can_next": {
+                "type": "boolean"
+              },
+              "can_prev": {
+                "type": "boolean"
+              },
+              "title": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "artist": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "album": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "length_ms": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0
+              },
+              "position_ms": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0
+              },
+              "art": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "path": {
+                    "type": "string",
+                    "pattern": "^/v1/blob/[A-Za-z0-9_-]{16,}$",
+                    "description": "GET or PUT it on the same host within expires_s."
+                  },
+                  "expires_s": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 60
+                  }
+                },
+                "required": [
+                  "expires_s",
+                  "path"
+                ],
+                "additionalProperties": false,
+                "description": "A single-use bulk transfer token (PROTOCOL.md §2, Bulk)."
+              }
+            },
+            "required": [
+              "album",
+              "art",
+              "artist",
+              "can_next",
+              "can_play_pause",
+              "can_prev",
+              "id",
+              "length_ms",
+              "name",
+              "position_ms",
+              "status",
+              "title"
+            ],
+            "additionalProperties": false
           }
         },
         "active": {
@@ -137,6 +241,8 @@
       "additionalProperties": false
     },
     "ControlParams": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:media:ControlParams",
       "type": "object",
       "properties": {
         "player": {
@@ -150,6 +256,8 @@
       "description": "Without player: the active one."
     },
     "Ok": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:media:Ok",
       "type": "object",
       "properties": {
         "ok": {
@@ -162,12 +270,113 @@
       "additionalProperties": false
     },
     "NowPlayingEvent": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:media:NowPlayingEvent",
       "type": "object",
       "properties": {
         "player": {
           "anyOf": [
             {
-              "$ref": "#/$defs/Player"
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9_.-]{1,200}$",
+                  "description": "MPRIS bus name after org.mpris.MediaPlayer2."
+                },
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                },
+                "status": {
+                  "enum": [
+                    "playing",
+                    "paused",
+                    "stopped"
+                  ]
+                },
+                "can_play_pause": {
+                  "type": "boolean"
+                },
+                "can_next": {
+                  "type": "boolean"
+                },
+                "can_prev": {
+                  "type": "boolean"
+                },
+                "title": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "artist": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "album": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "length_ms": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "minimum": 0
+                },
+                "position_ms": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "minimum": 0
+                },
+                "art": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "path": {
+                      "type": "string",
+                      "pattern": "^/v1/blob/[A-Za-z0-9_-]{16,}$",
+                      "description": "GET or PUT it on the same host within expires_s."
+                    },
+                    "expires_s": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 60
+                    }
+                  },
+                  "required": [
+                    "expires_s",
+                    "path"
+                  ],
+                  "additionalProperties": false,
+                  "description": "A single-use bulk transfer token (PROTOCOL.md §2, Bulk)."
+                }
+              },
+              "required": [
+                "album",
+                "art",
+                "artist",
+                "can_next",
+                "can_play_pause",
+                "can_prev",
+                "id",
+                "length_ms",
+                "name",
+                "position_ms",
+                "status",
+                "title"
+              ],
+              "additionalProperties": false
             },
             {
               "type": "null"

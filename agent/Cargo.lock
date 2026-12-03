@@ -320,6 +320,62 @@ dependencies = [
 ]
 
 [[package]]
+name = "gd-mod-apps"
+version = "0.1.0"
+dependencies = [
+ "gd-core",
+ "serde_json",
+]
+
+[[package]]
+name = "gd-mod-audio"
+version = "0.1.0"
+dependencies = [
+ "gd-core",
+ "serde_json",
+]
+
+[[package]]
+name = "gd-mod-media"
+version = "0.1.0"
+dependencies = [
+ "gd-core",
+ "serde_json",
+]
+
+[[package]]
+name = "gd-mod-power"
+version = "0.1.0"
+dependencies = [
+ "gd-core",
+ "serde_json",
+]
+
+[[package]]
+name = "gd-mod-process"
+version = "0.1.0"
+dependencies = [
+ "gd-core",
+ "serde_json",
+]
+
+[[package]]
+name = "gd-mod-soundboard"
+version = "0.1.0"
+dependencies = [
+ "gd-core",
+ "serde_json",
+]
+
+[[package]]
+name = "gd-mod-system"
+version = "0.1.0"
+dependencies = [
+ "gd-core",
+ "serde_json",
+]
+
+[[package]]
 name = "generic-array"
 version = "0.14.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"

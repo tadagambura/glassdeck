@@ -1,0 +1,16 @@
+[package]
+name = "gd-mod-soundboard"
+description = "GlassDeck soundboard module: pads that play on the host"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+serde_json.workspace = true
+
+[dev-dependencies]
+gd-core = { path = "../gd-core" }
+
+[lints]
+workspace = true

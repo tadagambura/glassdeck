@@ -1,9 +1,10 @@
 {
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:glassdeck:v1:apps",
   "title": "apps: installed applications (scope apps.launch, Benign)",
+  "$comment": "A gd-core SchemaStore bundle; see gen_modules.py.",
   "$defs": {
     "App": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:apps:App",
       "type": "object",
       "properties": {
         "id": {
@@ -42,6 +43,8 @@
       "additionalProperties": false
     },
     "ListParams": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:apps:ListParams",
       "type": "object",
       "properties": {},
       "required": [],
@@ -49,12 +52,49 @@
       "description": "No parameters."
     },
     "ListResult": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:apps:ListResult",
       "type": "object",
       "properties": {
         "apps": {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/App"
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9._-]{1,200}\\.desktop$",
+                "description": "XDG desktop file id, as listed."
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "comment": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "categories": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "running": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "categories",
+              "comment",
+              "id",
+              "name",
+              "running"
+            ],
+            "additionalProperties": false
           }
         }
       },
@@ -64,6 +104,8 @@
       "additionalProperties": false
     },
     "LaunchParams": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:apps:LaunchParams",
       "type": "object",
       "properties": {
         "id": {
@@ -78,6 +120,8 @@
       "additionalProperties": false
     },
     "IconTokenParams": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:apps:IconTokenParams",
       "type": "object",
       "properties": {
         "id": {
@@ -98,6 +142,8 @@
       "additionalProperties": false
     },
     "IconTokenResult": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:apps:IconTokenResult",
       "type": "object",
       "properties": {
         "path": {
@@ -119,6 +165,8 @@
       "description": "A single-use bulk transfer token (PROTOCOL.md §2, Bulk)."
     },
     "Ok": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:apps:Ok",
       "type": "object",
       "properties": {
         "ok": {

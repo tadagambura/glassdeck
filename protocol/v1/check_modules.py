@@ -10,7 +10,6 @@ import pathlib
 import sys
 
 from jsonschema import Draft202012Validator
-from referencing import Registry, Resource
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
 import gen_modules  # noqa: E402
@@ -18,14 +17,19 @@ import gen_modules  # noqa: E402
 HERE = pathlib.Path(__file__).parent
 bad = 0
 
-registry = Registry()
 for mid, schema in gen_modules.ALL.items():
-    Draft202012Validator.check_schema(schema)
+    if "$id" in schema:
+        print(f"{mid}: a bundle must not have a top-level $id")
+        bad += 1
+    for name, d in schema["$defs"].items():
+        Draft202012Validator.check_schema(d)
+        if d.get("$id") != f"urn:glassdeck:v1:{mid}:{name}" or "$ref" in json.dumps(d):
+            print(f"{mid}.{name}: needs $id urn:glassdeck:v1:{mid}:{name} and no $ref")
+            bad += 1
     path = HERE / f"{mid}.schema.json"
     if not path.exists() or json.loads(path.read_text()) != schema:
         print(f"{path.name} is out of date: run python3 protocol/v1/gen_modules.py")
         bad += 1
-    registry = registry.with_resource(schema["$id"], Resource.from_contents(schema))
 
 for ex in sorted((HERE / "examples").glob("*.json")):
     mid, typ = ex.stem.split(".", 1)
@@ -34,7 +38,7 @@ for ex in sorted((HERE / "examples").glob("*.json")):
         print(f"{ex.name}: no type {typ} in {mid}")
         bad += 1
         continue
-    v = Draft202012Validator({"$ref": f"{schema['$id']}#/$defs/{typ}"}, registry=registry)
+    v = Draft202012Validator(schema["$defs"][typ])
     errs = sorted(v.iter_errors(json.loads(ex.read_text())), key=lambda e: list(e.path))
     for e in errs[:5]:
         print(f"{ex.name}: {'/'.join(map(str, e.path)) or '(root)'}: {e.message}")
