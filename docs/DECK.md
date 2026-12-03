@@ -29,7 +29,14 @@ GD = {
 
 Not built yet: `blobUrl(host, token)` and `upload(host, method, params, file)` (sound files and icons over v1). They arrive with the first page that needs them.
 
-In the deck app, `app.js` calls `deckBoot()` (`ui/deck.js`) instead of `boot()`. `deck.js` holds the deck's own screens: adding a PC (address and code, the four words, approval on the PC), the paired-PC list, and a first Home. That Home shows the PC's capabilities with their notes and live `system.telemetry`. Linux pages use `GD` and `deckCall(method, params, ask)`, which asks before a destructive call and retries it with `$confirm`.
+In the deck app, `app.js` starts `deckBoot()` (`ui/deck.js`) instead of `boot()`, once every script has loaded. `deck.js` holds the deck's own screens: adding a PC (address and code, the four words, approval on the PC), the paired-PC list, and a first Home. That Home shows the PC's capabilities with their notes and live `system.telemetry`. Linux pages use `GD` and `deckCall(method, params, ask)`. That asks before a destructive call and retries it with `$confirm`; it resolves to `null` if the person says no. Each page is its own file, `ui/deck-<page>.js`, listed in `index.html` after `deck.js`, and registers itself:
+
+```js
+deckPage({ id: 'health', label: 'Health', icon: SVG.heart, cap: 'system.telemetry', order: 10,
+  render(section) { /* fill it */ return () => { /* stop subscriptions and timers */ }; } });
+```
+
+A page shows in the sidebar only when its `cap` isn't `unsupported` on the PC. Order: Home 0, Health 10, Processes 20, Sound 30, Media 40, Apps 50, Power 60. `deckOnTele(fn)` shares the one `system.telemetry` subscription, and `deckCap(id)` reads a capability.
 
 Rules:
 - **Pages only use `T`.** No `fetch`, no PIN and no host address in page code, so the PIN-handling code lives in `legacy-http` alone.
@@ -38,7 +45,7 @@ Rules:
 
 ## 2. `legacy-http`: v1 names over the old API
 
-**Built so far:** `app.js`'s `api()` goes through `GD.legacy.request` and behaves as it always did. `GD.call` maps `media.play_pause` / `next` / `prev` and `power.*` to `POST /control`. Any other v1 name throws `unsupported` with a plain reason. The rest of this table is still the plan. It only gets built if a shared page needs it on a Windows PC, which may never happen: Tao's side is frozen.
+**Built so far:** `app.js`'s `api()` goes through `GD.legacy.request` and behaves as it always did. `GD.call` maps `media.play_pause` / `next` / `prev` and `power.*` to `POST /control`. Any other v1 name throws `unsupported` with a plain reason. The old server has no delays, so `delay_s` on `power.reboot` and `power.shutdown` is ignored there. The rest of this table is still the plan. It only gets built if a shared page needs it on a Windows PC, which may never happen: Tao's side is frozen.
 
 The UI is written against v1 method and topic names. `legacy-http` translates them for Windows PCs, so new UI code never has two paths.
 

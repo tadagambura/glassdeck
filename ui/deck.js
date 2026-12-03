@@ -2,13 +2,29 @@
 
    - Adding a PC: its address and code, the four words, then approval on the PC.
    - The list of paired PCs: switch between them, forget one.
-   - A first Home: what the PC offers (its capabilities, with honest notes)
-     and live readings from system.telemetry.
+   - The page list in the sidebar, and Home: what the PC offers (its
+     capabilities, with honest notes) and live readings from system.telemetry.
 
-   The Linux pages (Sound, Processes, Media, Apps, Power) are built on GD and
-   deckCall() here. app.js calls deckBoot() instead of boot() in the deck app.
-   Uses app.js's helpers ($, esc, toast, openSheet, ...), so it loads first
-   but runs only after app.js. */
+   Other pages live in their own files (ui/deck-<page>.js, listed in
+   index.html after this one) and register themselves:
+
+     deckPage({ id, label, icon, cap, order, render })
+
+     id      'health'; the page's section gets class "deck-page deck-health"
+     label   shown in the sidebar and as the page title
+     icon    SVG markup, e.g. SVG.heart
+     cap     the capability that must not be 'unsupported' for the page to
+             show (null: always). Without a connection only cap-less pages show.
+     order   Home 0, Health 10, Processes 20, Sound 30, Media 40, Apps 50, Power 60
+     render  render(section): fill the section. May return (or resolve to) a
+             cleanup function, run when the page is left or the PC changes:
+             stop subscriptions and timers there.
+
+   Pages call the PC with deckCall(), read capabilities with deckCap(), and
+   follow the shared telemetry with deckOnTele(fn) instead of subscribing
+   again. This file and the pages load after app.js and use its helpers
+   ($, esc, SVG, store, toast, openSheet, ...). In the deck app, app.js
+   starts deckBoot() instead of boot() once every script has loaded. */
 'use strict';
 
 const DECK = {
@@ -16,13 +32,53 @@ const DECK = {
   host: null,   // { id, name, addr, online }
   hello: null,  // session.hello: { host: { id, facts }, device, capabilities }
   stop: null,   // stops the telemetry subscription
-  tele: null,   // the last system.telemetry reading
+  tele: null,   // the last system.telemetry reading, or { error }
+  teleFns: new Set(),
+  page: store.get('deckPage', 'home'),
+  cleanup: null, // the shown page's cleanup
+  booted: false,
 };
+
+const DECK_PAGES = [];
+
+/** Adds a page to the sidebar (see the top of this file). */
+function deckPage(p) {
+  if (!p || !p.id || typeof p.render !== 'function') throw new Error('deckPage needs { id, label, render }');
+  const i = DECK_PAGES.findIndex((x) => x.id === p.id);
+  if (i >= 0) DECK_PAGES.splice(i, 1);
+  DECK_PAGES.push(Object.assign({ label: p.id, icon: '', cap: null, order: 100 }, p));
+  DECK_PAGES.sort((a, b) => a.order - b.order);
+  if (DECK.booted) deckNav();
+}
+
+/** Pages that can show for the current PC. */
+function deckPages() {
+  return DECK_PAGES.filter((p) => {
+    if (!p.cap) return true;
+    const c = deckCap(p.cap);
+    return !!c && c.status !== 'unsupported';
+  });
+}
+
+/** Calls fn(reading) on every system.telemetry reading (a reading may be
+    { error } when the PC won't send it). Returns a function that stops. */
+function deckOnTele(fn) {
+  DECK.teleFns.add(fn);
+  if (DECK.tele) fn(DECK.tele);
+  return () => DECK.teleFns.delete(fn);
+}
+
+function deckTele(reading) {
+  DECK.tele = reading;
+  DECK.teleFns.forEach((fn) => { try { fn(reading); } catch (e) { console.error(e); } });
+}
 
 const CAP_STATUS = { available: ['ok', 'Available'], degraded: ['warn', 'Partly available'], needs_setup: ['warn', 'Needs setup'], unsupported: ['bad', 'Not on this PC'] };
 
 /** Calls a method on the current PC. A destructive one (code -32004) asks
-    first with `ask` = { title, text, ok }, then calls again with the token. */
+    first with `ask` = { title, text, ok }, then calls again with the token.
+    Resolves to null if the person says no. Always pass `ask` for a
+    destructive method: the PC's own message is a generic one. */
 async function deckCall(method, params = {}, ask = null) {
   if (!DECK.host) throw new GdError({ kind: 'unknown_host', message: 'No PC is paired yet.' });
   try {
@@ -64,6 +120,7 @@ async function deckBoot() {
   document.addEventListener('pointerdown', poke, true);
   poke();
 
+  DECK.booted = true;
   deckNav();
   deckShow('connecting');
   try {
@@ -78,13 +135,53 @@ async function deckBoot() {
 
 function deckNav() {
   const nav = $('#tabs');
-  nav.innerHTML = `<button class="ni on" type="button" role="tab" aria-selected="true">${SVG.home}<span>Home</span></button>
-    <div class="sec">PCs</div>
+  nav.innerHTML = deckPages().map((p) => `<button class="ni" type="button" role="tab" data-page="${esc(p.id)}">${p.icon}<span>${esc(p.label)}</span></button>`).join('')
+    + `<div class="sec">PCs</div>
     <button class="ni" type="button" data-pcs>${SVG.monitor}<span>Paired PCs</span></button>
     <button class="ni" type="button" data-add><span class="deck-plus">+</span><span>Add a PC</span></button>`;
+  nav.querySelectorAll('[data-page]').forEach((b) => b.addEventListener('click', () => deckGo(b.dataset.page)));
   nav.querySelector('[data-pcs]').addEventListener('click', deckHostsSheet);
   nav.querySelector('[data-add]').addEventListener('click', () => deckPairSheet(false));
-  $('#pageTitle').textContent = 'Home';
+  deckMarkNav();
+}
+
+function deckMarkNav() {
+  $('#tabs').querySelectorAll('[data-page]').forEach((b) => {
+    const on = b.dataset.page === DECK.page;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-selected', String(on));
+  });
+}
+
+function deckLeave() {
+  const f = DECK.cleanup;
+  DECK.cleanup = null;
+  if (f) { try { f(); } catch (e) { console.error(e); } }
+}
+
+/** Shows page `id`, or the first page if it can't show for this PC. */
+function deckGo(id) {
+  const pages = deckPages();
+  const p = pages.find((x) => x.id === id) || pages[0];
+  if (!p) return;
+  deckLeave();
+  DECK.page = p.id;
+  store.set('deckPage', p.id);
+  $('#pageTitle').textContent = p.label;
+  deckMarkNav();
+  const pager = $('#pager');
+  pager.innerHTML = '';
+  const sec = document.createElement('section');
+  sec.className = `page deck-page deck-${p.id}`;
+  pager.appendChild(sec);
+  const failed = (e) => { sec.innerHTML = `<div class="card deck-card deck-wide"><b class="c-title">This page couldn't load</b><p class="deck-p">${esc(e && e.message ? e.message : e)}</p></div>`; };
+  let out;
+  try { out = p.render(sec); } catch (e) { failed(e); return; }
+  Promise.resolve(out).then((f) => {
+    if (typeof f !== 'function') return;
+    if (DECK.page === p.id && sec.isConnected) DECK.cleanup = f;
+    else f();
+  }, failed);
 }
 
 async function deckLoadHosts() {
@@ -94,6 +191,7 @@ async function deckLoadHosts() {
 }
 
 function deckUse(host) {
+  deckLeave();
   if (DECK.stop) { DECK.stop(); DECK.stop = null; }
   DECK.host = host;
   DECK.hello = null;
@@ -115,13 +213,13 @@ async function deckConnect() {
     return;
   }
   deckShow('online');
-  deckRenderHome();
+  deckNav();
+  deckGo(DECK.page);
   const tele = deckCap('system.telemetry');
   if (!DECK.stop && (!tele || tele.status !== 'unsupported')) {
     try {
       DECK.stop = await GD.subscribe(host.id, 'system.telemetry', {}, (data) => {
-        DECK.tele = data;
-        deckRenderLive();
+        deckTele(data);
       }, (status, err) => {
         if (status === 'reconnecting') deckShow('offline', 'The connection dropped. Reconnecting…');
         else if (status === 'live') deckShow('online');
@@ -129,8 +227,7 @@ async function deckConnect() {
       });
     } catch (e) {
       // the PC may not offer it, or this deck may lack the scope: Home says so
-      DECK.tele = { error: e.message };
-      deckRenderLive();
+      deckTele({ error: e.message });
     }
   }
 }
@@ -166,7 +263,11 @@ function deckShow(state, why = '') {
   cta.hidden = cta.dataset.mode === 'none';
   $('#offline').hidden = state !== 'offline';
   $('#offlineWhy').textContent = why;
-  if (state === 'broken' || state === 'none') deckRenderEmpty(state, why);
+  if (state === 'broken' || state === 'none') {
+    deckLeave();
+    deckNav();
+    deckRenderEmpty(state, why);
+  }
 }
 
 async function deckCta() {
@@ -182,23 +283,27 @@ async function deckCta() {
 // ------------------------------------------------------------------ Home
 function deckRenderEmpty(state, why) {
   const pager = $('#pager');
+  $('#pageTitle').textContent = 'Home';
   pager.innerHTML = state === 'broken'
-    ? `<section class="page deck-home"><div class="card deck-card deck-wide"><b class="c-title">The deck couldn't start</b><p class="deck-p">${esc(why)}</p></div></section>`
-    : `<section class="page deck-home"><div class="card deck-card deck-wide"><b class="c-title">No PC yet</b>
+    ? `<section class="page deck-page deck-home"><div class="card deck-card deck-wide"><b class="c-title">The deck couldn't start</b><p class="deck-p">${esc(why)}</p></div></section>`
+    : `<section class="page deck-page deck-home"><div class="card deck-card deck-wide"><b class="c-title">No PC yet</b>
         <p class="deck-p">On the PC, run <code>glassdeck pair</code>. It shows its address and a 6-digit code to type here.</p>
         <div class="row"><button class="btn" type="button" data-add>Add a PC</button></div></div></section>`;
   const add = pager.querySelector('[data-add]');
   if (add) add.addEventListener('click', () => deckPairSheet(false));
 }
 
-function deckRenderHome() {
+deckPage({ id: 'home', label: 'Home', icon: SVG.home, cap: null, order: 0, render: deckRenderHome });
+
+function deckRenderHome(sec) {
   const hello = DECK.hello;
+  if (!hello) { sec.innerHTML = '<div class="card deck-card deck-wide"><b class="c-title">Connecting…</b></div>'; return null; }
   const facts = (hello.host && hello.host.facts) || {};
   const dev = hello.device || {};
   const caps = (hello.capabilities || []).slice().sort((a, b) => a.id.localeCompare(b.id));
   const desk = facts.desktop || {};
   const row = (k, v) => (v ? `<div class="deck-kv"><span>${esc(k)}</span><b>${esc(v)}</b></div>` : '');
-  $('#pager').innerHTML = `<section class="page deck-home">
+  sec.innerHTML = `
     <div class="card deck-card"><b class="c-title">${esc(DECK.host.name)}</b><span class="c-sub">${esc(DECK.host.addr)}</span>
       <div class="deck-kvs">${row('System', facts.os_version || facts.os)}
         ${row('Desktop', desk.kind && desk.kind !== 'none' ? [desk.kind, desk.version, desk.server].filter(Boolean).join(' ') : '')}
@@ -208,19 +313,18 @@ function deckRenderHome() {
       <ul class="deck-caps">${caps.map((c) => {
         const [lv, label] = CAP_STATUS[c.status] || ['', c.status];
         return `<li><span class="status lv-${lv}"><i></i><em>${esc(label)}</em></span><b>${esc(c.id)}</b>${c.note ? `<span class="hint">${esc(c.note)}</span>` : ''}</li>`;
-      }).join('') || '<li><span class="hint">The PC lists no capabilities.</span></li>'}</ul></div>
-  </section>`;
-  deckRenderLive();
+      }).join('') || '<li><span class="hint">The PC lists no capabilities.</span></li>'}</ul></div>`;
+  const live = sec.querySelector('[data-live]');
+  deckRenderLive(live, DECK.tele);
+  return deckOnTele((t) => deckRenderLive(live, t));
 }
 
 const fmtPct = (v) => (v == null ? 'unavailable' : `${Math.round(v)}%`);
 const fmtTemp = (v) => (v == null ? '' : ` · ${Math.round(v)}°C`);
 const fmtGB = (b) => (b == null ? '?' : `${(b / 1073741824).toFixed(1)} GB`);
 
-function deckRenderLive() {
-  const el = $('[data-live]');
+function deckRenderLive(el, t) {
   if (!el) return;
-  const t = DECK.tele;
   if (!t) { el.innerHTML = '<span class="hint">Waiting for the PC…</span>'; return; }
   if (t.error) { el.innerHTML = `<span class="hint">${esc(t.error)}</span>`; return; }
   const cpu = t.cpu || {};
