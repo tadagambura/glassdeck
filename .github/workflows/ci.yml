@@ -368,3 +368,33 @@ jobs:
         run: cargo clippy -p gd-core -p gd-net -p gd-client --all-targets --locked -- -D warnings
       - name: Test
         run: cargo test -p gd-core -p gd-net -p gd-client --locked
+
+  deck:
+    name: Deck core (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: deck
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain
+        run: rustup toolchain install stable --profile minimal --component clippy,rustfmt && rustup default stable
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            deck/target
+          key: deck-core-${{ runner.os }}-${{ hashFiles('deck/Cargo.lock', 'agent/Cargo.lock') }}
+      - name: Format
+        if: runner.os == 'Linux'
+        run: cargo fmt --check
+      - name: Lint
+        run: cargo clippy -p gd-deck --all-targets --locked -- -D warnings
+      # on Windows this seals and opens the key with the runner's real DPAPI
+      - name: Test
+        run: cargo test -p gd-deck --locked
