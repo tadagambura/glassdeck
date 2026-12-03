@@ -17,16 +17,35 @@ use tokio_util::sync::CancellationToken;
 const SCHEMAS: &str = r#"{ "$defs": {
   "msg":  { "$id": "t/msg", "type": "object", "required": ["text"], "properties": { "text": { "type": "string" } } },
   "any":  { "$id": "t/any" },
+  "empty": { "$id": "t/empty", "type": "object" },
   "tick": { "$id": "t/tick", "type": "object", "required": ["n"], "properties": { "n": { "type": "integer" } } }
 } }"#;
 
-static METHODS: &[MethodSpec] = &[MethodSpec {
-    name: "echo",
-    scope: "monitor.read",
-    risk: Risk::Read,
-    params_schema: "t/msg",
-    result_schema: "t/any",
-}];
+static METHODS: &[MethodSpec] = &[
+    MethodSpec {
+        name: "echo",
+        scope: "monitor.read",
+        risk: Risk::Read,
+        params_schema: "t/msg",
+        result_schema: "t/any",
+    },
+    MethodSpec {
+        name: "icon",
+        scope: "monitor.read",
+        risk: Risk::Read,
+        params_schema: "t/empty",
+        result_schema: "t/any",
+    },
+    MethodSpec {
+        name: "upload",
+        scope: "monitor.read",
+        risk: Risk::Benign,
+        params_schema: "t/empty",
+        result_schema: "t/any",
+    },
+];
+
+const ICON: &[u8] = b"\x89PNG fake icon bytes";
 static TOPICS: &[TopicSpec] = &[
     TopicSpec { name: "three", scope: "monitor.read", schema: "t/tick", min_interval_ms: 10 },
     TopicSpec { name: "forever", scope: "monitor.read", schema: "t/tick", min_interval_ms: 10 },
@@ -48,8 +67,20 @@ impl Module for Demo {
     fn topics(&self) -> &'static [TopicSpec] {
         TOPICS
     }
-    async fn call(&self, _ctx: &CallCtx, _method: &str, params: Value) -> Result<Value, RpcError> {
-        Ok(json!({ "text": params["text"] }))
+    async fn call(&self, ctx: &CallCtx, method: &str, params: Value) -> Result<Value, RpcError> {
+        let blobs = || ctx.blobs.as_ref().ok_or_else(|| RpcError::backend("no blobs"));
+        Ok(match method {
+            "icon" => json!(blobs()?.offer(&ctx.device, "image/png", ICON.to_vec())?),
+            "upload" => {
+                let done: gd_core::blob::BlobSink = Box::new(|bytes| {
+                    Box::pin(async move {
+                        if bytes.starts_with(b"bad") { Err("That isn't a sound file.".to_string()) } else { Ok(()) }
+                    })
+                });
+                json!(blobs()?.accept(&ctx.device, 1000, done)?)
+            }
+            _ => json!({ "text": params["text"] }),
+        })
     }
     async fn subscribe(&self, _ctx: &CallCtx, topic: &str, _p: Value) -> Result<BoxStream<'static, Value>, RpcError> {
         if topic == "three" {
@@ -74,7 +105,8 @@ async fn rig() -> Rig {
     let dir = tempfile::tempdir().unwrap();
     let mut schemas = SchemaStore::new();
     schemas.add_bundle(&serde_json::from_str(SCHEMAS).unwrap()).unwrap();
-    let mut router = Router::new(schemas, AuditLog::new(dir.path().join("audit.jsonl")));
+    let blobs = Arc::new(gd_core::blob::MemoryBlobs::new());
+    let mut router = Router::new(schemas, AuditLog::new(dir.path().join("audit.jsonl"))).with_blobs(blobs.clone());
     router.register(Arc::new(Demo)).unwrap();
     let host = Host::without_buses(
         HostFacts {
@@ -93,7 +125,7 @@ async fn rig() -> Rig {
         Arc::new(router),
         devices.clone(),
         pairing.clone(),
-        Arc::new(gd_core::blob::MemoryBlobs::new()),
+        blobs,
         Limits::default(),
     )
     .unwrap();
@@ -182,6 +214,19 @@ async fn pair_call_subscribe_and_survive_a_dropped_session() {
 
     assert_eq!(deck.call(&host.id, "demo.echo", json!({ "text": "hi" })).await.unwrap(), json!({ "text": "hi" }));
     assert!(deck.hosts()[0].online);
+    // blobs: a download, an upload, the PC's refusal, and a path that isn't a blob
+    let icon = deck.call(&host.id, "demo.icon", json!({})).await.unwrap();
+    let (mime, bytes) = deck.get_blob(&host.id, icon["path"].as_str().unwrap()).await.unwrap();
+    assert_eq!((mime.as_str(), bytes.as_slice()), ("image/png", ICON));
+    let up = deck.call(&host.id, "demo.upload", json!({})).await.unwrap();
+    deck.put_blob(&host.id, up["path"].as_str().unwrap(), b"RIFF fine").await.unwrap();
+    let up = deck.call(&host.id, "demo.upload", json!({})).await.unwrap();
+    let e = deck.put_blob(&host.id, up["path"].as_str().unwrap(), b"bad bytes").await.unwrap_err();
+    assert_eq!((e.kind, e.message.as_str()), ("refused", "That isn't a sound file."));
+    for bad in ["/v1/rpc", "/v1/blob/", "/v1/blob/../x", "https://evil/v1/blob/a"] {
+        assert_eq!(deck.get_blob(&host.id, bad).await.unwrap_err().kind, "rpc", "{bad}");
+    }
+
     assert!(!deck.hosts()[0].can_wake, "no MAC known before a hello that has one");
     assert!(deck.wake(&host.id).is_err());
     rig.server.set_wake_macs(vec!["02:00:00:00:00:01".into(), "not-a-mac".into()]);

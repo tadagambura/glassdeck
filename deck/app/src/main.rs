@@ -84,6 +84,38 @@ fn gd_pair_confirm(app: S<'_>, matches: bool) -> Result<bool, DeckError> {
     Ok(app.deck()?.confirm_pair(matches))
 }
 
+/// Downloads a blob a method offered. Raw bytes, not JSON: one byte with the
+/// length of the content type, the content type, then the content.
+#[tauri::command]
+async fn gd_get_blob(app: S<'_>, host: String, path: String) -> Result<tauri::ipc::Response, DeckError> {
+    let (mime, bytes) = app.deck()?.get_blob(&host, &path).await?;
+    let mime = &mime.as_bytes()[..mime.len().min(255)];
+    let mut out = Vec::with_capacity(1 + mime.len() + bytes.len());
+    out.push(u8::try_from(mime.len()).unwrap_or(0));
+    out.extend_from_slice(mime);
+    out.extend_from_slice(&bytes);
+    Ok(tauri::ipc::Response::new(out))
+}
+
+/// Uploads to a blob path a method handed out. The body is the raw bytes; the
+/// host and path come in the `gd-host` and `gd-path` headers.
+#[tauri::command]
+async fn gd_put_blob(app: S<'_>, request: tauri::ipc::Request<'_>) -> Result<(), DeckError> {
+    let header = |k: &str| {
+        request
+            .headers()
+            .get(k)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string)
+            .ok_or_else(|| DeckError::new("app", format!("The upload is missing its {k} header.")))
+    };
+    let (host, path) = (header("gd-host")?, header("gd-path")?);
+    let tauri::ipc::InvokeBody::Raw(data) = request.body() else {
+        return Err(DeckError::new("app", "The upload must be bytes."));
+    };
+    app.deck()?.put_blob(&host, &path, data).await
+}
+
 /// Wake-on-LAN to a paired PC that's off, with the MACs from its last hello.
 #[tauri::command]
 fn gd_wake(app: S<'_>, host: String) -> Result<(), DeckError> {
@@ -130,6 +162,8 @@ fn main() {
             gd_forget,
             gd_discover,
             gd_wake,
+            gd_get_blob,
+            gd_put_blob,
             kiosk::deck_fullscreen,
             kiosk::deck_keep_awake,
         ])
