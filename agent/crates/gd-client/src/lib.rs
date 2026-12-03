@@ -123,15 +123,15 @@ async fn recv(ws: &mut Ws, wait: Duration) -> Result<PairMsg, ClientError> {
 
 /// Pairs with the host at `addr` ("ip:port") using the code it shows.
 ///
-/// `confirm_words` gets the four words; show them and return whether the
-/// person says they match the PC's. The host's owner must also approve on the
+/// `confirm_words` gets the four words; show them and resolve to whether the
+/// person says they match the PC's (it may wait on the UI). The host's owner must also approve on the
 /// PC, so this can wait up to two minutes after the words appear.
 pub async fn pair(
     addr: &str,
     code: &str,
     device_name: &str,
     identity: &Identity,
-    confirm_words: impl FnOnce(&[String; 4]) -> bool,
+    confirm_words: impl AsyncFnOnce([String; 4]) -> bool,
 ) -> Result<PairedHost, ClientError> {
     let code = code.trim();
     if code.len() != 6 || !code.bytes().all(|b| b.is_ascii_digit()) {
@@ -156,7 +156,7 @@ pub async fn pair(
     if !pairing::check_proof(&key, b"host", &host_id, identity.id(), &mac) {
         return Err(ClientError::Pairing("The PC couldn't prove it knows the code. Pairing stopped.".into()));
     }
-    if !confirm_words(&pairing::words(&host_id, identity.id())) {
+    if !confirm_words(pairing::words(&host_id, identity.id())).await {
         let _ = send(&mut ws, &PairMsg::Fail { reason: "The words didn't match on the deck.".into() }).await;
         return Err(ClientError::Pairing("Stopped: the words didn't match.".into()));
     }

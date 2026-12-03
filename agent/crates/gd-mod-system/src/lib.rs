@@ -1,12 +1,378 @@
-//! GlassDeck `system` module: host facts and live telemetry (procfs, hwmon, NVML).
+//! GlassDeck `system` module: host facts and live telemetry on Linux, read from
+//! procfs, sysfs (hwmon), `df` and `nvidia-smi -q -x`.
 //!
-//! Phase 1, in progress: the schemas are settled (`protocol/v1/system.schema.json`,
-//! written by `protocol/v1/gen_modules.py`); the `Module` impl comes next.
+//! Schemas: `protocol/v1/system.schema.json` (written by `protocol/v1/gen_modules.py`).
+
+pub mod parse;
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use futures::stream::{BoxStream, StreamExt};
+use gd_core::{CallCtx, CapStatus, Capability, Host, MethodSpec, Module, Risk, RpcError, TopicSpec, async_trait};
+use serde_json::{Value, json};
+
+use parse::round1;
 
 /// This module's schema bundle, for `SchemaStore::add_bundle`.
 pub const SCHEMAS: &str = include_str!("../../../../protocol/v1/system.schema.json");
 
-/// Schema `$id` for one of this module's types, e.g. `schema_id("ListResult")`.
+/// The module as glassdeckd registers it: reads the live host.
+pub fn module() -> std::sync::Arc<dyn Module> {
+    std::sync::Arc::new(SystemModule::default())
+}
+
+/// Schema `$id` for one of this module's types, e.g. `schema_id("InfoResult")`.
 pub fn schema_id(name: &str) -> String {
     format!("urn:glassdeck:v1:system:{name}")
+}
+
+static METHODS: &[MethodSpec] = &[MethodSpec {
+    name: "info",
+    scope: "monitor.read",
+    risk: Risk::Read,
+    params_schema: "urn:glassdeck:v1:system:InfoParams",
+    result_schema: "urn:glassdeck:v1:system:InfoResult",
+}];
+
+static TOPICS: &[TopicSpec] = &[TopicSpec {
+    name: "telemetry",
+    scope: "monitor.read",
+    schema: "urn:glassdeck:v1:system:TelemetryEvent",
+    min_interval_ms: 1000,
+}];
+
+/// Where the module reads from. Tests point every path at a fixture.
+#[derive(Debug, Clone)]
+pub struct Sources {
+    /// Prefix for `/proc`, `/sys` and `/etc`: `/` on a real host.
+    pub root: PathBuf,
+    /// `df` and its arguments. `None` leaves disk sizes null.
+    pub df: Option<Vec<String>>,
+    /// `nvidia-smi` and its arguments. `None` means no NVIDIA GPU is reported.
+    pub nvidia_smi: Option<Vec<String>>,
+}
+
+impl Default for Sources {
+    fn default() -> Self {
+        let args = |v: &[&str]| Some(v.iter().map(|s| s.to_string()).collect());
+        Self {
+            root: PathBuf::from("/"),
+            df: args(&[
+                "df",
+                "--output=source,fstype,target,size,avail",
+                "-B1",
+                "-x",
+                "tmpfs",
+                "-x",
+                "devtmpfs",
+                "-x",
+                "squashfs",
+                "-x",
+                "overlay",
+                "-x",
+                "efivarfs",
+            ]),
+            nvidia_smi: args(&["nvidia-smi", "-q", "-x"]),
+        }
+    }
+}
+
+/// One reading of the counters that telemetry turns into rates.
+#[derive(Debug, Clone)]
+struct Sample {
+    at: Instant,
+    cpu: parse::CpuTimes,
+    cores: Vec<parse::CpuTimes>,
+    disks: BTreeMap<String, (u64, u64)>,
+    net: BTreeMap<String, (u64, u64)>,
+}
+
+pub struct SystemModule {
+    src: Sources,
+    /// Desktop facts from the last probe, for `info`.
+    desktop: Mutex<Option<Value>>,
+}
+
+impl SystemModule {
+    pub fn new(src: Sources) -> Self {
+        Self { src, desktop: Mutex::new(None) }
+    }
+
+    fn path(&self, rel: &str) -> PathBuf {
+        self.src.root.join(rel)
+    }
+
+    async fn text(&self, rel: &str) -> Option<String> {
+        tokio::fs::read_to_string(self.path(rel)).await.ok()
+    }
+
+    async fn sample(&self) -> Result<Sample, RpcError> {
+        let stat = self.text("proc/stat").await.ok_or_else(|| RpcError::backend("Can't read /proc/stat."))?;
+        let (cpu, cores) = parse::cpu_times(&stat);
+        let disks = parse::disk_io(&self.text("proc/diskstats").await.unwrap_or_default())
+            .into_iter()
+            .map(|(n, r, w)| (n, (r, w)))
+            .collect();
+        let net = parse::interfaces(&self.text("proc/net/dev").await.unwrap_or_default(), &self.path("sys"))
+            .into_iter()
+            .map(|i| (i.name, (i.rx, i.tx)))
+            .collect();
+        Ok(Sample { at: Instant::now(), cpu, cores, disks, net })
+    }
+
+    async fn run(argv: &Option<Vec<String>>) -> Option<String> {
+        let (cmd, args) = argv.as_ref()?.split_first()?;
+        let out = tokio::time::timeout(
+            Duration::from_secs(5),
+            tokio::process::Command::new(cmd).args(args).kill_on_drop(true).output(),
+        )
+        .await
+        .ok()?
+        .ok()?;
+        out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+    }
+
+    async fn gpus(&self) -> Vec<parse::Gpu> {
+        Self::run(&self.src.nvidia_smi).await.map(|x| parse::nvidia(&x)).unwrap_or_default()
+    }
+
+    /// One telemetry event. Rates come from `prev` to now; with no `prev` they're null.
+    async fn telemetry(&self, prev: Option<&Sample>, now: &Sample) -> Value {
+        let rate = |a: u64, b: u64, dt: f64| (dt > 0.0).then(|| round1(b.saturating_sub(a) as f64 / dt));
+        let dt = prev.map_or(0.0, |p| now.at.duration_since(p.at).as_secs_f64());
+
+        let (temps, fans) = parse::hwmon(&self.path("sys"));
+        let cpuinfo = self.text("proc/cpuinfo").await.unwrap_or_default();
+        let util = prev.map_or(0.0, |p| parse::util_pct(p.cpu, now.cpu));
+        let per_core: Vec<f64> = match prev {
+            Some(p) if p.cores.len() == now.cores.len() => {
+                p.cores.iter().zip(&now.cores).map(|(a, b)| parse::util_pct(*a, *b)).collect()
+            }
+            _ => vec![0.0; now.cores.len()],
+        };
+
+        let mem = parse::memory(&self.text("proc/meminfo").await.unwrap_or_default());
+        let mounts = parse::main_mounts(&Self::run(&self.src.df).await.map(|t| parse::df(&t)).unwrap_or_default());
+        let disks: Vec<Value> = now
+            .disks
+            .iter()
+            .map(|(name, (r, w))| {
+                let p = prev.and_then(|p| p.disks.get(name));
+                let m = mounts.get(name);
+                let ctl = parse::controller_of(name);
+                let temp = temps.iter().find(|t| t.device.as_deref() == Some(ctl)).map(|t| t.value_c);
+                json!({
+                    "name": name,
+                    "mount": m.map(|m| m.target.clone()),
+                    "total_bytes": m.map(|m| m.size),
+                    "free_bytes": m.map(|m| m.avail),
+                    "read_bps": p.and_then(|p| rate(p.0, *r, dt)),
+                    "write_bps": p.and_then(|p| rate(p.1, *w, dt)),
+                    "temp_c": temp,
+                })
+            })
+            .collect();
+
+        let ifaces = parse::interfaces(&self.text("proc/net/dev").await.unwrap_or_default(), &self.path("sys"));
+        let net: Vec<Value> = ifaces
+            .iter()
+            .map(|i| {
+                let p = prev.and_then(|p| p.net.get(&i.name));
+                json!({
+                    "iface": i.name,
+                    "kind": i.kind,
+                    "up": i.up,
+                    "rx_bps": p.and_then(|p| rate(p.0, i.rx, dt)),
+                    "tx_bps": p.and_then(|p| rate(p.1, i.tx, dt)),
+                })
+            })
+            .collect();
+
+        let gpus: Vec<Value> = self
+            .gpus()
+            .await
+            .into_iter()
+            .map(|g| {
+                json!({
+                    "name": g.name,
+                    "util_pct": g.util_pct,
+                    "temp_c": g.temp_c,
+                    "fan_pct": g.fan_pct,
+                    "power_w": g.power_w,
+                    "mem_used_bytes": g.mem_used_bytes,
+                    "mem_total_bytes": g.mem_total_bytes,
+                })
+            })
+            .collect();
+
+        json!({
+            "cpu": {
+                "util_pct": util,
+                "per_core_pct": per_core,
+                "temp_c": parse::cpu_temp(&temps),
+                "freq_mhz": parse::cpu_mhz(&cpuinfo),
+                "load_avg": parse::load_avg(&self.text("proc/loadavg").await.unwrap_or_default()),
+            },
+            "gpus": gpus,
+            "memory": {
+                "used_bytes": mem.used,
+                "total_bytes": mem.total,
+                "swap_used_bytes": mem.swap_used,
+                "swap_total_bytes": mem.swap_total,
+            },
+            "disks": disks,
+            "net": net,
+            "temps": temps.iter().map(|t| json!({"id": t.id, "chip": t.chip, "label": t.label, "value_c": t.value_c})).collect::<Vec<_>>(),
+            "fans": fans.iter().map(|f| json!({"id": f.id, "chip": f.chip, "label": f.label, "rpm": f.rpm})).collect::<Vec<_>>(),
+            "uptime_s": parse::uptime_s(&self.text("proc/uptime").await.unwrap_or_default()),
+        })
+    }
+
+    async fn info(&self) -> Result<Value, RpcError> {
+        let cpu = parse::cpu_info(&self.text("proc/cpuinfo").await.unwrap_or_default());
+        let (os_name, os_version) = parse::os_release(&self.text("etc/os-release").await.unwrap_or_default());
+        let kernel = self.text("proc/sys/kernel/osrelease").await.unwrap_or_default().trim().to_string();
+        let hostname = self.text("proc/sys/kernel/hostname").await.unwrap_or_default().trim().to_string();
+        let mem = parse::memory(&self.text("proc/meminfo").await.unwrap_or_default());
+        let uptime = parse::uptime_s(&self.text("proc/uptime").await.unwrap_or_default());
+        let boot = time::OffsetDateTime::now_utc() - time::Duration::seconds(uptime as i64);
+        let boot = boot
+            .replace_nanosecond(0)
+            .unwrap_or(boot)
+            .format(&time::format_description::well_known::Rfc3339)
+            .map_err(|e| RpcError::backend(format!("Can't format the boot time: {e}")))?;
+        let gpus: Vec<Value> = self
+            .gpus()
+            .await
+            .into_iter()
+            .map(|g| json!({"name": g.name, "vendor": "nvidia", "driver": g.driver}))
+            .collect();
+        let desktop = self.desktop.lock().map(|d| d.clone()).unwrap_or(None).unwrap_or(Value::Null);
+        Ok(json!({
+            "hostname": if hostname.is_empty() { "linux".to_string() } else { hostname },
+            "os": { "name": os_name, "version": os_version, "kernel": kernel },
+            "desktop": desktop,
+            "cpu": { "model": cpu.model, "cores": cpu.cores, "threads": cpu.threads },
+            "gpus": gpus,
+            "memory_total_bytes": mem.total,
+            "boot_time": boot,
+        }))
+    }
+}
+
+impl Default for SystemModule {
+    fn default() -> Self {
+        Self::new(Sources::default())
+    }
+}
+
+fn desktop_of(host: &Host) -> Option<Value> {
+    let d = &host.facts.desktop;
+    if d.kind == "none" {
+        return None;
+    }
+    let session = match d.server.as_str() {
+        "wayland" | "x11" => d.server.as_str(),
+        _ => "other",
+    };
+    Some(json!({ "name": d.kind, "session": session }))
+}
+
+#[async_trait]
+impl Module for SystemModule {
+    fn id(&self) -> &'static str {
+        "system"
+    }
+
+    async fn probe(&self, host: &Host) -> Vec<Capability> {
+        if let Ok(mut d) = self.desktop.lock() {
+            *d = desktop_of(host);
+        }
+        let mut out = Vec::new();
+        let base = if self.text("proc/stat").await.is_some() {
+            Capability::available("system.telemetry", 1, &["info", "telemetry"])
+        } else {
+            Capability::available("system.telemetry", 1, &[])
+                .with_status(CapStatus::Unsupported, "/proc isn't readable.")
+        };
+        out.push(base);
+        let (temps, fans) = parse::hwmon(&self.path("sys"));
+        out.push(if temps.is_empty() && fans.is_empty() {
+            Capability::available("system.sensors", 1, &[]).with_status(
+                CapStatus::Degraded,
+                "No hwmon sensors found. Is lm-sensors' driver for this board loaded?",
+            )
+        } else {
+            Capability::available("system.sensors", 1, &[])
+        });
+        out.push(if self.gpus().await.is_empty() {
+            Capability::available("system.gpu", 1, &[])
+                .with_status(CapStatus::Degraded, "No NVIDIA GPU answered nvidia-smi; GPU readings are left out.")
+        } else {
+            Capability::available("system.gpu", 1, &[])
+        });
+        out
+    }
+
+    fn methods(&self) -> &'static [MethodSpec] {
+        METHODS
+    }
+
+    fn topics(&self) -> &'static [TopicSpec] {
+        TOPICS
+    }
+
+    async fn call(&self, _ctx: &CallCtx, method: &str, _params: Value) -> Result<Value, RpcError> {
+        match method {
+            "info" => self.info().await,
+            _ => Err(RpcError::method_not_found()),
+        }
+    }
+
+    async fn subscribe(
+        &self,
+        ctx: &CallCtx,
+        topic: &str,
+        params: Value,
+    ) -> Result<BoxStream<'static, Value>, RpcError> {
+        if topic != "telemetry" {
+            return Err(RpcError::method_not_found());
+        }
+        let every = params.get("interval_ms").and_then(Value::as_u64).unwrap_or(1000).clamp(1000, 60_000);
+        // telemetry doesn't use the desktop facts, so a fresh module is enough
+        let me = SystemModule::new(self.src.clone());
+        let cancel = ctx.cancel.clone();
+        let first = me.sample().await?;
+        let stream = futures::stream::unfold((me, first, true), move |(me, prev, first_tick)| {
+            let cancel = cancel.clone();
+            async move {
+                // the first event comes quickly; after that, one per interval
+                let wait = if first_tick { Duration::from_millis(500) } else { Duration::from_millis(every) };
+                tokio::select! {
+                    _ = cancel.cancelled() => return None,
+                    _ = tokio::time::sleep(wait) => {}
+                }
+                let now = me.sample().await.ok()?;
+                let ev = me.telemetry(Some(&prev), &now).await;
+                Some((ev, (me, now, false)))
+            }
+        });
+        Ok(stream.boxed())
+    }
+}
+
+#[doc(hidden)]
+pub mod testing {
+    //! Lets tests build one event from two fixture samples without waiting.
+    use super::*;
+
+    pub async fn event_from(m: &SystemModule, secs_apart: f64) -> Result<Value, RpcError> {
+        let now = m.sample().await?;
+        let mut prev = now.clone();
+        prev.at = now.at.checked_sub(Duration::from_secs_f64(secs_apart)).unwrap_or(now.at);
+        Ok(m.telemetry(Some(&prev), &now).await)
+    }
 }

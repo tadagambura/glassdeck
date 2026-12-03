@@ -128,8 +128,8 @@ async fn paired(rig: &Rig) -> (Identity, PairedHost) {
     let deck = Identity::generate("deck").unwrap();
     let (code, owner) = approve_next(rig, true);
     let mut seen = None;
-    let host = pair(&rig.addr, &code, "EliteBook", &deck, |w| {
-        seen = Some(w.clone());
+    let host = pair(&rig.addr, &code, "EliteBook", &deck, async |w| {
+        seen = Some(w);
         true
     })
     .await
@@ -187,10 +187,10 @@ async fn wrong_codes_close_the_window() {
     let wrong = if code == "000000" { "111111" } else { "000000" };
     let deck = Identity::generate("deck").unwrap();
     for _ in 0..3 {
-        let e = pair(&rig.addr, wrong, "x", &deck, |_| true).await.unwrap_err();
+        let e = pair(&rig.addr, wrong, "x", &deck, async |_| true).await.unwrap_err();
         assert!(e.to_string().contains("Wrong code"), "{e}");
     }
-    let e = pair(&rig.addr, &code, "x", &deck, |_| true).await.unwrap_err();
+    let e = pair(&rig.addr, &code, "x", &deck, async |_| true).await.unwrap_err();
     assert!(matches!(e, ClientError::Refused(ref m) if m.contains("No pairing window")), "{e:?}");
     assert!(rig.devices.list().is_empty());
 }
@@ -200,7 +200,7 @@ async fn the_owner_can_say_no() {
     let rig = rig(Limits::default()).await;
     let (code, _owner) = approve_next(&rig, false);
     let deck = Identity::generate("deck").unwrap();
-    let e = pair(&rig.addr, &code, "x", &deck, |_| true).await.unwrap_err();
+    let e = pair(&rig.addr, &code, "x", &deck, async |_| true).await.unwrap_err();
     assert!(e.to_string().contains("Not approved"), "{e}");
     assert!(rig.devices.list().is_empty());
 }
@@ -209,7 +209,7 @@ async fn the_owner_can_say_no() {
 async fn no_window_no_pairing() {
     let rig = rig(Limits::default()).await;
     let deck = Identity::generate("deck").unwrap();
-    let e = pair(&rig.addr, "123456", "x", &deck, |_| true).await.unwrap_err();
+    let e = pair(&rig.addr, "123456", "x", &deck, async |_| true).await.unwrap_err();
     assert!(matches!(e, ClientError::Refused(_)), "{e:?}");
 }
 

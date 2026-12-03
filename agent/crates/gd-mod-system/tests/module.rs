@@ -1,0 +1,199 @@
+#![allow(clippy::unwrap_used)]
+
+//! The system module against the i7 fixtures: every value it produces must pass
+//! the v1 schema, and the numbers must match what the fixtures hold.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use futures::StreamExt;
+use gd_core::*;
+use gd_mod_system::parse;
+use gd_mod_system::{SCHEMAS, Sources, SystemModule, schema_id, testing};
+use serde_json::{Value, json};
+use tokio_util::sync::CancellationToken;
+
+fn fixture() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/i7")
+}
+
+fn cat(file: &str) -> Option<Vec<String>> {
+    Some(vec!["cat".into(), fixture().join(file).to_string_lossy().into_owned()])
+}
+
+fn module(gpu: bool) -> SystemModule {
+    SystemModule::new(Sources {
+        root: fixture(),
+        df: cat("df.txt"),
+        nvidia_smi: if gpu { cat("nvidia-smi-q.xml") } else { None },
+    })
+}
+
+fn store() -> SchemaStore {
+    let mut s = SchemaStore::new();
+    s.add_bundle(&serde_json::from_str(SCHEMAS).unwrap()).unwrap();
+    s
+}
+
+fn ctx() -> CallCtx {
+    CallCtx { device: DeviceId("test".into()), session: SessionId(1), cancel: CancellationToken::new() }
+}
+
+fn host() -> Host {
+    Host::without_buses(
+        HostFacts {
+            os: "linux".into(),
+            os_version: None,
+            hostname: "host".into(),
+            desktop: DesktopFacts { kind: "gnome".into(), version: None, server: "wayland".into() },
+        },
+        Value::Null,
+    )
+}
+
+#[tokio::test]
+async fn info_matches_the_fixture_and_the_schema() {
+    let m = module(true);
+    m.probe(&host()).await;
+    let v = m.call(&ctx(), "info", json!({})).await.unwrap();
+    store().check(&schema_id("InfoResult"), &v).unwrap();
+    assert_eq!(v["hostname"], "host");
+    assert_eq!(v["os"]["name"], "Ubuntu");
+    assert_eq!(v["cpu"]["threads"], 24);
+    assert!(v["cpu"]["cores"].as_u64().unwrap() <= 24);
+    assert_eq!(v["gpus"][0]["name"], "NVIDIA GeForce RTX 3060");
+    assert_eq!(v["gpus"][0]["vendor"], "nvidia");
+    assert_eq!(v["desktop"], json!({"name": "gnome", "session": "wayland"}));
+    assert!(v["memory_total_bytes"].as_u64().unwrap() > 16 << 30);
+}
+
+#[tokio::test]
+async fn telemetry_matches_the_fixture_and_the_schema() {
+    let v = testing::event_from(&module(true), 1.0).await.unwrap();
+    store().check(&schema_id("TelemetryEvent"), &v).unwrap();
+
+    assert_eq!(v["cpu"]["per_core_pct"].as_array().unwrap().len(), 24);
+    assert!(v["cpu"]["temp_c"].as_f64().is_some(), "coretemp Package should give the CPU temperature");
+    assert!(v["cpu"]["freq_mhz"].as_f64().unwrap() > 0.0);
+    assert_eq!(v["fans"].as_array().unwrap().len(), 8);
+    assert!(v["fans"].as_array().unwrap().iter().all(|f| f["id"].as_str().unwrap().starts_with("hwmon:nct6687:fan")));
+    assert!(v["temps"].as_array().unwrap().len() >= 20);
+
+    let gpu = &v["gpus"][0];
+    assert_eq!(gpu["name"], "NVIDIA GeForce RTX 3060");
+    assert_eq!(gpu["mem_total_bytes"], 12_884_901_888u64);
+
+    // the NVMe system disk: mount and size from df, temperature from its hwmon
+    let disks = v["disks"].as_array().unwrap();
+    let nvme = disks.iter().find(|d| d["name"] == "nvme0n1").unwrap();
+    assert_eq!(nvme["mount"], "/");
+    assert_eq!(nvme["total_bytes"], 982_240_026_624u64);
+    assert!(nvme["temp_c"].as_f64().is_some());
+    assert_eq!(nvme["read_bps"], 0.0, "same counters twice: no traffic");
+
+    // real interfaces only: no lo, docker, bridges or veths
+    let net: Vec<(&str, &str)> = v["net"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|n| (n["iface"].as_str().unwrap(), n["kind"].as_str().unwrap()))
+        .collect();
+    assert!(net.contains(&("eno1", "ethernet")));
+    assert!(net.contains(&("wlp3s0", "wifi")));
+    assert!(
+        net.iter()
+            .all(|(n, _)| *n != "lo" && !n.starts_with("veth") && !n.starts_with("docker") && !n.starts_with("br-"))
+    );
+}
+
+#[tokio::test]
+async fn no_gpu_is_degraded_not_zeros() {
+    let m = module(false);
+    let caps = m.probe(&host()).await;
+    let gpu = caps.iter().find(|c| c.id == "system.gpu").unwrap();
+    assert_eq!(gpu.status, CapStatus::Degraded);
+    assert!(gpu.note.is_some());
+    let v = testing::event_from(&m, 1.0).await.unwrap();
+    assert_eq!(v["gpus"], json!([]));
+    store().check(&schema_id("TelemetryEvent"), &v).unwrap();
+}
+
+#[tokio::test]
+async fn registers_with_the_router() {
+    let dir = std::env::temp_dir().join(format!("gd-sys-{}", std::process::id()));
+    let mut r = Router::new(store(), AuditLog::new(dir.join("audit.jsonl")));
+    r.register(Arc::new(module(true))).unwrap();
+}
+
+#[test]
+fn glassdeckd_constructor() {
+    assert_eq!(gd_mod_system::module().id(), "system");
+}
+
+#[tokio::test]
+async fn telemetry_streams_until_cancelled() {
+    let m = module(true);
+    let c = ctx();
+    let mut s = m.subscribe(&c, "telemetry", json!({"interval_ms": 1000})).await.unwrap();
+    let first = tokio::time::timeout(Duration::from_secs(3), s.next()).await.unwrap().unwrap();
+    store().check(&schema_id("TelemetryEvent"), &first).unwrap();
+    c.cancel.cancel();
+    let end = tokio::time::timeout(Duration::from_secs(3), s.next()).await.unwrap();
+    assert!(end.is_none());
+}
+
+#[tokio::test]
+async fn unknown_names_are_not_found() {
+    let m = module(false);
+    assert_eq!(m.call(&ctx(), "nope", json!({})).await.unwrap_err().code, error::METHOD_NOT_FOUND);
+    assert!(m.subscribe(&ctx(), "nope", json!({})).await.is_err());
+}
+
+#[test]
+fn parsers() {
+    assert_eq!(parse::disk_of("/dev/nvme0n1p2"), "nvme0n1");
+    assert_eq!(parse::disk_of("/dev/sda1"), "sda");
+    assert_eq!(parse::disk_of("/dev/mmcblk0p1"), "mmcblk0");
+    assert_eq!(parse::controller_of("nvme0n1"), "nvme0");
+    assert_eq!(parse::controller_of("nvme12n3"), "nvme12");
+    assert_eq!(parse::controller_of("sda"), "sda");
+
+    let a = parse::CpuTimes { busy: 100, total: 1000 };
+    let b = parse::CpuTimes { busy: 150, total: 1100 };
+    assert_eq!(parse::util_pct(a, b), 50.0);
+    assert_eq!(parse::util_pct(b, b), 0.0);
+
+    let io = parse::disk_io(
+        " 259 0 nvme0n1 10 0 8 0 20 0 16 0 0 0 0\n 259 1 nvme0n1p1 1 0 2 0 0 0 0 0 0 0 0\n   8 0 sda 1 0 4 0 1 0 2 0 0 0 0\n   8 1 sda1 1 0 4 0 1 0 2 0 0 0 0\n   7 0 loop0 1 0 4 0 0 0 0 0 0 0 0\n",
+    );
+    assert_eq!(io, vec![("nvme0n1".into(), 8 * 512, 16 * 512), ("sda".into(), 4 * 512, 2 * 512)]);
+
+    let mounts = parse::df(
+        "Filesystem Type Mounted on 1B-blocks Avail\n/dev/sdb1 exfat /mnt/My Drive 100 50\n/dev/nvme0n1p2 ext4 / 900 400\n/dev/nvme0n1p1 vfat /boot/efi 1000 900\n",
+    );
+    assert_eq!(mounts[0].target, "/mnt/My Drive");
+    let main = parse::main_mounts(&mounts);
+    assert_eq!(main["nvme0n1"].target, "/", "/ wins over a bigger partition on the same disk");
+
+    assert_eq!(parse::nvidia("<nvidia_smi_log><driver_version>1</driver_version></nvidia_smi_log>"), vec![]);
+    let g = parse::nvidia(
+        "<driver_version>9</driver_version><gpu id=\"0\"><product_name>X</product_name><fan_speed>N/A</fan_speed><gpu_temp>41 C</gpu_temp></gpu>",
+    );
+    assert_eq!(g[0].fan_pct, None);
+    assert_eq!(g[0].temp_c, Some(41.0));
+}
+
+/// Reads this machine. Run with `cargo test -p gd-mod-system -- --ignored` on the i7.
+#[tokio::test]
+#[ignore]
+async fn live_host() {
+    let m = SystemModule::default();
+    let caps = m.probe(&host()).await;
+    eprintln!("{caps:#?}");
+    let info = m.call(&ctx(), "info", json!({})).await.unwrap();
+    store().check(&schema_id("InfoResult"), &info).unwrap();
+    let v = testing::event_from(&m, 1.0).await.unwrap();
+    store().check(&schema_id("TelemetryEvent"), &v).unwrap();
+    eprintln!("{}", serde_json::to_string_pretty(&v).unwrap());
+}

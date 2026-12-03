@@ -346,3 +346,25 @@ jobs:
         with:
           name: GlassDeck-apk
           path: android/build/GlassDeck.apk
+
+  deck-crates-windows:
+    name: Deck crates (Windows)
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: agent
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain
+        run: rustup toolchain install stable --profile minimal --component clippy && rustup default stable
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            agent/target
+          key: deck-${{ runner.os }}-${{ hashFiles('agent/Cargo.lock') }}
+      - name: Lint (the crates the EliteBook deck links)
+        run: cargo clippy -p gd-core -p gd-net -p gd-client --all-targets --locked -- -D warnings
+      - name: Test
+        run: cargo test -p gd-core -p gd-net -p gd-client --locked

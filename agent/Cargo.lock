@@ -577,8 +577,12 @@ dependencies = [
 name = "gd-mod-system"
 version = "0.1.0"
 dependencies = [
+ "futures",
  "gd-core",
  "serde_json",
+ "time",
+ "tokio",
+ "tokio-util",
 ]
 
 [[package]]
