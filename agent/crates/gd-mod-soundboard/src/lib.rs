@@ -142,6 +142,9 @@ impl SoundboardModule {
     }
 
     fn board(&self) -> Result<board::Board, RpcError> {
+        // the folder is made on first use, whether or not a probe ran first
+        std::fs::create_dir_all(&self.src.dir)
+            .map_err(|e| RpcError::backend(format!("Can't make the sounds folder: {e}")))?;
         board::Board::load(&self.src.dir).map_err(|e| RpcError::backend(format!("Can't read the sounds folder: {e}")))
     }
 

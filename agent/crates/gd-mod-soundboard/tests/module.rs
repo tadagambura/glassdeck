@@ -189,6 +189,15 @@ async fn bad_ids_and_uploads() {
 }
 
 #[tokio::test]
+async fn works_before_any_probe_and_makes_the_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let m = SoundboardModule::new(Sources { dir: dir.path().join("new/sounds"), ..Sources::default() });
+    let v = m.call(&ctx(), "list", json!({})).await.unwrap();
+    assert_eq!(v["items"], json!([]));
+    assert!(dir.path().join("new/sounds").is_dir());
+}
+
+#[tokio::test]
 async fn registers_with_the_router() {
     let dir = std::env::temp_dir().join(format!("gd-sb-{}", std::process::id()));
     let mut r = Router::new(store(), AuditLog::new(dir.join("audit.jsonl")));
