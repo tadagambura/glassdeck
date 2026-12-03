@@ -22,6 +22,7 @@ time = { version = "0.3", features = ["formatting", "macros"] }
 tokio = { version = "1", features = ["sync", "time", "macros", "rt-multi-thread", "fs", "io-util"] }
 tokio-util = "0.7"
 tracing = "0.1"
+zbus = { version = "6", default-features = false, features = ["tokio", "proxy"] }
 tempfile = "3"
 
 [workspace.lints.rust]

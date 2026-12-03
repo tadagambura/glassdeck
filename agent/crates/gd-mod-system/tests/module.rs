@@ -41,15 +41,15 @@ fn ctx() -> CallCtx {
 }
 
 fn host() -> Host {
-    Host {
-        facts: HostFacts {
+    Host::without_buses(
+        HostFacts {
             os: "linux".into(),
             os_version: None,
             hostname: "host".into(),
             desktop: DesktopFacts { kind: "gnome".into(), version: None, server: "wayland".into() },
         },
-        config: Value::Null,
-    }
+        Value::Null,
+    )
 }
 
 #[tokio::test]

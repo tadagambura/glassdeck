@@ -179,11 +179,57 @@ pub struct HostFacts {
     pub desktop: DesktopFacts,
 }
 
-/// What the core hands to modules. D-Bus connections and the helper client
-/// are added here as they land (docs/PROTOCOL.md §3).
+/// What the core hands to modules (docs/PROTOCOL.md §3). The helper client
+/// is added here when it lands.
 #[derive(Debug, Clone)]
 pub struct Host {
     pub facts: HostFacts,
     /// This module's section of the agent config, or `null`.
     pub config: Value,
+    /// The desktop session's D-Bus (MPRIS, portals, GNOME). `None` if there is no session bus.
+    #[cfg(unix)]
+    pub session_bus: Option<zbus::Connection>,
+    /// The system D-Bus (logind, systemd, NetworkManager). `None` if unreachable.
+    #[cfg(unix)]
+    pub system_bus: Option<zbus::Connection>,
+}
+
+impl Host {
+    /// A host with no buses: for tests and for non-Unix builds.
+    pub fn without_buses(facts: HostFacts, config: Value) -> Self {
+        Self {
+            facts,
+            config,
+            #[cfg(unix)]
+            session_bus: None,
+            #[cfg(unix)]
+            system_bus: None,
+        }
+    }
+
+    /// Connects to both buses. A bus that can't be reached is `None`, with a warning logged:
+    /// modules that need it must report their capability as unsupported or degraded.
+    #[cfg(unix)]
+    pub async fn connect(facts: HostFacts, config: Value) -> Self {
+        let session_bus = match zbus::Connection::session().await {
+            Ok(c) => Some(c),
+            Err(e) => {
+                tracing::warn!(error = %e, "no session D-Bus");
+                None
+            }
+        };
+        let system_bus = match zbus::Connection::system().await {
+            Ok(c) => Some(c),
+            Err(e) => {
+                tracing::warn!(error = %e, "no system D-Bus");
+                None
+            }
+        };
+        Self { facts, config, session_bus, system_bus }
+    }
+
+    /// The same host with another module's config section.
+    pub fn with_config(&self, config: Value) -> Self {
+        Self { config, ..self.clone() }
+    }
 }

@@ -155,13 +155,16 @@ impl Router {
 
         let ctx = CallCtx { device: caller.device.clone(), session: caller.session, cancel: cancel.child_token() };
         let name = method.split_once('.').map(|(_, n)| n).unwrap_or(method);
+        // biased: a disconnect or timeout wins over a module that reacts to
+        // the same cancellation in the same poll
         let result = tokio::select! {
-            r = module.call(&ctx, name, params) => r,
+            biased;
+            _ = cancel.cancelled() => Err(RpcError::backend("The deck disconnected.")),
             _ = tokio::time::sleep(self.timeout) => {
                 ctx.cancel.cancel();
                 Err(RpcError::backend("That took too long, so GlassDeck stopped waiting."))
             }
-            _ = cancel.cancelled() => Err(RpcError::backend("The deck disconnected.")),
+            r = module.call(&ctx, name, params) => r,
         };
         let result = result.and_then(|v| {
             self.schemas.check(spec.result_schema, &v).map(|_| v).map_err(|e| {
