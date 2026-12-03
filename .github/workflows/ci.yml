@@ -34,7 +34,9 @@ jobs:
             Copy-Item "pc\$f" $tmp
             $out = (cmd /c "echo.| `"$tmp\$f`"" 2>&1) -join "`n"
             if ($out -notmatch 'still inside the ZIP' -or $out -match 'does not exist') { throw "$f from a ZIP said: $out" }
+            Write-Host "$f from a ZIP says:`n$out"
           }
+          $global:LASTEXITCODE = 0   # the scripts exit 1 on purpose here
 
       - name: Self-test (compiles native helpers, reads layout and state)
         run: powershell -NoProfile -ExecutionPolicy Bypass -File pc/GlassDeck.ps1 -SelfTest
