@@ -16,6 +16,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
+use crate::discover::Found;
 use crate::store::{SavedHost, Store};
 
 /// Port of protocol v1 (PROTOCOL.md §2), used when an address has none.
@@ -249,6 +250,37 @@ impl Deck {
     /// Returns whether a pairing was waiting.
     pub fn confirm_pair(&self, matches: bool) -> bool {
         lock(&self.pairing).take().is_some_and(|tx| tx.send(matches).is_ok())
+    }
+
+    /// Looks for PCs on the LAN for `wait` (DNS-SD). Marks the paired ones, and
+    /// takes a paired PC's new address when its saved IP isn't among those it
+    /// answered from (a DHCP change). The pinned key still decides who it is.
+    pub async fn discover(&self, wait: Duration) -> Result<Vec<Found>, DeckError> {
+        let mut found = tokio::task::spawn_blocking(move || crate::discover::browse(wait))
+            .await
+            .map_err(|e| DeckError::new("discover", e.to_string()))??;
+        let mut hosts = lock(&self.hosts);
+        let mut moved = Vec::new();
+        for f in &mut found {
+            let Some(h) = f.id.as_ref().and_then(|id| hosts.iter_mut().find(|h| &h.id == id)) else { continue };
+            f.paired = true;
+            // a name (pc.lan:8788) finds the PC by itself; only a stale IP is replaced
+            if let Some(first) = f.addrs.first()
+                && h.addr.parse::<std::net::SocketAddr>().is_ok()
+                && !f.addrs.contains(&h.addr)
+            {
+                h.addr = first.clone();
+                moved.push(h.id.clone());
+            }
+        }
+        if !moved.is_empty() {
+            self.store.save_hosts(&hosts)?;
+            drop(hosts);
+            for id in moved {
+                self.drop_session(&id);
+            }
+        }
+        Ok(found)
     }
 
     /// Forgets a PC: drops its session and subscriptions and removes it from the

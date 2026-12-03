@@ -418,9 +418,20 @@ async function deckPairSheet(firstRun) {
   let name = '';
   try { name = await GD.deviceName(); } catch (e) { /* the field stays empty */ }
   let busy = false;
+  // Look once; the form is redrawn after a mistake and shows the same list.
+  let found = null;
+  let findErr = '';
+  const looking = GD.discover().then((f) => { found = f; }, (e) => { found = []; findErr = e.message; });
+  const foundHtml = () => {
+    if (found === null) return '<p class="hint deck-found-wait"><span class="deck-spin sm"></span>Looking for PCs on this network…</p>';
+    if (!found.length) return `<p class="hint">${esc(findErr || 'No PC answered on this network. Type its address below.')}</p>`;
+    return found.map((f, i) => `<button class="deck-found" type="button" data-found="${i}" ${f.paired ? 'disabled' : ''}>
+      ${SVG.monitor}<span><b>${esc(f.name)}</b><small>${esc(f.addrs[0])}${f.paired ? ' · already paired' : ''}</small></span></button>`).join('');
+  };
   const form = (err = '', vals = {}) => {
     const s = openSheet(`<h2>Add a PC</h2>
-      <p class="sub">On the PC, run <code>glassdeck pair</code>. It shows its address and a 6-digit code.</p>
+      <p class="sub">On the PC, run <code>glassdeck pair</code>. It shows a 6-digit code.</p>
+      <label>On this network</label><div class="deck-founds" data-founds>${foundHtml()}</div>
       <label>PC address</label><input type="text" data-addr placeholder="192.168.1.20" autocomplete="off" spellcheck="false" value="${esc(vals.addr || '')}">
       <label>Code</label><input type="tel" data-code placeholder="6 digits" maxlength="6" inputmode="numeric" autocomplete="off" value="${esc(vals.code || '')}">
       <label>This deck's name on the PC</label><input type="text" data-name maxlength="32" value="${esc(vals.name != null ? vals.name : name)}">
@@ -428,6 +439,28 @@ async function deckPairSheet(firstRun) {
       <div class="row"><button class="btn" type="button" data-go>Pair</button>${firstRun ? '' : '<button class="btn ghost" type="button" data-close>Cancel</button>'}</div>`,
     { dismiss: !firstRun, onClose: () => { if (busy) GD.cancelPair().catch(() => {}); } });
     s.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', closeSheet));
+    const wireFound = () => s.querySelectorAll('[data-found]').forEach((b) => b.addEventListener('click', () => {
+      const f = found[+b.dataset.found];
+      s.querySelector('[data-addr]').value = f.addrs[0];
+      s.querySelectorAll('[data-found]').forEach((o) => o.classList.toggle('on', o === b));
+      s.querySelector('[data-code]').focus();
+    }));
+    wireFound();
+    if (found === null) {
+      looking.then(() => {
+        const box = s.querySelector('[data-founds]');
+        if (!box || !s.isConnected) return;
+        box.innerHTML = foundHtml();
+        wireFound();
+        // one PC, nothing typed yet: fill it in
+        const open = found.filter((f) => !f.paired);
+        const addr = s.querySelector('[data-addr]');
+        if (open.length === 1 && !addr.value) {
+          addr.value = open[0].addrs[0];
+          box.querySelector(`[data-found="${found.indexOf(open[0])}"]`).classList.add('on');
+        }
+      });
+    }
     const get = () => ({ addr: s.querySelector('[data-addr]').value.trim(), code: s.querySelector('[data-code]').value.trim(), name: s.querySelector('[data-name]').value.trim() });
     const go = () => {
       const v = get();

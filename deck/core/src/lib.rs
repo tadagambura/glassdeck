@@ -4,9 +4,11 @@
 //! web view never sees the device key, an address it could dial, or a socket.
 
 pub mod deck;
+pub mod discover;
 pub mod secret;
 pub mod store;
 
 pub use deck::{Deck, DeckError, EVENT, Emit, HostView, PAIR_STATUS, PAIR_WORDS};
+pub use discover::Found;
 pub use gd_client::Options;
 pub use store::{SavedHost, Store};
