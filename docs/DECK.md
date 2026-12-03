@@ -79,7 +79,8 @@ The pairing, reconnect and PC-identity code from PR #16 moves into this adapter 
   - `gd_subscribe(host, topic, params)` → a sub id, and `gd_unsubscribe(sub)`. Events arrive on `gd:event` as `{sub, data}`. If the session drops, the deck resubscribes on its own and says so with `{sub, status: "reconnecting" | "live"}`. A last `{sub, ended: true, error?}` means the PC finished the stream or refused to restart it.
   - `gd_pair(addr, code, name)` → the new host. While it runs, `gd:pair-words` carries `{words}`. The UI shows them and answers with `gd_pair_confirm(matches)`; `false` also cancels. Then `gd:pair-status` `{stage: "approve_on_pc"}` means it now waits, up to about two minutes, for the owner on the PC.
   - `gd_forget(host)` drops the PC from the deck. The PC keeps its record of the deck until `glassdeck devices revoke`.
-  - Later: `gd_wake(host)` (Wake-on-LAN), `deck_fullscreen(on)`, `deck_keep_awake(on)`.
+  - `deck_fullscreen(on)` → whether it's full screen now, and `deck_keep_awake(on)`, which keeps the screen on and the laptop awake (`SetThreadExecutionState`), only while the deck window has focus. The UI calls them as `GD.app.fullscreen` / `GD.app.keepAwake`. Both are on by default and can be turned off in the sidebar's **This deck** sheet; with a keyboard, holding Esc for 2 s also leaves full screen.
+  - Later: `gd_wake(host)` (Wake-on-LAN).
 - **Storage:** `%APPDATA%\GlassDeck\identity.sealed` (certificate and key as PEM, sealed with DPAPI for the current user, with app-specific entropy) and `hosts.json` (pins, names, addresses; nothing secret). A key file that won't open is an error, never a reason to make a new key, because a new key would silently unpair the deck from every PC.
 - **Keys:**
   - The P-256 device key lives with Windows DPAPI (`gd-deck`), never in the web view.
