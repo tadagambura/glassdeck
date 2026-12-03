@@ -29,7 +29,9 @@ impl Paths {
         Self {
             config: env_dir("XDG_CONFIG_HOME").unwrap_or_else(|| home.join(".config")).join("glassdeck"),
             state: env_dir("XDG_STATE_HOME").unwrap_or_else(|| home.join(".local/state")).join("glassdeck"),
-            runtime: env_dir("XDG_RUNTIME_DIR").unwrap_or_else(|| PathBuf::from(format!("/run/user/{uid}"))).join("glassdeck"),
+            runtime: env_dir("XDG_RUNTIME_DIR")
+                .unwrap_or_else(|| PathBuf::from(format!("/run/user/{uid}")))
+                .join("glassdeck"),
         }
     }
 

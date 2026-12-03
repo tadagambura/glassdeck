@@ -196,6 +196,25 @@ async fn wrong_codes_close_the_window() {
 }
 
 #[tokio::test]
+async fn the_deck_saying_no_wins_over_the_owners_yes() {
+    let rig = rig(Limits::default()).await;
+    for delay_ms in [0, 300] {
+        let (code, _owner) = approve_next(&rig, true);
+        let deck = Identity::generate("deck").unwrap();
+        let e = pair(&rig.addr, &code, "x", &deck, async |_| {
+            // answer both before and after the owner's yes has arrived
+            tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+            false
+        })
+        .await
+        .unwrap_err();
+        assert!(e.to_string().contains("didn't match"), "{e}");
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        assert!(rig.devices.list().is_empty(), "nothing stored (delay {delay_ms})");
+    }
+}
+
+#[tokio::test]
 async fn the_owner_can_say_no() {
     let rig = rig(Limits::default()).await;
     let (code, _owner) = approve_next(&rig, false);

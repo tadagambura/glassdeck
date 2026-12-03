@@ -45,11 +45,7 @@ impl Config {
     }
 
     pub fn port(&self) -> u16 {
-        self.listen
-            .first()
-            .and_then(|a| a.rsplit_once(':'))
-            .and_then(|(_, p)| p.parse().ok())
-            .unwrap_or(DEFAULT_PORT)
+        self.listen.first().and_then(|a| a.rsplit_once(':')).and_then(|(_, p)| p.parse().ok()).unwrap_or(DEFAULT_PORT)
     }
 }
 
