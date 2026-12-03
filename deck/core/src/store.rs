@@ -23,6 +23,9 @@ pub struct SavedHost {
     /// Seconds since 1970 when it was paired.
     #[serde(default)]
     pub paired_at: u64,
+    /// For Wake-on-LAN, from the PC's `session.hello` (`host.macs`), wired first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub macs: Vec<String>,
 }
 
 impl SavedHost {
@@ -150,7 +153,13 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let s = Store::new(dir.path());
         assert!(s.hosts().unwrap().is_empty());
-        let h = SavedHost { id: "ab".repeat(32), name: "i7".into(), addr: "10.0.0.2:8788".into(), paired_at: 5 };
+        let h = SavedHost {
+            id: "ab".repeat(32),
+            name: "i7".into(),
+            addr: "10.0.0.2:8788".into(),
+            paired_at: 5,
+            macs: vec!["02:00:00:00:00:01".into()],
+        };
         s.save_hosts(std::slice::from_ref(&h)).unwrap();
         assert_eq!(s.hosts().unwrap(), vec![h]);
     }

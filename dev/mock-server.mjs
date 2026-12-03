@@ -1,7 +1,8 @@
 // Pretend PC for working on the tablet UI without Windows.
 //   node dev/mock-server.mjs            (PIN 123456, port 8787)
 //   adb reverse tcp:8787 tcp:8787       (then use 127.0.0.1 in the app)
-// It also serves ui/ at http://localhost:8787/ui/ for a desktop browser.
+// It also serves ui/ at http://localhost:8787/ui/ for a desktop browser, and
+// /ui/?mock=deck runs the deck app's UI on a fake Tauri bridge (dev/deck-mock.js).
 import http from 'node:http';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -176,6 +177,13 @@ http.createServer(async (req, res) => {
     res.writeHead(204, { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'GET, POST, PUT, OPTIONS',
       'Access-Control-Allow-Headers': 'Content-Type, X-Deck-Pin', 'Access-Control-Max-Age': '600' });
     return res.end();
+  }
+  // the deck app's fake Tauri bridge: /ui/?mock=deck (dev/deck-mock.js says more)
+  if (p === '/dev/deck-mock.js') return send(res, 200, fs.readFileSync(path.join(root, 'dev/deck-mock.js')), 'text/javascript');
+  if ((p === '/ui' || p === '/ui/index.html') && url.searchParams.get('mock') === 'deck') {
+    const html = fs.readFileSync(path.join(root, 'ui/index.html'), 'utf8')
+      .replace('<script src="transport.js">', '<script src="/dev/deck-mock.js"></script>\n  <script src="transport.js">');
+    return send(res, 200, html, 'text/html');
   }
   if (p.startsWith('/ui')) {
     const f = path.join(root, 'ui', p.slice(3) || 'index.html');

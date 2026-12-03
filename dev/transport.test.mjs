@@ -11,7 +11,7 @@ const same = (a, b, msg) => assert.deepEqual(plain(a), plain(b), msg);
 const SRC = readFileSync(new URL('../ui/transport.js', import.meta.url), 'utf8');
 
 function load(win) {
-  const ctx = vm.createContext(Object.assign({ setTimeout, clearTimeout, AbortController, TypeError, Error, Promise, JSON, Map, Object }, win));
+  const ctx = vm.createContext(Object.assign({ setTimeout, clearTimeout, AbortController, TypeError, Error, Promise, JSON, Map, Object, Uint8Array, TextDecoder }, win));
   ctx.window = ctx;
   vm.runInContext(SRC, ctx);
   return ctx.GD;
@@ -100,6 +100,46 @@ test('tauri: commands, and errors from the deck as GdError', async () => {
   assert.equal((await GD.hosts())[0].name, 'i7');
   await assert.rejects(GD.call('h1', 'power.shutdown'), (e) => e.name === 'GdError' && e.code === -32004 && e.data.confirm_token === 't' && e.message === 'Confirm first');
   same(invoked[1], ['gd_call', { host: 'h1', method: 'power.shutdown', params: {} }]);
+});
+
+test('tauri: discover passes through; legacy finds nothing', async () => {
+  const f = [{ name: 'i7', id: 'ab', addrs: ['10.0.0.2:8788'], paired: false }];
+  const { GD, invoked } = tauri({ gd_discover: () => f });
+  same(await GD.discover(), f);
+  same(invoked[0], ['gd_discover', { ms: null }]);
+  const { GD: L } = legacy(() => ok({}));
+  same(await L.discover(), []);
+});
+
+test('tauri: wake goes to the deck; legacy says it cannot', async () => {
+  const { GD, invoked } = tauri({ gd_wake: () => null });
+  await GD.wake('h1');
+  same(invoked[0], ['gd_wake', { host: 'h1' }]);
+  const { GD: L } = legacy(() => ok({}));
+  await assert.rejects(L.wake('h'), { code: -32002 });
+});
+
+test('tauri: blobs as raw bytes both ways', async () => {
+  const { GD, invoked } = tauri({
+    gd_get_blob: () => { const m = new TextEncoder().encode('image/png'); const b = new Uint8Array(1 + m.length + 3); b[0] = m.length; b.set(m, 1); b.set([1, 2, 3], 1 + m.length); return b.buffer; },
+    gd_put_blob: (body) => { if (body[0] === 9) throw { kind: 'refused', message: "That isn't a sound file." }; return null; },
+  });
+  const got = await GD.getBlob('h1', '/v1/blob/abc');
+  assert.equal(got.mime, 'image/png');
+  same([...got.bytes], [1, 2, 3]);
+  same(invoked[0], ['gd_get_blob', { host: 'h1', path: '/v1/blob/abc' }]);
+  assert.equal(await GD.putBlob('h1', '/v1/blob/up', new Uint8Array([7, 8])), undefined);
+  assert.deepEqual([...invoked[1][1]], [7, 8]);
+  await assert.rejects(GD.putBlob('h1', '/v1/blob/up', [9]), { kind: 'refused', message: "That isn't a sound file." });
+  const { GD: L } = legacy(() => ok({}));
+  assert.equal(typeof L.getBlob, 'undefined', 'pages feature-detect blobs');
+});
+
+test('tauri: the deck window controls', async () => {
+  const { GD, invoked } = tauri({ deck_fullscreen: (a) => a.on, deck_keep_awake: () => null });
+  assert.equal(await GD.app.fullscreen(1), true);
+  await GD.app.keepAwake(false);
+  same(invoked, [['deck_fullscreen', { on: true }], ['deck_keep_awake', { on: false }]]);
 });
 
 test('tauri: subscription events, including ones that beat the subscribe reply', async () => {

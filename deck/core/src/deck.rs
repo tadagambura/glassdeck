@@ -16,6 +16,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
+use crate::discover::Found;
 use crate::store::{SavedHost, Store};
 
 /// Port of protocol v1 (PROTOCOL.md §2), used when an address has none.
@@ -85,6 +86,8 @@ pub struct HostView {
     pub addr: String,
     /// A session is open right now.
     pub online: bool,
+    /// The deck knows a MAC to send Wake-on-LAN to.
+    pub can_wake: bool,
 }
 
 type Slot = Arc<tokio::sync::Mutex<Option<Arc<Client>>>>;
@@ -140,6 +143,7 @@ impl Deck {
                     .get(&h.id)
                     .and_then(|s| s.try_lock().ok().and_then(|c| c.as_ref().map(|c| !c.closed().is_cancelled())))
                     .unwrap_or(false),
+                can_wake: h.macs.iter().any(|m| crate::wake::parse_mac(m).is_some()),
             })
             .collect()
     }
@@ -167,8 +171,65 @@ impl Deck {
         Ok(c)
     }
 
+    /// Also remembers the PC's MACs from it, for waking it later.
     pub async fn hello(&self, host: &str) -> Result<Value, DeckError> {
-        Ok(self.client(host).await?.hello().await?)
+        let hello = self.client(host).await?.hello().await?;
+        let macs: Vec<String> = hello["host"]["macs"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(Value::as_str)
+                    .filter(|m| crate::wake::parse_mac(m).is_some())
+                    .take(8)
+                    .map(str::to_ascii_lowercase)
+                    .collect()
+            })
+            .unwrap_or_default();
+        if !macs.is_empty() {
+            let mut hosts = lock(&self.hosts);
+            if let Some(h) = hosts.iter_mut().find(|h| h.id == host)
+                && h.macs != macs
+            {
+                h.macs = macs;
+                self.store.save_hosts(&hosts)?;
+            }
+        }
+        Ok(hello)
+    }
+
+    /// Downloads a blob a method offered (`{"path": "/v1/blob/<token>"}`):
+    /// its content type and bytes. PROTOCOL §2 Bulk.
+    pub async fn get_blob(&self, host: &str, path: &str) -> Result<(String, Vec<u8>), DeckError> {
+        check_blob_path(path)?;
+        Ok(self.client(host).await?.get_blob(path).await?)
+    }
+
+    /// Uploads to a blob path a method handed out. A refusal (too big, wrong
+    /// kind of file) comes back as kind `refused` with the PC's reason.
+    pub async fn put_blob(&self, host: &str, path: &str, data: &[u8]) -> Result<(), DeckError> {
+        check_blob_path(path)?;
+        Ok(self.client(host).await?.put_blob(path, data).await?)
+    }
+
+    /// Sends Wake-on-LAN to a paired PC, using the MACs from its last hello.
+    pub fn wake(&self, host: &str) -> Result<(), DeckError> {
+        let (macs, addr) = {
+            let hosts = lock(&self.hosts);
+            let h = hosts
+                .iter()
+                .find(|h| h.id == host)
+                .ok_or_else(|| DeckError::new("unknown_host", "That PC isn't paired."))?;
+            (h.macs.iter().filter_map(|m| crate::wake::parse_mac(m)).collect::<Vec<_>>(), h.addr.clone())
+        };
+        if macs.is_empty() {
+            return Err(DeckError::new(
+                "wake",
+                "The deck doesn't know this PC's network card yet. Connect once while it's on, then Wake works.",
+            ));
+        }
+        crate::wake::send(&macs, &addr)
+            .map_err(|e| DeckError::new("wake", format!("Couldn't send the wake signal: {e}")))?;
+        Ok(())
     }
 
     /// Calls `method` on `host`. A destructive method first fails with
@@ -232,7 +293,7 @@ impl Deck {
         *lock(&self.pairing) = None;
         let host = r?;
 
-        let saved = SavedHost { id: host.id, name: host.name, addr, paired_at: unix_now() };
+        let saved = SavedHost { id: host.id, name: host.name, addr, paired_at: unix_now(), macs: Vec::new() };
         {
             let mut hosts = lock(&self.hosts);
             hosts.retain(|h| h.id != saved.id);
@@ -241,7 +302,7 @@ impl Deck {
         }
         // a session from before the new pairing would carry the old grants
         self.drop_session(&saved.id);
-        Ok(HostView { id: saved.id, name: saved.name, addr: saved.addr, online: false })
+        Ok(HostView { id: saved.id, name: saved.name, addr: saved.addr, online: false, can_wake: false })
     }
 
     /// The person's answer to the words: `true` if they match the PC's.
@@ -249,6 +310,37 @@ impl Deck {
     /// Returns whether a pairing was waiting.
     pub fn confirm_pair(&self, matches: bool) -> bool {
         lock(&self.pairing).take().is_some_and(|tx| tx.send(matches).is_ok())
+    }
+
+    /// Looks for PCs on the LAN for `wait` (DNS-SD). Marks the paired ones, and
+    /// takes a paired PC's new address when its saved IP isn't among those it
+    /// answered from (a DHCP change). The pinned key still decides who it is.
+    pub async fn discover(&self, wait: Duration) -> Result<Vec<Found>, DeckError> {
+        let mut found = tokio::task::spawn_blocking(move || crate::discover::browse(wait))
+            .await
+            .map_err(|e| DeckError::new("discover", e.to_string()))??;
+        let mut hosts = lock(&self.hosts);
+        let mut moved = Vec::new();
+        for f in &mut found {
+            let Some(h) = f.id.as_ref().and_then(|id| hosts.iter_mut().find(|h| &h.id == id)) else { continue };
+            f.paired = true;
+            // a name (pc.lan:8788) finds the PC by itself; only a stale IP is replaced
+            if let Some(first) = f.addrs.first()
+                && h.addr.parse::<std::net::SocketAddr>().is_ok()
+                && !f.addrs.contains(&h.addr)
+            {
+                h.addr = first.clone();
+                moved.push(h.id.clone());
+            }
+        }
+        if !moved.is_empty() {
+            self.store.save_hosts(&hosts)?;
+            drop(hosts);
+            for id in moved {
+                self.drop_session(&id);
+            }
+        }
+        Ok(found)
     }
 
     /// Forgets a PC: drops its session and subscriptions and removes it from the
@@ -357,6 +449,18 @@ impl SubRun {
             }
         }
     }
+}
+
+/// The web view may only name a blob path, never another URL on the PC.
+fn check_blob_path(path: &str) -> Result<(), DeckError> {
+    let token = path.strip_prefix("/v1/blob/").unwrap_or("");
+    if token.is_empty()
+        || token.len() > 128
+        || !token.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return Err(DeckError::new("rpc", "That isn't a blob path from the PC."));
+    }
+    Ok(())
 }
 
 /// "host", "host:port", "[v6]", "[v6]:port" or a bare IPv6 address → "host:port".

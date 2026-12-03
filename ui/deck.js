@@ -114,13 +114,15 @@ async function deckBoot() {
   $('#status').addEventListener('click', deckHostsSheet);
   $('#me').addEventListener('click', deckHostsSheet);
   $('#retryBtn').addEventListener('click', () => deckConnect());
-  $('#wakeBtn').hidden = true;
+  $('#wakeBtn').addEventListener('click', deckWake);
   attachPress($('#pcCta'), { scale: false, tap: deckCta });
   $('#ambient').addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); hideAmbient(); });
   document.addEventListener('pointerdown', poke, true);
   poke();
 
   DECK.booted = true;
+  if (S.prefs.homeOnStart) DECK.page = 'home';
+  deckKiosk();
   deckNav();
   deckShow('connecting');
   try {
@@ -138,10 +140,12 @@ function deckNav() {
   nav.innerHTML = deckPages().map((p) => `<button class="ni" type="button" role="tab" data-page="${esc(p.id)}">${p.icon}<span>${esc(p.label)}</span></button>`).join('')
     + `<div class="sec">PCs</div>
     <button class="ni" type="button" data-pcs>${SVG.monitor}<span>Paired PCs</span></button>
-    <button class="ni" type="button" data-add><span class="deck-plus">+</span><span>Add a PC</span></button>`;
+    <button class="ni" type="button" data-add><span class="deck-plus">+</span><span>Add a PC</span></button>
+    <button class="ni" type="button" data-this>${SVG.gear}<span>This deck</span></button>`;
   nav.querySelectorAll('[data-page]').forEach((b) => b.addEventListener('click', () => deckGo(b.dataset.page)));
   nav.querySelector('[data-pcs]').addEventListener('click', deckHostsSheet);
   nav.querySelector('[data-add]').addEventListener('click', () => deckPairSheet(false));
+  nav.querySelector('[data-this]').addEventListener('click', deckSettingsSheet);
   deckMarkNav();
 }
 
@@ -208,6 +212,8 @@ async function deckConnect() {
     const hello = await GD.hello(host.id);
     if (DECK.host !== host) return;
     DECK.hello = hello;
+    // the deck has just learned the PC's MACs, if it didn't know them
+    if (hello.host && Array.isArray(hello.host.macs) && hello.host.macs.length) host.can_wake = true;
   } catch (e) {
     if (DECK.host === host) deckShow('offline', e.message);
     return;
@@ -262,6 +268,7 @@ function deckShow(state, why = '') {
   cta.textContent = { lock: 'Lock PC', pcs: 'Paired PCs', add: 'Add a PC', retry: 'Retry', none: '' }[cta.dataset.mode];
   cta.hidden = cta.dataset.mode === 'none';
   $('#offline').hidden = state !== 'offline';
+  $('#wakeBtn').hidden = !(state === 'offline' && h && h.can_wake);
   $('#offlineWhy').textContent = why;
   if (state === 'broken' || state === 'none') {
     deckLeave();
@@ -338,6 +345,46 @@ function deckRenderLive(el, t) {
   el.innerHTML = rows.map(([k, v]) => `<div class="deck-kv"><span>${esc(k)}</span><b>${esc(v)}</b></div>`).join('');
 }
 
+// ------------------------------------------------------- this deck
+// Full screen and "keep the screen on" are on unless turned off: the deck
+// usually sits on a desk in tablet mode. With a keyboard, holding Esc for two
+// seconds leaves full screen too.
+const deckPref = (k) => S.prefs[k] !== false;
+
+function deckKiosk() {
+  GD.app.fullscreen(deckPref('deckFull')).catch((e) => console.warn(e.message));
+  GD.app.keepAwake(deckPref('deckAwake')).catch((e) => console.warn(e.message));
+  let held = null;
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || e.repeat || held || !deckPref('deckFull')) return;
+    held = setTimeout(() => {
+      held = null;
+      deckSetKiosk('deckFull', false);
+      toast('Left full screen. Turn it back on in This deck.');
+    }, 2000);
+  });
+  document.addEventListener('keyup', (e) => {
+    if (e.key === 'Escape' && held) { clearTimeout(held); held = null; }
+  });
+}
+
+function deckSetKiosk(k, on) {
+  S.prefs[k] = on;
+  savePrefs();
+  (k === 'deckFull' ? GD.app.fullscreen(on) : GD.app.keepAwake(on)).catch((e) => toast(e.message, true));
+}
+
+function deckSettingsSheet() {
+  const row = (k, label) => `<label class="switch"><span>${label}</span><input type="checkbox" data-kiosk="${k}" ${deckPref(k) ? 'checked' : ''}></label>`;
+  const s = openSheet(`<h2>This deck</h2><p class="sub">How GlassDeck behaves on this screen.</p>
+    ${row('deckFull', 'Full screen (hold Esc for 2 seconds to leave)')}
+    ${row('deckAwake', 'Keep the screen on while GlassDeck is in front')}
+    ${PREF_ROWS.flatMap(([, rows]) => rows).filter(([k]) => k === 'homeOnStart' || k === 'animate').map(([k, n]) => `<label class="switch"><span>${n}</span><input type="checkbox" data-pref="${k}"></label>`).join('')}
+    <label class="switch"><span>Dim to a clock when idle</span><input type="checkbox" data-pref="dim"></label>`);
+  s.querySelectorAll('[data-kiosk]').forEach((i) => i.addEventListener('change', () => deckSetKiosk(i.dataset.kiosk, i.checked)));
+  wirePrefs(s);
+}
+
 // ------------------------------------------------------------ PC list
 async function deckHostsSheet() {
   try { DECK.hosts = await GD.hosts(); } catch (e) { toast(e.message, true); return; }
@@ -369,14 +416,52 @@ async function deckHostsSheet() {
   }));
 }
 
+// ----------------------------------------------------------------- wake
+// Wake-on-LAN, then keep trying to connect while the PC starts (about 90 s).
+let deckWaking = null;
+async function deckWake() {
+  const host = DECK.host;
+  if (!host || deckWaking) return;
+  try {
+    await GD.wake(host.id);
+  } catch (e) { toast(e.message, true); return; }
+  toast(`Waking ${host.name}… It can take a minute.`);
+  $('#offlineWhy').textContent = `Sent the wake signal to ${host.name}. Waiting for it to start…`;
+  const until = Date.now() + 90000;
+  deckWaking = setInterval(async () => {
+    if (DECK.host !== host || DECK.hello || Date.now() > until) {
+      clearInterval(deckWaking);
+      deckWaking = null;
+      if (DECK.host === host && !DECK.hello) deckShow('offline', `${host.name} didn't wake. Is Wake-on-LAN on in its BIOS?`);
+      return;
+    }
+    // ask quietly, so the banner keeps saying it's waiting; connect for real once it answers
+    try { await GD.hello(host.id); } catch (e) { return; }
+    clearInterval(deckWaking);
+    deckWaking = null;
+    if (DECK.host === host) deckConnect();
+  }, 6000);
+}
+
 // ------------------------------------------------------------- pairing
 async function deckPairSheet(firstRun) {
   let name = '';
   try { name = await GD.deviceName(); } catch (e) { /* the field stays empty */ }
   let busy = false;
+  // Look once; the form is redrawn after a mistake and shows the same list.
+  let found = null;
+  let findErr = '';
+  const looking = GD.discover().then((f) => { found = f; }, (e) => { found = []; findErr = e.message; });
+  const foundHtml = () => {
+    if (found === null) return '<p class="hint deck-found-wait"><span class="deck-spin sm"></span>Looking for PCs on this network…</p>';
+    if (!found.length) return `<p class="hint">${esc(findErr || 'No PC answered on this network. Type its address below.')}</p>`;
+    return found.map((f, i) => `<button class="deck-found" type="button" data-found="${i}" ${f.paired ? 'disabled' : ''}>
+      ${SVG.monitor}<span><b>${esc(f.name)}</b><small>${esc(f.addrs[0])}${f.paired ? ' · already paired' : ''}</small></span></button>`).join('');
+  };
   const form = (err = '', vals = {}) => {
     const s = openSheet(`<h2>Add a PC</h2>
-      <p class="sub">On the PC, run <code>glassdeck pair</code>. It shows its address and a 6-digit code.</p>
+      <p class="sub">On the PC, run <code>glassdeck pair</code>. It shows a 6-digit code.</p>
+      <label>On this network</label><div class="deck-founds" data-founds>${foundHtml()}</div>
       <label>PC address</label><input type="text" data-addr placeholder="192.168.1.20" autocomplete="off" spellcheck="false" value="${esc(vals.addr || '')}">
       <label>Code</label><input type="tel" data-code placeholder="6 digits" maxlength="6" inputmode="numeric" autocomplete="off" value="${esc(vals.code || '')}">
       <label>This deck's name on the PC</label><input type="text" data-name maxlength="32" value="${esc(vals.name != null ? vals.name : name)}">
@@ -384,6 +469,28 @@ async function deckPairSheet(firstRun) {
       <div class="row"><button class="btn" type="button" data-go>Pair</button>${firstRun ? '' : '<button class="btn ghost" type="button" data-close>Cancel</button>'}</div>`,
     { dismiss: !firstRun, onClose: () => { if (busy) GD.cancelPair().catch(() => {}); } });
     s.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', closeSheet));
+    const wireFound = () => s.querySelectorAll('[data-found]').forEach((b) => b.addEventListener('click', () => {
+      const f = found[+b.dataset.found];
+      s.querySelector('[data-addr]').value = f.addrs[0];
+      s.querySelectorAll('[data-found]').forEach((o) => o.classList.toggle('on', o === b));
+      s.querySelector('[data-code]').focus();
+    }));
+    wireFound();
+    if (found === null) {
+      looking.then(() => {
+        const box = s.querySelector('[data-founds]');
+        if (!box || !s.isConnected) return;
+        box.innerHTML = foundHtml();
+        wireFound();
+        // one PC, nothing typed yet: fill it in
+        const open = found.filter((f) => !f.paired);
+        const addr = s.querySelector('[data-addr]');
+        if (open.length === 1 && !addr.value) {
+          addr.value = open[0].addrs[0];
+          box.querySelector(`[data-found="${found.indexOf(open[0])}"]`).classList.add('on');
+        }
+      });
+    }
     const get = () => ({ addr: s.querySelector('[data-addr]').value.trim(), code: s.querySelector('[data-code]').value.trim(), name: s.querySelector('[data-name]').value.trim() });
     const go = () => {
       const v = get();

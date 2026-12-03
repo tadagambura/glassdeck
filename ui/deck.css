@@ -33,3 +33,15 @@
 .deck-host div { display: flex; flex-direction: column; min-width: 0; }
 .deck-host .btn { height: 38px; padding: 0 16px; }
 @media (max-width: 700px) { .deck-home { grid-template-columns: minmax(0, 1fr); } .deck-words { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* Add a PC: the PCs that answered on this network */
+.deck-founds { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 6px; min-height: 44px; align-items: center; }
+.deck-found { display: inline-flex; align-items: center; gap: 10px; padding: 10px 14px; border-radius: 12px; border: 1px solid var(--line-2);
+  background: var(--raise); color: inherit; font: inherit; text-align: left; cursor: pointer; min-height: 52px; }
+.deck-found svg { width: 22px; height: 22px; flex: none; opacity: .8; }
+.deck-found span { display: flex; flex-direction: column; }
+.deck-found small { opacity: .65; font-size: 12.5px; }
+.deck-found.on { border-color: var(--green); background: rgba(34, 197, 94, .12); }
+.deck-found:disabled { opacity: .5; cursor: default; }
+.deck-found-wait { display: flex; align-items: center; gap: 10px; margin: 0; }
+.deck-spin.sm { width: 16px; height: 16px; border-width: 2px; margin: 0; }

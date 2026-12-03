@@ -10,6 +10,7 @@ rust-version.workspace = true
 gd-client = { path = "../../agent/crates/gd-client" }
 gd-core = { path = "../../agent/crates/gd-core" }
 gd-net = { path = "../../agent/crates/gd-net" }
+mdns-sd = "0.22"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
