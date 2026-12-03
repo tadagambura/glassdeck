@@ -3,4 +3,5 @@ Type=Application
 Name=Files (mine)
 Comment=A user override wins
 Exec=nautilus
+Icon=org.gnome.Nautilus
 Categories=Utility;
