@@ -24,14 +24,17 @@ use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use tokio_util::sync::CancellationToken;
 
 use crate::devices::DeviceStore;
+use crate::http::{self, Rewind};
 use crate::identity::{Identity, spki_id};
 use crate::pairing::{self, Outcome, PairMsg, PairRequest, Pairing, Refusal};
+use gd_core::blob::{MemoryBlobs, PATH_PREFIX, Pending};
 
 pub const SUBPROTOCOL: &str = "glassdeck.v1";
 pub const PROTOCOL_MAJOR: u32 = 1;
 pub const PROTOCOL_MINOR: u32 = 0;
 
-type Ws = WebSocketStream<tokio_rustls::server::TlsStream<TcpStream>>;
+type Tls = tokio_rustls::server::TlsStream<TcpStream>;
+type Ws = WebSocketStream<Rewind<Tls>>;
 
 #[derive(Debug, Clone)]
 pub struct Limits {
@@ -68,6 +71,7 @@ pub struct Server {
     router: Arc<Router>,
     devices: Arc<DeviceStore>,
     pairing: Arc<Pairing>,
+    blobs: Arc<MemoryBlobs>,
     limits: Limits,
     tls: TlsAcceptor,
     sessions: Mutex<HashMap<u64, (String, CancellationToken)>>,
@@ -86,6 +90,7 @@ impl Server {
         router: Arc<Router>,
         devices: Arc<DeviceStore>,
         pairing: Arc<Pairing>,
+        blobs: Arc<MemoryBlobs>,
         limits: Limits,
     ) -> Result<Arc<Self>, rustls::Error> {
         let tls = TlsAcceptor::from(crate::tls::server_config(&identity)?);
@@ -95,6 +100,7 @@ impl Server {
             router,
             devices,
             pairing,
+            blobs,
             limits,
             tls,
             sessions: Mutex::new(HashMap::new()),
@@ -154,6 +160,19 @@ impl Server {
         };
         let client_id = tls.get_ref().1.peer_certificates().and_then(|c| c.first()).and_then(|c| spki_id(c));
 
+        let mut tls = tls;
+        let (head, seen) = match tokio::time::timeout(self.limits.handshake_timeout, http::read_head(&mut tls)).await {
+            Ok(Ok(x)) => x,
+            _ => return,
+        };
+        if let Some(head) = head.filter(|h| h.path.starts_with(PATH_PREFIX)) {
+            if let Err(e) = self.blob(&mut tls, head, client_id.as_deref()).await {
+                tracing::debug!(%peer, error = %e, "blob transfer failed");
+            }
+            return;
+        }
+        let tls = Rewind::new(seen, tls);
+
         let mut route = None;
         let cfg = WebSocketConfig::default()
             .max_message_size(Some(self.limits.max_message))
@@ -192,6 +211,42 @@ impl Server {
             Some(Route::Session(dev)) => self.session(ws, dev, peer, shutdown).await,
             Some(Route::Pair(dev)) => self.pair(ws, dev, peer).await,
             None => {}
+        }
+    }
+
+    // --------------------------------------------------------------- blobs
+
+    async fn blob(&self, tls: &mut Tls, head: http::Head, client: Option<&str>) -> std::io::Result<()> {
+        let Some(client) = client else {
+            return http::respond_text(tls, 401, "A client certificate is required.").await;
+        };
+        if self.devices.get(client).is_none() {
+            return http::respond_text(tls, 403, "This deck isn't paired with the PC.").await;
+        }
+        let token = head.path.trim_start_matches(PATH_PREFIX);
+        let Some(pending) = self.blobs.take(token, &gd_core::DeviceId(client.to_string())) else {
+            return http::respond_text(tls, 404, "That link has expired or was already used.").await;
+        };
+        match (head.method.as_str(), pending) {
+            ("GET", Pending::Offer { mime, data }) => http::respond(tls, 200, &mime, &data).await,
+            ("PUT", Pending::Accept { max_bytes, done }) => {
+                if head.chunked {
+                    return http::respond_text(tls, 411, "Send a Content-Length.").await;
+                }
+                let Some(len) = head.content_length else {
+                    return http::respond_text(tls, 411, "Send a Content-Length.").await;
+                };
+                if len > max_bytes {
+                    return http::respond_text(tls, 413, &format!("That file is too big (limit {max_bytes} bytes)."))
+                        .await;
+                }
+                let body = http::read_body(tls, head.body_start, len, Duration::from_secs(60)).await?;
+                match done(body).await {
+                    Ok(()) => http::respond(tls, 204, "text/plain", b"").await,
+                    Err(why) => http::respond_text(tls, 422, &why).await,
+                }
+            }
+            _ => http::respond_text(tls, 405, "Wrong method for that link.").await,
         }
     }
 

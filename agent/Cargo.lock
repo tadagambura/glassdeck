@@ -587,6 +587,7 @@ dependencies = [
  "futures",
  "gd-core",
  "gd-net",
+ "httparse",
  "rustls",
  "rustls-pki-types",
  "serde",
@@ -684,8 +685,13 @@ dependencies = [
 name = "gd-mod-soundboard"
 version = "0.1.0"
 dependencies = [
+ "futures",
  "gd-core",
+ "serde",
  "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-util",
 ]
 
 [[package]]
@@ -710,6 +716,7 @@ dependencies = [
  "hex",
  "hkdf",
  "hmac",
+ "httparse",
  "rand 0.9.5",
  "rcgen",
  "rustls",

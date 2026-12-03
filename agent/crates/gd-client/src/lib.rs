@@ -59,13 +59,11 @@ pub struct PairedHost {
 
 const MAX_MESSAGE: usize = 64 * 1024;
 
-async fn open(
+async fn tls_connect(
     addr: &str,
-    path: &str,
-    proto: &str,
     identity: &Identity,
     verifier: Arc<PinnedServerKey>,
-) -> Result<Ws, ClientError> {
+) -> Result<TlsStream<TcpStream>, ClientError> {
     let cfg = client_config(identity, verifier).map_err(|e| ClientError::Connect(e.to_string()))?;
     let tcp = tokio::time::timeout(Duration::from_secs(8), TcpStream::connect(addr))
         .await
@@ -73,10 +71,20 @@ async fn open(
         .map_err(|e| ClientError::Connect(format!("Can't reach {addr}: {e}")))?;
     let _ = tcp.set_nodelay(true);
     let name = ServerName::try_from("glassdeck.invalid").map_err(|e| ClientError::Connect(e.to_string()))?;
-    let tls = TlsConnector::from(cfg)
+    TlsConnector::from(cfg)
         .connect(name, tcp)
         .await
-        .map_err(|e| ClientError::Connect(format!("Secure connection to {addr} failed: {e}")))?;
+        .map_err(|e| ClientError::Connect(format!("Secure connection to {addr} failed: {e}")))
+}
+
+async fn open(
+    addr: &str,
+    path: &str,
+    proto: &str,
+    identity: &Identity,
+    verifier: Arc<PinnedServerKey>,
+) -> Result<Ws, ClientError> {
+    let tls = tls_connect(addr, identity, verifier).await?;
     let mut req =
         format!("wss://{addr}{path}").into_client_request().map_err(|e| ClientError::Connect(e.to_string()))?;
     req.headers_mut().insert(
@@ -194,6 +202,8 @@ pub struct Client {
     next_id: AtomicU64,
     closed: CancellationToken,
     opts: Options,
+    host: PairedHost,
+    identity: Identity,
 }
 
 /// Events from one subscription. `None` from `next()` means it ended.
@@ -216,6 +226,8 @@ impl Client {
             next_id: AtomicU64::new(1),
             closed: closed.clone(),
             opts,
+            host: host.clone(),
+            identity: identity.clone(),
         });
 
         let c1 = closed.clone();
@@ -329,6 +341,71 @@ impl Client {
             s.remove(sub);
         }
         self.call("session.unsubscribe", json!({ "sub": sub })).await.map(|_| ())
+    }
+}
+
+/// Largest blob the deck will download.
+pub const MAX_BLOB: usize = 32 * 1024 * 1024;
+
+impl Client {
+    async fn blob_request(&self, method: &str, path: &str, body: &[u8]) -> Result<(u16, String, Vec<u8>), ClientError> {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        if !path.starts_with("/v1/blob/") || path.contains(['\r', '\n', ' ']) {
+            return Err(ClientError::Connect("Not a blob link.".into()));
+        }
+        let mut tls = tls_connect(&self.host.addr, &self.identity, PinnedServerKey::pinned(&self.host.id)).await?;
+        let head = format!(
+            "{method} {path} HTTP/1.1\r\nHost: glassdeck\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        );
+        let io = |e: std::io::Error| ClientError::Connect(e.to_string());
+        tls.write_all(head.as_bytes()).await.map_err(io)?;
+        tls.write_all(body).await.map_err(io)?;
+        tls.flush().await.map_err(io)?;
+        let mut buf = Vec::new();
+        let mut limited = (&mut tls).take((MAX_BLOB + 16 * 1024) as u64);
+        let read = limited.read_to_end(&mut buf);
+        match tokio::time::timeout(self.opts.call_timeout, read).await {
+            Ok(Ok(_)) => {}
+            // a peer closing without close_notify is reported as an error; Content-Length is checked below
+            Ok(Err(e)) if e.kind() == std::io::ErrorKind::UnexpectedEof => {}
+            Ok(Err(e)) => return Err(io(e)),
+            Err(_) => return Err(ClientError::Connect("The PC didn't answer in time.".into())),
+        }
+        let mut headers = [httparse::EMPTY_HEADER; 16];
+        let mut resp = httparse::Response::new(&mut headers);
+        let Ok(httparse::Status::Complete(len)) = resp.parse(&buf) else {
+            return Err(ClientError::Connect("Bad reply from the PC.".into()));
+        };
+        let status = resp.code.unwrap_or(0);
+        let header = |n: &str| {
+            resp.headers.iter().find(|h| h.name.eq_ignore_ascii_case(n)).and_then(|h| std::str::from_utf8(h.value).ok())
+        };
+        let mime = header("content-type").unwrap_or("application/octet-stream").to_string();
+        let declared = header("content-length").and_then(|v| v.trim().parse::<usize>().ok());
+        let body = buf[len..].to_vec();
+        if declared.is_some_and(|cl| cl != body.len()) {
+            return Err(ClientError::Connect("The download was cut short.".into()));
+        }
+        Ok((status, mime, body))
+    }
+
+    /// Downloads a blob a method offered (its `path`). Returns (mime type, bytes).
+    pub async fn get_blob(&self, path: &str) -> Result<(String, Vec<u8>), ClientError> {
+        let (status, mime, body) = self.blob_request("GET", path, b"").await?;
+        if status != 200 {
+            return Err(ClientError::Refused(String::from_utf8_lossy(&body).into_owned()));
+        }
+        Ok((mime, body))
+    }
+
+    /// Uploads `data` to a path a method gave for it.
+    pub async fn put_blob(&self, path: &str, data: &[u8]) -> Result<(), ClientError> {
+        let (status, _, body) = self.blob_request("PUT", path, data).await?;
+        if status != 204 && status != 200 {
+            return Err(ClientError::Refused(String::from_utf8_lossy(&body).into_owned()));
+        }
+        Ok(())
     }
 }
 

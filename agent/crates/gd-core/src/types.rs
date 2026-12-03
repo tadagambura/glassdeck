@@ -2,6 +2,7 @@
 
 use std::collections::BTreeSet;
 use std::fmt;
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -145,12 +146,37 @@ impl Caller {
 }
 
 /// Passed to every module call. Authorisation is already done when a module sees it.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct CallCtx {
     pub device: DeviceId,
     pub session: SessionId,
     /// Fires when the deck disconnects or the call times out. Check it in long calls.
     pub cancel: CancellationToken,
+    /// One-shot HTTP transfers for bulk data (docs/PROTOCOL.md §2 Bulk). `None` when
+    /// the agent runs without a transport (tests): return `unsupported` then.
+    pub blobs: Option<Arc<dyn crate::blob::Blobs>>,
+}
+
+impl std::fmt::Debug for CallCtx {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CallCtx")
+            .field("device", &self.device)
+            .field("session", &self.session)
+            .field("blobs", &self.blobs.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
+impl CallCtx {
+    /// For module tests: device "test", session 1, a fresh token, no blob store.
+    pub fn for_test() -> Self {
+        Self { device: DeviceId("test".into()), session: SessionId(1), cancel: CancellationToken::new(), blobs: None }
+    }
+
+    /// The same, with a blob store (see [`crate::blob::MemoryBlobs`]).
+    pub fn for_test_with_blobs(blobs: Arc<dyn crate::blob::Blobs>) -> Self {
+        Self { blobs: Some(blobs), ..Self::for_test() }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

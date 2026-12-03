@@ -30,6 +30,14 @@ static METHODS: &[MethodSpec] = &[
         result_schema: "t/any",
     },
     MethodSpec {
+        name: "icon",
+        scope: "monitor.read",
+        risk: Risk::Read,
+        params_schema: "t/empty",
+        result_schema: "t/any",
+    },
+    MethodSpec { name: "upload", scope: "audio", risk: Risk::Benign, params_schema: "t/empty", result_schema: "t/any" },
+    MethodSpec {
         name: "shutdown",
         scope: "power.shutdown",
         risk: Risk::Destructive,
@@ -40,7 +48,12 @@ static METHODS: &[MethodSpec] = &[
 static TOPICS: &[TopicSpec] =
     &[TopicSpec { name: "tick", scope: "monitor.read", schema: "t/tick", min_interval_ms: 10 }];
 
-struct Demo;
+#[derive(Default)]
+struct Demo {
+    uploaded: Arc<std::sync::Mutex<Option<Vec<u8>>>>,
+}
+
+const ICON: &[u8] = b"\x89PNG fake icon bytes";
 
 #[async_trait]
 impl Module for Demo {
@@ -56,9 +69,27 @@ impl Module for Demo {
     fn topics(&self) -> &'static [TopicSpec] {
         TOPICS
     }
-    async fn call(&self, _ctx: &CallCtx, method: &str, params: Value) -> Result<Value, RpcError> {
+    async fn call(&self, ctx: &CallCtx, method: &str, params: Value) -> Result<Value, RpcError> {
         Ok(match method {
             "echo" => json!({ "text": params["text"] }),
+            "icon" => {
+                let blobs = ctx.blobs.as_ref().ok_or_else(|| RpcError::backend("no blobs"))?;
+                json!({ "icon": blobs.offer(&ctx.device, "image/png", ICON.to_vec())? })
+            }
+            "upload" => {
+                let blobs = ctx.blobs.as_ref().ok_or_else(|| RpcError::backend("no blobs"))?;
+                let slot = self.uploaded.clone();
+                let done: BlobSink = Box::new(move |bytes| {
+                    Box::pin(async move {
+                        if bytes.starts_with(b"bad") {
+                            return Err("That isn't a sound file.".to_string());
+                        }
+                        *slot.lock().unwrap() = Some(bytes);
+                        Ok(())
+                    })
+                });
+                json!({ "upload": blobs.accept(&ctx.device, 1000, done)? })
+            }
             _ => json!({ "done": true }),
         })
     }
@@ -72,6 +103,7 @@ struct Rig {
     server: Arc<Server>,
     devices: Arc<DeviceStore>,
     pairing: Arc<Pairing>,
+    uploaded: Arc<std::sync::Mutex<Option<Vec<u8>>>>,
     _dir: tempfile::TempDir,
     _stop: tokio_util::sync::DropGuard,
 }
@@ -80,8 +112,11 @@ async fn rig(limits: Limits) -> Rig {
     let dir = tempfile::tempdir().unwrap();
     let mut schemas = SchemaStore::new();
     schemas.add_bundle(&serde_json::from_str(SCHEMAS).unwrap()).unwrap();
-    let mut router = Router::new(schemas, AuditLog::new(dir.path().join("audit.jsonl")));
-    router.register(Arc::new(Demo)).unwrap();
+    let blobs = Arc::new(gd_core::blob::MemoryBlobs::new());
+    let mut router = Router::new(schemas, AuditLog::new(dir.path().join("audit.jsonl"))).with_blobs(blobs.clone());
+    let demo = Demo::default();
+    let uploaded = demo.uploaded.clone();
+    router.register(Arc::new(demo)).unwrap();
     let host = Host::without_buses(
         HostFacts {
             os: "linux".into(),
@@ -99,6 +134,7 @@ async fn rig(limits: Limits) -> Rig {
         Arc::new(router),
         devices.clone(),
         pairing.clone(),
+        blobs,
         limits,
     )
     .unwrap();
@@ -106,7 +142,7 @@ async fn rig(limits: Limits) -> Rig {
     let addr = listener.local_addr().unwrap().to_string();
     let stop = CancellationToken::new();
     tokio::spawn(server.clone().serve(listener, stop.clone()));
-    Rig { addr, server, devices, pairing, _dir: dir, _stop: stop.drop_guard() }
+    Rig { addr, server, devices, pairing, uploaded, _dir: dir, _stop: stop.drop_guard() }
 }
 
 /// Opens a pairing window and approves the first request if its words match `expect`.
@@ -295,4 +331,38 @@ async fn bursts_are_rate_limited() {
         }
     }
     assert!(limited >= 4, "{limited}");
+}
+
+#[tokio::test]
+async fn blobs_download_and_upload_once_per_token() {
+    let rig = rig(Limits::default()).await;
+    let (deck, host) = paired(&rig).await;
+    let c = Client::connect(&host, &deck, Options::default()).await.unwrap();
+
+    let r = c.call("demo.icon", json!({})).await.unwrap();
+    let path = r["icon"]["path"].as_str().unwrap().to_string();
+    assert_eq!(r["icon"]["expires_s"], 60);
+    let (mime, bytes) = c.get_blob(&path).await.unwrap();
+    assert_eq!((mime.as_str(), bytes.as_slice()), ("image/png", ICON));
+    let e = c.get_blob(&path).await.unwrap_err();
+    assert!(e.to_string().contains("already used"), "{e}");
+
+    // another paired deck can't use this deck's token
+    let path = c.call("demo.icon", json!({})).await.unwrap()["icon"]["path"].as_str().unwrap().to_string();
+    let (deck2, host2) = paired(&rig).await;
+    let c2 = Client::connect(&host2, &deck2, Options::default()).await.unwrap();
+    assert!(c2.get_blob(&path).await.is_err());
+    assert!(c.get_blob(&path).await.is_ok(), "still there for its owner");
+
+    let up = |r: Value| r["upload"]["path"].as_str().unwrap().to_string();
+    c.put_blob(&up(c.call("demo.upload", json!({})).await.unwrap()), b"RIFF sound").await.unwrap();
+    assert_eq!(rig.uploaded.lock().unwrap().as_deref(), Some(&b"RIFF sound"[..]));
+
+    let e = c.put_blob(&up(c.call("demo.upload", json!({})).await.unwrap()), &[0u8; 1001]).await.unwrap_err();
+    assert!(e.to_string().contains("too big"), "{e}");
+    let e = c.put_blob(&up(c.call("demo.upload", json!({})).await.unwrap()), b"bad data").await.unwrap_err();
+    assert!(e.to_string().contains("isn't a sound file"), "{e}");
+    // a GET on an upload link is refused
+    let p = up(c.call("demo.upload", json!({})).await.unwrap());
+    assert!(c.get_blob(&p).await.unwrap_err().to_string().contains("Wrong method"));
 }
