@@ -9,7 +9,6 @@ use std::sync::{Arc, Mutex};
 use gd_core::*;
 use gd_mod_apps::{AppsModule, Launcher, SCHEMAS, Sources, desktop, schema_id};
 use serde_json::{Value, json};
-use tokio_util::sync::CancellationToken;
 
 fn fixtures() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures")
@@ -50,7 +49,7 @@ fn store() -> SchemaStore {
 }
 
 fn ctx() -> CallCtx {
-    CallCtx { device: DeviceId("test".into()), session: SessionId(1), cancel: CancellationToken::new() }
+    CallCtx::for_test()
 }
 
 fn host() -> Host {

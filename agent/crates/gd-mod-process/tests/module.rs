@@ -11,7 +11,6 @@ use futures::StreamExt;
 use gd_core::*;
 use gd_mod_process::{ProcessModule, SCHEMAS, Sources, proc, schema_id};
 use serde_json::{Value, json};
-use tokio_util::sync::CancellationToken;
 
 fn fixture() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/i7")
@@ -28,7 +27,7 @@ fn store() -> SchemaStore {
 }
 
 fn ctx() -> CallCtx {
-    CallCtx { device: DeviceId("test".into()), session: SessionId(1), cancel: CancellationToken::new() }
+    CallCtx::for_test()
 }
 
 fn find<'a>(list: &'a Value, name: &str) -> Option<&'a Value> {
