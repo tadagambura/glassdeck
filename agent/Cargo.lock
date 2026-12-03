@@ -681,8 +681,13 @@ dependencies = [
 name = "gd-mod-soundboard"
 version = "0.1.0"
 dependencies = [
+ "futures",
  "gd-core",
+ "serde",
  "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-util",
 ]
 
 [[package]]
