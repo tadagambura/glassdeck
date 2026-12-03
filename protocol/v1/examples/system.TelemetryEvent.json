@@ -1,0 +1,303 @@
+{
+ "cpu": {
+  "util_pct": 7.5,
+  "per_core_pct": [
+   6.0,
+   6.0,
+   6.0,
+   6.0,
+   6.0,
+   6.0,
+   6.0,
+   6.0,
+   6.0,
+   6.0,
+   6.0,
+   6.0,
+   6.0,
+   6.0,
+   6.0,
+   6.0,
+   6.0,
+   6.0,
+   6.0,
+   6.0,
+   6.0,
+   6.0,
+   6.0,
+   6.0
+  ],
+  "temp_c": 37.0,
+  "freq_mhz": null,
+  "load_avg": [
+   1.83,
+   1.87,
+   1.88
+  ]
+ },
+ "gpus": [
+  {
+   "name": "NVIDIA GeForce RTX 3060",
+   "util_pct": 6.0,
+   "temp_c": 49.0,
+   "fan_pct": 0.0,
+   "power_w": 49.9,
+   "mem_used_bytes": 2853175296,
+   "mem_total_bytes": 12884901888
+  }
+ ],
+ "memory": {
+  "used_bytes": 19195994112,
+  "total_bytes": 32953085952,
+  "swap_used_bytes": 3936411648,
+  "swap_total_bytes": 8589930496
+ },
+ "disks": [
+  {
+   "name": "nvme0n1",
+   "mount": "/",
+   "total_bytes": null,
+   "free_bytes": null,
+   "read_bps": null,
+   "write_bps": null,
+   "temp_c": 27.85
+  }
+ ],
+ "net": [
+  {
+   "iface": "eno1",
+   "kind": "ethernet",
+   "up": true,
+   "rx_bps": null,
+   "tx_bps": null
+  },
+  {
+   "iface": "wlp3s0",
+   "kind": "wifi",
+   "up": true,
+   "rx_bps": null,
+   "tx_bps": null
+  }
+ ],
+ "temps": [
+  {
+   "id": "hwmon:acpitz:temp1",
+   "chip": "acpitz",
+   "label": "temp1",
+   "value_c": 27.8
+  },
+  {
+   "id": "hwmon:nct6687:temp1",
+   "chip": "nct6687",
+   "label": "CPU",
+   "value_c": 37.5
+  },
+  {
+   "id": "hwmon:nct6687:temp2",
+   "chip": "nct6687",
+   "label": "System",
+   "value_c": 44.0
+  },
+  {
+   "id": "hwmon:nct6687:temp3",
+   "chip": "nct6687",
+   "label": "VRM MOS",
+   "value_c": 32.0
+  },
+  {
+   "id": "hwmon:nct6687:temp4",
+   "chip": "nct6687",
+   "label": "PCH",
+   "value_c": 0.0
+  },
+  {
+   "id": "hwmon:nct6687:temp5",
+   "chip": "nct6687",
+   "label": "CPU Socket",
+   "value_c": 31.5
+  },
+  {
+   "id": "hwmon:nct6687:temp6",
+   "chip": "nct6687",
+   "label": "PCIe x1",
+   "value_c": 0.0
+  },
+  {
+   "id": "hwmon:nct6687:temp7",
+   "chip": "nct6687",
+   "label": "M2_1",
+   "value_c": 0.0
+  },
+  {
+   "id": "hwmon:coretemp:temp10",
+   "chip": "coretemp",
+   "label": "Core 8",
+   "value_c": 33.0
+  },
+  {
+   "id": "hwmon:coretemp:temp14",
+   "chip": "coretemp",
+   "label": "Core 12",
+   "value_c": 33.0
+  },
+  {
+   "id": "hwmon:coretemp:temp18",
+   "chip": "coretemp",
+   "label": "Core 16",
+   "value_c": 32.0
+  },
+  {
+   "id": "hwmon:coretemp:temp1",
+   "chip": "coretemp",
+   "label": "Package id 0",
+   "value_c": 37.0
+  },
+  {
+   "id": "hwmon:coretemp:temp22",
+   "chip": "coretemp",
+   "label": "Core 20",
+   "value_c": 33.0
+  },
+  {
+   "id": "hwmon:coretemp:temp26",
+   "chip": "coretemp",
+   "label": "Core 24",
+   "value_c": 32.0
+  },
+  {
+   "id": "hwmon:coretemp:temp2",
+   "chip": "coretemp",
+   "label": "Core 0",
+   "value_c": 36.0
+  },
+  {
+   "id": "hwmon:coretemp:temp30",
+   "chip": "coretemp",
+   "label": "Core 28",
+   "value_c": 31.0
+  },
+  {
+   "id": "hwmon:coretemp:temp34",
+   "chip": "coretemp",
+   "label": "Core 32",
+   "value_c": 32.0
+  },
+  {
+   "id": "hwmon:coretemp:temp35",
+   "chip": "coretemp",
+   "label": "Core 33",
+   "value_c": 32.0
+  },
+  {
+   "id": "hwmon:coretemp:temp36",
+   "chip": "coretemp",
+   "label": "Core 34",
+   "value_c": 32.0
+  },
+  {
+   "id": "hwmon:coretemp:temp37",
+   "chip": "coretemp",
+   "label": "Core 35",
+   "value_c": 32.0
+  },
+  {
+   "id": "hwmon:coretemp:temp38",
+   "chip": "coretemp",
+   "label": "Core 36",
+   "value_c": 34.0
+  },
+  {
+   "id": "hwmon:coretemp:temp39",
+   "chip": "coretemp",
+   "label": "Core 37",
+   "value_c": 34.0
+  },
+  {
+   "id": "hwmon:coretemp:temp40",
+   "chip": "coretemp",
+   "label": "Core 38",
+   "value_c": 34.0
+  },
+  {
+   "id": "hwmon:coretemp:temp41",
+   "chip": "coretemp",
+   "label": "Core 39",
+   "value_c": 34.0
+  },
+  {
+   "id": "hwmon:coretemp:temp6",
+   "chip": "coretemp",
+   "label": "Core 4",
+   "value_c": 35.0
+  },
+  {
+   "id": "hwmon:nvme:temp1",
+   "chip": "nvme",
+   "label": "Composite",
+   "value_c": 27.85
+  },
+  {
+   "id": "hwmon:nvme:temp2",
+   "chip": "nvme",
+   "label": "Sensor 1",
+   "value_c": 27.85
+  },
+  {
+   "id": "hwmon:iwlwifi_1:temp1",
+   "chip": "iwlwifi_1",
+   "label": "temp1",
+   "value_c": 50.0
+  }
+ ],
+ "fans": [
+  {
+   "id": "hwmon:nct6687:fan1",
+   "chip": "nct6687",
+   "label": "CPU Fan",
+   "rpm": 0
+  },
+  {
+   "id": "hwmon:nct6687:fan2",
+   "chip": "nct6687",
+   "label": "Pump Fan",
+   "rpm": 0
+  },
+  {
+   "id": "hwmon:nct6687:fan3",
+   "chip": "nct6687",
+   "label": "System Fan #1",
+   "rpm": 0
+  },
+  {
+   "id": "hwmon:nct6687:fan4",
+   "chip": "nct6687",
+   "label": "System Fan #2",
+   "rpm": 0
+  },
+  {
+   "id": "hwmon:nct6687:fan5",
+   "chip": "nct6687",
+   "label": "System Fan #3",
+   "rpm": 807
+  },
+  {
+   "id": "hwmon:nct6687:fan6",
+   "chip": "nct6687",
+   "label": "System Fan #4",
+   "rpm": 0
+  },
+  {
+   "id": "hwmon:nct6687:fan7",
+   "chip": "nct6687",
+   "label": "System Fan #5",
+   "rpm": 1848
+  },
+  {
+   "id": "hwmon:nct6687:fan8",
+   "chip": "nct6687",
+   "label": "System Fan #6",
+   "rpm": 0
+  }
+ ],
+ "uptime_s": 363919
+}

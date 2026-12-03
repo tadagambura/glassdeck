@@ -1,0 +1,68 @@
+PipeWire 'pipewire-0' [1.6.2, user@host, cookie:1512383999]
+ └─ Clients:
+        33. WirePlumber                         [1.6.2, user@host, pid:3080]
+        40. WirePlumber [export]                [1.6.2, user@host, pid:3080]
+        61. wallpaperengine-audioprocessing     [1.6.2, user@host, pid:779679]
+        72. Steam                               [1.6.2, user@host, pid:779032]
+        77. linux-wallpaperengine               [1.6.2, user@host, pid:780810]
+        79. xdg-desktop-portal                  [1.6.2, user@host, pid:773624]
+        80. GNOME Shell Volume Control          [1.6.2, user@host, pid:773183]
+        81. gnome-shell                         [1.6.2, user@host, pid:773183]
+       105. Chromium input                      [1.6.2, user@host, pid:776304]
+       113. Steam Voice Settings                [1.6.2, user@host, pid:779032]
+       116. linux-wallpaperengine               [1.6.2, user@host, pid:779679]
+       137. pipewire                            [1.6.2, user@host, pid:770275]
+       138. wpctl                               [1.6.2, user@host, pid:1766381]
+       140. wallpaperengine-output              [1.6.2, user@host, pid:779679]
+       150. wallpaperengine-output              [1.6.2, user@host, pid:780810]
+       158. GNOME Volume Control Media Keys     [1.6.2, user@host, pid:773346]
+       166. Mutter                              [1.6.2, user@host, pid:773183]
+       168. Google Chrome input                 [1.6.2, user@host, pid:787228]
+
+Audio
+ ├─ Devices:
+ │     115. GA106 High Definition Audio Controller [alsa]
+ │  
+ ├─ Sinks:
+ │  *  135. GA106 High Definition Audio Controller Digital Stereo (HDMI) [vol: 0.94]
+ │  
+ ├─ Sources:
+ │  
+ ├─ Filters:
+ │  
+ └─ Streams:
+        71. linux-wallpaperengine                                       
+            117. output_FR       > RTK FHD:playback_FR	[active]
+            130. output_FL       > RTK FHD:playback_FL	[active]
+        98. wallpaperengine-audioprocessing                             
+             64. monitor_FL     
+             70. input_FL        < RTK FHD:monitor_FL	[active]
+            145. input_FR        < RTK FHD:monitor_FR	[active]
+            148. monitor_FR     
+       118. wallpaperengine-audioprocessing                             
+             99. input_FL        < RTK FHD:monitor_FL	[active]
+            114. input_FR        < RTK FHD:monitor_FR	[active]
+            123. monitor_FL     
+            169. monitor_FR     
+       139. wallpaperengine-audioprocessing                             
+             84. monitor_FL     
+            124. input_FL        < RTK FHD:monitor_FL	[active]
+            154. monitor_FR     
+            156. input_FR        < RTK FHD:monitor_FR	[active]
+       144. linux-wallpaperengine                                       
+            108. output_FL       > RTK FHD:playback_FL	[active]
+            146. output_FR       > RTK FHD:playback_FR	[active]
+
+Video
+ ├─ Devices:
+ │  
+ ├─ Sinks:
+ │  
+ ├─ Sources:
+ │  
+ ├─ Filters:
+ │  
+ └─ Streams:
+
+Settings
+ └─ Default Configured Devices:

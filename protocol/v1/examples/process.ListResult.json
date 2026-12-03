@@ -1,0 +1,27 @@
+{
+ "processes": [
+  {
+   "pid": 1,
+   "start_ticks": 13,
+   "name": "systemd",
+   "user": "root",
+   "cpu_pct": 0.0,
+   "mem_bytes": 17526784,
+   "threads": 1,
+   "app_id": null,
+   "protected": true
+  },
+  {
+   "pid": 1766364,
+   "start_ticks": 36392067,
+   "name": "sleep",
+   "user": "user",
+   "cpu_pct": 0.0,
+   "mem_bytes": 8155136,
+   "threads": 1,
+   "app_id": null,
+   "protected": false
+  }
+ ],
+ "total": 2
+}

@@ -1,0 +1,3 @@
+{"players": [{"id": "spotify", "name": "Spotify", "status": "playing", "can_play_pause": true, "can_next": true, "can_prev": true,
+  "title": "Example Track", "artist": "Example Artist", "album": "Example Album", "length_ms": 215000, "position_ms": 61000,
+  "art": {"path": "/v1/blob/AbCdEfGhIjKlMnOp", "expires_s": 60}}], "active": "spotify"}
