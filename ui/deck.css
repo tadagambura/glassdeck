@@ -1,7 +1,9 @@
 /* The Windows deck app's own screens (ui/deck.js). Only used when body has .deck-app. */
-.deck-home { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: none; grid-auto-rows: min-content; align-content: start;
+/* every deck page scrolls and grows by its content; pages set their own columns */
+.deck-page { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; grid-auto-rows: min-content; align-content: start;
   overflow-y: auto; scrollbar-width: none; }
-.deck-home::-webkit-scrollbar { display: none; }
+.deck-page::-webkit-scrollbar { display: none; }
+.deck-home { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .deck-card { gap: 4px; }
 .deck-wide { grid-column: 1 / -1; }
 .deck-p { color: var(--ink-2); font-size: 14px; line-height: 1.45; margin: 8px 0 0; }
