@@ -6,8 +6,8 @@ There is one `ui/` and two decks:
 
 | Deck | Shell | Talks to | Adapter |
 |---|---|---|---|
-| Tao's MatePad (Android 10) | the existing WebView app | Windows PC on the legacy HTTP API (port 8787, PIN) | `legacy-http` |
-| Tada's HP EliteBook in tablet mode (Windows 11), later a tablet | `deck/`, a Tauri 2 app | the i7 on protocol v1 (mTLS WebSocket, port 8788) | `tauri` |
+| The original MatePad deck (Android 10) | the existing WebView app | Windows PC on the legacy HTTP API (port 8787, PIN) | `legacy-http` |
+| The owner's HP EliteBook in tablet mode (Windows 11), later a tablet | `deck/`, a Tauri 2 app | the i7 on protocol v1 (mTLS WebSocket, port 8788) | `tauri` |
 
 ## 1. The adapter interface
 
@@ -33,7 +33,7 @@ Rules:
 
 ## 2. `legacy-http`: v1 names over the old API
 
-The UI is written against v1 method and topic names. `legacy-http` translates them for Tao's PC, so new UI code never has two paths.
+The UI is written against v1 method and topic names. `legacy-http` translates them for Windows PCs, so new UI code never has two paths.
 
 | v1 | Legacy |
 |---|---|
@@ -81,7 +81,7 @@ The pairing, reconnect and PC-identity code from PR #16 moves into this adapter 
 
 ## 4. Order of work
 
-1. Write `ui/transport.js` with `legacy-http` only. Move every `api()` call in `ui/*.js` behind `T`. Tao's deck must behave exactly as before; CI and the MatePad check prove it.
+1. Write `ui/transport.js` with `legacy-http` only. Move every `api()` call in `ui/*.js` behind `T`. the MatePad deck must behave exactly as before; CI and the MatePad check prove it.
 2. Write the module schemas and examples (done: `protocol/v1/*.schema.json`, `protocol/v1/examples/`). The UI's `legacy-http` reshaping is tested against those examples.
 3. Once `gd-core` compiles:
    - build the `gd-mod-*` crates against the fixtures in `agent/crates/gd-mod-*/tests/fixtures/i7/`;
