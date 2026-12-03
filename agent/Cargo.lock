@@ -662,8 +662,12 @@ dependencies = [
 name = "gd-mod-process"
 version = "0.1.0"
 dependencies = [
+ "futures",
  "gd-core",
+ "rustix",
  "serde_json",
+ "tokio",
+ "tokio-util",
 ]
 
 [[package]]
