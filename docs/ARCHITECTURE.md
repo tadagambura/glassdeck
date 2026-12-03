@@ -1,6 +1,6 @@
 # GlassDeck: proposed architecture
 
-**Status: proposal.** Nothing here is built yet. Section 1 lists the decisions that need the owner's answer before Stage 4 starts. The facts it builds on are in [AUDIT.md](AUDIT.md), and the order of work is in [ROADMAP.md](ROADMAP.md).
+**Status: D1-D3 decided 2026-12-03; D4-D7 still proposals.** Build order (owner, 2026-12-03): **Tada's own deck first**, i.e. the Linux agent on the i7 and the deck app on an HP EliteBook (Windows 11, tablet mode). Tao's Windows host follows later, and the Phase 0 hardening of Tao's side is on hold ("Tao is content"). The facts it builds on are in [AUDIT.md](AUDIT.md), and the order of work is in [ROADMAP.md](ROADMAP.md).
 
 Design rules that run through everything below:
 
@@ -13,11 +13,11 @@ Design rules that run through everything below:
 
 ## 1. Decisions needed
 
-| # | Decision | Recommendation | Main alternative |
+| # | Decision | Recommendation / **decision** | Main alternative |
 |---|---|---|---|
-| **D1** | Language for the new host agent (Linux now, Windows later) | **Rust** | .NET 10 (C#) |
-| **D2** | Android app structure | **Hybrid:** keep the web UI, move networking, credentials, discovery and video into native Kotlin. Switch the build to Gradle. | Full Jetpack Compose rewrite |
-| **D3** | Pairing method | **QR code** shown on the host (key fingerprint + one-time secret), with a 6-digit code + fingerprint words as fallback | PIN only (today) |
+| **D1** | Language for the new host agent (Linux now, Windows later) | **Decided: Rust** | .NET 10 (C#) |
+| **D2** | Deck client structure | **Decided: native shell around the shared web UI.** On the EliteBook (Windows 11) that's a **Tauri** app. Its Rust side holds the keys (Windows DPAPI), the pinned mutual TLS, discovery and Wake-on-LAN, using the same `gd-client` crate as the agent tests. The Android tablet later gets the hybrid Kotlin design in §10. | Full Jetpack Compose rewrite |
+| **D3** | Pairing method | **Decided: one-time 6-digit code + four matching words on both screens** (no camera needed). QR scanning is added later for tablets. | PIN only (today) |
 | **D4** | Is the hub required? | **Optional.** The tablet controls any PC directly. The hub (the i7) adds fleet views, history and alerts. | Hub required |
 | **D5** | Windows virtual-display driver | **Start with an existing signed open-source IddCx driver,** controlled by the agent. Build our own only if it falls short. | Own driver (needs an EV certificate + Microsoft attestation, or test-signing mode, which **breaks Vanguard/FACEIT anti-cheat**) |
 | **D6** | UI codebase | **TypeScript + Vite + Preact.** Existing pages are moved over one at a time. | Stay with plain JS |
