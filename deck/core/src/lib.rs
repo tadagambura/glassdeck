@@ -7,6 +7,7 @@ pub mod deck;
 pub mod discover;
 pub mod secret;
 pub mod store;
+pub mod wake;
 
 pub use deck::{Deck, DeckError, EVENT, Emit, HostView, PAIR_STATUS, PAIR_WORDS};
 pub use discover::Found;

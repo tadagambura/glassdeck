@@ -114,7 +114,7 @@ async function deckBoot() {
   $('#status').addEventListener('click', deckHostsSheet);
   $('#me').addEventListener('click', deckHostsSheet);
   $('#retryBtn').addEventListener('click', () => deckConnect());
-  $('#wakeBtn').hidden = true;
+  $('#wakeBtn').addEventListener('click', deckWake);
   attachPress($('#pcCta'), { scale: false, tap: deckCta });
   $('#ambient').addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); hideAmbient(); });
   document.addEventListener('pointerdown', poke, true);
@@ -212,6 +212,8 @@ async function deckConnect() {
     const hello = await GD.hello(host.id);
     if (DECK.host !== host) return;
     DECK.hello = hello;
+    // the deck has just learned the PC's MACs, if it didn't know them
+    if (hello.host && Array.isArray(hello.host.macs) && hello.host.macs.length) host.can_wake = true;
   } catch (e) {
     if (DECK.host === host) deckShow('offline', e.message);
     return;
@@ -266,6 +268,7 @@ function deckShow(state, why = '') {
   cta.textContent = { lock: 'Lock PC', pcs: 'Paired PCs', add: 'Add a PC', retry: 'Retry', none: '' }[cta.dataset.mode];
   cta.hidden = cta.dataset.mode === 'none';
   $('#offline').hidden = state !== 'offline';
+  $('#wakeBtn').hidden = !(state === 'offline' && h && h.can_wake);
   $('#offlineWhy').textContent = why;
   if (state === 'broken' || state === 'none') {
     deckLeave();
@@ -411,6 +414,33 @@ async function deckHostsSheet() {
       if (DECK.host) { deckUse(DECK.host); deckConnect(); } else { deckShow('none'); }
     } catch (e) { toast(e.message, true); }
   }));
+}
+
+// ----------------------------------------------------------------- wake
+// Wake-on-LAN, then keep trying to connect while the PC starts (about 90 s).
+let deckWaking = null;
+async function deckWake() {
+  const host = DECK.host;
+  if (!host || deckWaking) return;
+  try {
+    await GD.wake(host.id);
+  } catch (e) { toast(e.message, true); return; }
+  toast(`Waking ${host.name}… It can take a minute.`);
+  $('#offlineWhy').textContent = `Sent the wake signal to ${host.name}. Waiting for it to start…`;
+  const until = Date.now() + 90000;
+  deckWaking = setInterval(async () => {
+    if (DECK.host !== host || DECK.hello || Date.now() > until) {
+      clearInterval(deckWaking);
+      deckWaking = null;
+      if (DECK.host === host && !DECK.hello) deckShow('offline', `${host.name} didn't wake. Is Wake-on-LAN on in its BIOS?`);
+      return;
+    }
+    // ask quietly, so the banner keeps saying it's waiting; connect for real once it answers
+    try { await GD.hello(host.id); } catch (e) { return; }
+    clearInterval(deckWaking);
+    deckWaking = null;
+    if (DECK.host === host) deckConnect();
+  }, 6000);
 }
 
 // ------------------------------------------------------------- pairing

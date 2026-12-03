@@ -111,6 +111,14 @@ test('tauri: discover passes through; legacy finds nothing', async () => {
   same(await L.discover(), []);
 });
 
+test('tauri: wake goes to the deck; legacy says it cannot', async () => {
+  const { GD, invoked } = tauri({ gd_wake: () => null });
+  await GD.wake('h1');
+  same(invoked[0], ['gd_wake', { host: 'h1' }]);
+  const { GD: L } = legacy(() => ok({}));
+  await assert.rejects(L.wake('h'), { code: -32002 });
+});
+
 test('tauri: the deck window controls', async () => {
   const { GD, invoked } = tauri({ deck_fullscreen: (a) => a.on, deck_keep_awake: () => null });
   assert.equal(await GD.app.fullscreen(1), true);

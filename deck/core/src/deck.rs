@@ -86,6 +86,8 @@ pub struct HostView {
     pub addr: String,
     /// A session is open right now.
     pub online: bool,
+    /// The deck knows a MAC to send Wake-on-LAN to.
+    pub can_wake: bool,
 }
 
 type Slot = Arc<tokio::sync::Mutex<Option<Arc<Client>>>>;
@@ -141,6 +143,7 @@ impl Deck {
                     .get(&h.id)
                     .and_then(|s| s.try_lock().ok().and_then(|c| c.as_ref().map(|c| !c.closed().is_cancelled())))
                     .unwrap_or(false),
+                can_wake: h.macs.iter().any(|m| crate::wake::parse_mac(m).is_some()),
             })
             .collect()
     }
@@ -168,8 +171,51 @@ impl Deck {
         Ok(c)
     }
 
+    /// Also remembers the PC's MACs from it, for waking it later.
     pub async fn hello(&self, host: &str) -> Result<Value, DeckError> {
-        Ok(self.client(host).await?.hello().await?)
+        let hello = self.client(host).await?.hello().await?;
+        let macs: Vec<String> = hello["host"]["macs"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(Value::as_str)
+                    .filter(|m| crate::wake::parse_mac(m).is_some())
+                    .take(8)
+                    .map(str::to_ascii_lowercase)
+                    .collect()
+            })
+            .unwrap_or_default();
+        if !macs.is_empty() {
+            let mut hosts = lock(&self.hosts);
+            if let Some(h) = hosts.iter_mut().find(|h| h.id == host)
+                && h.macs != macs
+            {
+                h.macs = macs;
+                self.store.save_hosts(&hosts)?;
+            }
+        }
+        Ok(hello)
+    }
+
+    /// Sends Wake-on-LAN to a paired PC, using the MACs from its last hello.
+    pub fn wake(&self, host: &str) -> Result<(), DeckError> {
+        let (macs, addr) = {
+            let hosts = lock(&self.hosts);
+            let h = hosts
+                .iter()
+                .find(|h| h.id == host)
+                .ok_or_else(|| DeckError::new("unknown_host", "That PC isn't paired."))?;
+            (h.macs.iter().filter_map(|m| crate::wake::parse_mac(m)).collect::<Vec<_>>(), h.addr.clone())
+        };
+        if macs.is_empty() {
+            return Err(DeckError::new(
+                "wake",
+                "The deck doesn't know this PC's network card yet. Connect once while it's on, then Wake works.",
+            ));
+        }
+        crate::wake::send(&macs, &addr)
+            .map_err(|e| DeckError::new("wake", format!("Couldn't send the wake signal: {e}")))?;
+        Ok(())
     }
 
     /// Calls `method` on `host`. A destructive method first fails with
@@ -233,7 +279,7 @@ impl Deck {
         *lock(&self.pairing) = None;
         let host = r?;
 
-        let saved = SavedHost { id: host.id, name: host.name, addr, paired_at: unix_now() };
+        let saved = SavedHost { id: host.id, name: host.name, addr, paired_at: unix_now(), macs: Vec::new() };
         {
             let mut hosts = lock(&self.hosts);
             hosts.retain(|h| h.id != saved.id);
@@ -242,7 +288,7 @@ impl Deck {
         }
         // a session from before the new pairing would carry the old grants
         self.drop_session(&saved.id);
-        Ok(HostView { id: saved.id, name: saved.name, addr: saved.addr, online: false })
+        Ok(HostView { id: saved.id, name: saved.name, addr: saved.addr, online: false, can_wake: false })
     }
 
     /// The person's answer to the words: `true` if they match the PC's.
