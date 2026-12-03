@@ -1,0 +1,37 @@
+[package]
+name = "gd-net"
+description = "GlassDeck transport: identities, pinned mutual TLS, WebSocket JSON-RPC sessions, device store, SPAKE2 pairing"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+gd-core.workspace = true
+base64.workspace = true
+futures.workspace = true
+hex.workspace = true
+hkdf.workspace = true
+hmac.workspace = true
+rand.workspace = true
+rcgen.workspace = true
+rustls.workspace = true
+rustls-pki-types.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+spake2.workspace = true
+thiserror.workspace = true
+time.workspace = true
+tokio.workspace = true
+tokio-rustls.workspace = true
+tokio-tungstenite.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+x509-parser.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

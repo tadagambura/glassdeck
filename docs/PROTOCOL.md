@@ -38,16 +38,22 @@ Each owner works in their own worktree. A change to the other's files goes throu
   - Request: `{"jsonrpc":"2.0","id":7,"method":"audio.set_volume","params":{…}}`
   - Response: `{"jsonrpc":"2.0","id":7,"result":{…}}` or `{"jsonrpc":"2.0","id":7,"error":{"code":…,"message":"…","data":{…}}}`
   - Event (server → deck): `{"jsonrpc":"2.0","method":"event","params":{"sub":"s3","topic":"telemetry.system","data":{…},"ts":"RFC3339"}}`
-- **Built-in methods** (gd-core):
+- **Built-in methods** (gd-net):
 
   | Method | Does |
   |---|---|
-  | `session.hello` | Returns the capability document (ARCHITECTURE §4.2) |
-  | `session.subscribe` | `{topic, params}` → `{sub}` |
+  | `session.hello` | Returns the protocol version, host id and facts, this device's record and the capability list (ARCHITECTURE §4.2) |
+  | `session.subscribe` | `{topic, params}` → `{sub}`. The reply always arrives before the first event. Events look like `{"method":"event","params":{"sub","topic","data","ts"}}`; a final event with `"ended": true` means the stream finished. |
   | `session.unsubscribe` | `{sub}` |
-  | `session.ping` | Heartbeat. The deck sends one every 5 s; after 15 s without one the session closes. |
-  | `devices.list` | Paired devices |
-  | `devices.revoke` | Removes a device. Scope `devices.manage`. |
+  | `session.ping` | Heartbeat. The deck sends one every 5 s; the host closes a session that is quiet for 15 s. |
+
+  **Device management** (list, grant, revoke) happens **on the host only** in Phase 1, with the `glassdeck devices` command, so a deck can never widen its own grants.
+
+- **Limits:**
+  - 50 requests per second per session (burst 100), then `rate_limited`
+  - 32 subscriptions per session
+  - module calls run concurrently, so one slow call never blocks the session
+  - the device record is re-read on every call, so a revoke or a new grant applies at once; revoking also closes the device's open sessions
 
 - **Bulk:** `GET`/`PUT https://host:8788/v1/blob/<token>`. Tokens come from a module method, are single-use, expire after 60 s and are bound to the device.
 - **Pairing endpoint** (before the device is trusted): `wss://host:8788/v1/pair`. Server certificate as above; no client certificate required on this path only. See §4.
@@ -168,7 +174,7 @@ The default grant at pairing is `monitor.read`, `audio`, `media`, `apps.launch` 
 3. The deck connects to `/v1/pair` **without pinning yet**. Both sides run **SPAKE2** (crate `spake2`, Ed25519 group) with the code as the password. A wrong code or a man-in-the-middle can't learn the code offline and fails the exchange.
 4. Over the SPAKE2-derived key, each side sends its certificate SPKI hash. The two now authenticate each other.
 5. Both screens show **four words** from `SHA-256(host_spki ‖ device_spki ‖ transcript)`, using the EFF short wordlist. Tada confirms they match on the i7 by typing `y`. This is a second check, useful if the code was shoulder-surfed.
-6. The host stores the device: SPKI hash, name, default scopes, and `expires` 90 days out. The deck stores the host: SPKI pin, addresses and name.
+6. The host stores the device: SPKI hash, name, default scopes, and `expires_at` 90 days out. Every connection pushes the expiry out another 90 days. Pairing an already-paired deck again resets its grants to the defaults. The deck stores the host: SPKI pin, addresses and name.
 7. Limits:
    - **3 wrong codes** close the pairing window.
    - The code is never sent over the wire. SPAKE2 proves it.
