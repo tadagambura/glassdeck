@@ -137,6 +137,12 @@ body:not(.still) .backdrop svg { animation: sway 70s ease-in-out infinite altern
 .main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 12px; }
 .head { display: flex; align-items: center; gap: 14px; min-height: 60px; padding: 4px 4px 0 6px; }
 .titles { flex: 1; min-width: 0; }
+.trow { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.refresh { flex: none; width: 30px; height: 30px; margin-top: 2px; border-radius: 8px; display: grid; place-items: center;
+  background: var(--raise); border: 1px solid var(--line-2); color: var(--ink-2); }
+.refresh svg { width: 17px; height: 17px; fill: currentColor; }
+.refresh:active { background: var(--raise-2); }
+.refresh.busy svg { animation: spin .8s linear infinite; }
 .titles small { display: block; font-size: 12px; font-weight: 500; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .titles h1 { margin: 2px 0 0; font-family: var(--display); font-size: 27px; font-weight: 700; letter-spacing: -.5px; line-height: 1.15;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

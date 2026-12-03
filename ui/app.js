@@ -570,7 +570,29 @@ function setPage(i) {
   });
   const p = pagesOf()[i];
   $('#pageTitle').textContent = p ? pageTitle(p) : 'GlassDeck';
+  $('#refreshBtn').hidden = !(p && p.kind === 'control');
   if (p && p.kind === 'displays') refreshWindows();
+}
+
+// The button beside the Home title: fetch everything again (and reconnect if needed).
+async function refreshAll() {
+  const b = $('#refreshBtn');
+  if (b.classList.contains('busy')) return;
+  b.classList.add('busy');
+  haptic(8);
+  const started = Date.now();
+  try {
+    if (!S.online) S.fails = 0;
+    await refreshState();
+    if (S.online) {
+      const [layout, health] = await Promise.all([api('/layout', { timeout: 8000 }).catch(() => null), api('/health', { timeout: 8000 }).catch(() => null)]);
+      if (layout) { S.layout = layout; store.set('layout', layout); render(); }
+      if (health) noteHealth(health);
+      updateLive();
+    } else toast(`Can't reach ${pcLabel()}`, true);
+  } finally {
+    setTimeout(() => b.classList.remove('busy'), Math.max(0, 500 - (Date.now() - started)));
+  }
 }
 
 function pcLabel() { return S.prefs.pcLabel || S.pcName || 'PC'; }
@@ -1762,6 +1784,7 @@ function boot() {
   $('#me').addEventListener('click', () => settingsSheet(false));
   $('#retryBtn').addEventListener('click', () => { toast('Trying again…'); refreshState(); });
   $('#wakeBtn').addEventListener('click', wakePc);
+  $('#refreshBtn').addEventListener('click', refreshAll);
   attachPress($('#pcCta'), { scale: false, tap: () => {
     const m = $('#pcCta').dataset.mode;
     if (m === 'connect') settingsSheet(!S.host);
