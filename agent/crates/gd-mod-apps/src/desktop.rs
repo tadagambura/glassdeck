@@ -13,6 +13,8 @@ pub struct Entry {
     pub name: String,
     pub comment: Option<String>,
     pub categories: Vec<String>,
+    /// The Icon= value: a theme icon name or an absolute path.
+    pub icon: Option<String>,
 }
 
 pub fn valid_id(id: &str) -> bool {
@@ -68,6 +70,7 @@ pub fn parse(id: &str, path: &Path, text: &str, desktops: &[String]) -> Option<E
         name,
         comment: g.get("Comment").filter(|c| !c.is_empty()).cloned(),
         categories: list(g.get("Categories")),
+        icon: g.get("Icon").filter(|i| !i.is_empty()).cloned(),
     })
 }
 
@@ -119,4 +122,98 @@ pub fn running_ids(proc_dir: &Path) -> BTreeSet<String> {
         .filter_map(|e| fs::read_to_string(e.path().join("cgroup")).ok())
         .filter_map(|cg| gd_mod_process::proc::app_id(&cg))
         .collect()
+}
+
+// ---------------------------------------------------------------- icons
+
+/// The icon theme chain: `theme`, what its index.theme inherits (depth
+/// first), then hicolor, the spec's fallback.
+pub fn theme_chain(data_dirs: &[PathBuf], theme: Option<&str>) -> Vec<String> {
+    fn visit(data_dirs: &[PathBuf], t: &str, out: &mut Vec<String>) {
+        if out.iter().any(|x| x == t) || out.len() > 16 {
+            return;
+        }
+        out.push(t.to_string());
+        let inherits = data_dirs
+            .iter()
+            .find_map(|d| fs::read_to_string(d.join("icons").join(t).join("index.theme")).ok())
+            .and_then(|s| s.lines().find_map(|l| l.strip_prefix("Inherits=").map(str::to_string)))
+            .unwrap_or_default();
+        for parent in inherits.split(',').map(str::trim).filter(|p| !p.is_empty()) {
+            visit(data_dirs, parent, out);
+        }
+    }
+    let mut out = Vec::new();
+    if let Some(t) = theme.filter(|t| !t.is_empty() && !t.contains('/')) {
+        visit(data_dirs, t, &mut out);
+    }
+    visit(data_dirs, "hicolor", &mut out);
+    out
+}
+
+/// "48x48" → 48, "24x24@2x" → 48, "scalable" → None (handled apart).
+fn dir_size(name: &str) -> Option<u32> {
+    let (base, scale) = match name.split_once('@') {
+        Some((b, s)) => (b, s.trim_end_matches('x').parse::<u32>().ok()?),
+        None => (name, 1),
+    };
+    let (w, h) = base.split_once('x')?;
+    let w: u32 = w.parse().ok()?;
+    (w == h.parse::<u32>().ok()?).then_some(w * scale)
+}
+
+/// The file for an Icon= value at about `size` px: an absolute path as is,
+/// else the first theme in the chain that has it (the smallest PNG at least
+/// `size`, else an SVG, else its biggest PNG), else pixmaps.
+/// Returns the path and its MIME type.
+pub fn find_icon(data_dirs: &[PathBuf], themes: &[String], icon: &str, size: u32) -> Option<(PathBuf, &'static str)> {
+    let mime = |p: &Path| match p.extension().and_then(|e| e.to_str()) {
+        Some("png") => Some("image/png"),
+        Some("svg") => Some("image/svg+xml"),
+        _ => None,
+    };
+    if icon.starts_with('/') {
+        let p = PathBuf::from(icon);
+        return (p.is_file()).then_some(()).and_then(|_| mime(&p).map(|m| (p, m)));
+    }
+    if icon.is_empty() || icon.contains('/') {
+        return None;
+    }
+    for theme in themes {
+        let mut pngs: Vec<(u32, PathBuf)> = Vec::new();
+        let mut svg = None;
+        for d in data_dirs {
+            let root = d.join("icons").join(theme);
+            for e in fs::read_dir(&root).into_iter().flatten().flatten() {
+                let name = e.file_name().to_string_lossy().to_string();
+                if name == "scalable" {
+                    let p = e.path().join("apps").join(format!("{icon}.svg"));
+                    if svg.is_none() && p.is_file() {
+                        svg = Some(p);
+                    }
+                } else if let Some(sz) = dir_size(&name) {
+                    let p = e.path().join("apps").join(format!("{icon}.png"));
+                    if p.is_file() {
+                        pngs.push((sz, p));
+                    }
+                }
+            }
+        }
+        pngs.sort();
+        if let Some((_, p)) = pngs.iter().find(|(s, _)| *s >= size) {
+            return Some((p.clone(), "image/png"));
+        }
+        if let Some(p) = svg {
+            return Some((p, "image/svg+xml"));
+        }
+        if let Some((_, p)) = pngs.last() {
+            return Some((p.clone(), "image/png"));
+        }
+    }
+    data_dirs.iter().find_map(|d| {
+        ["png", "svg"].iter().find_map(|ext| {
+            let p = d.join("pixmaps").join(format!("{icon}.{ext}"));
+            p.is_file().then(|| (p.clone(), if *ext == "png" { "image/png" } else { "image/svg+xml" }))
+        })
+    })
 }

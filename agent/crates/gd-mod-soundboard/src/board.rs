@@ -147,3 +147,42 @@ pub fn wav_length_ms(path: &Path) -> Option<u64> {
     }
     None
 }
+
+/// Whether `data` starts like a file of this format. Uploads are checked so
+/// the folder only ever holds audio, whatever the deck sends.
+pub fn sniff(format: &str, data: &[u8]) -> bool {
+    let at = |i: usize, m: &[u8]| data.get(i..i + m.len()) == Some(m);
+    match format {
+        "wav" => at(0, b"RIFF") && at(8, b"WAVE"),
+        "flac" => at(0, b"fLaC"),
+        "ogg" => at(0, b"OggS"),
+        // an ID3 tag, or straight into an MPEG audio frame (11 sync bits)
+        "mp3" => at(0, b"ID3") || (data.len() > 1 && data[0] == 0xFF && data[1] & 0xE0 == 0xE0),
+        "m4a" => at(4, b"ftyp"),
+        _ => false,
+    }
+}
+
+/// A file name for an upload: the name reduced to safe characters, the
+/// format's extension, and " 2", " 3"... if that name is taken.
+pub fn upload_name(dir: &Path, name: &str, format: &str) -> String {
+    let clean: String = name
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || "_ -".contains(c) { c } else { ' ' })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let mut stem: String = clean.trim_start_matches('-').chars().take(100).collect();
+    if stem.is_empty() {
+        stem = "sound".into();
+    }
+    let mut n = 1;
+    loop {
+        let candidate = if n == 1 { format!("{stem}.{format}") } else { format!("{stem} {n}.{format}") };
+        if !dir.join(&candidate).exists() {
+            return candidate;
+        }
+        n += 1;
+    }
+}

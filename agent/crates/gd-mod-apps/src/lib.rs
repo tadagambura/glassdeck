@@ -5,7 +5,8 @@
 //!   systemd scope GNOME launches apps in).
 //! - `apps.launch {id}`: `gio launch` on a listed desktop file, so Exec field
 //!   codes, DBusActivatable and snaps work as from the app grid.
-//! - `apps.icon_token`: needs the agent's blob store; `unsupported` until then.
+//! - `apps.icon_token {id, size}`: a one-time download of the app's icon (PNG
+//!   or SVG) from the desktop's icon theme, its parents, hicolor or pixmaps.
 //!
 //! Schemas: `protocol/v1/apps.schema.json`.
 
@@ -63,6 +64,8 @@ pub struct Sources {
     pub desktops: Vec<String>,
     /// Where `/proc` is, for `running`.
     pub proc_dir: PathBuf,
+    /// The desktop's icon theme (GNOME's icon-theme setting); None: hicolor only.
+    pub icon_theme: Option<String>,
 }
 
 impl Sources {
@@ -90,7 +93,15 @@ impl Sources {
             .filter(|s| !s.is_empty())
             .map(str::to_string)
             .collect();
-        Self { data_dirs, desktops, proc_dir: "/proc".into() }
+        // asked once, at start-up
+        let icon_theme = std::process::Command::new("gsettings")
+            .args(["get", "org.gnome.desktop.interface", "icon-theme"])
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().trim_matches('\'').to_string())
+            .filter(|t| !t.is_empty());
+        Self { data_dirs, desktops, proc_dir: "/proc".into(), icon_theme }
     }
 }
 
@@ -171,20 +182,14 @@ impl Module for AppsModule {
         } else {
             Capability::available("apps.launch", 1, &["list", "launch"])
         };
-        vec![
-            launch,
-            Capability::available("apps.icons", 1, &[]).with_status(
-                CapStatus::Unsupported,
-                "App icons need the agent's file transfer, which isn't built yet.",
-            ),
-        ]
+        vec![launch, Capability::available("apps.icons", 1, &["icon_token"])]
     }
 
     fn methods(&self) -> &'static [MethodSpec] {
         METHODS
     }
 
-    async fn call(&self, _ctx: &CallCtx, method: &str, params: Value) -> Result<Value, RpcError> {
+    async fn call(&self, ctx: &CallCtx, method: &str, params: Value) -> Result<Value, RpcError> {
         match method {
             "list" => Ok(self.list()),
             "launch" => {
@@ -201,11 +206,27 @@ impl Module for AppsModule {
                 Ok(json!({ "ok": true }))
             }
             "icon_token" => {
-                Self::id_of(&params)?;
-                Err(RpcError::unsupported(
-                    "apps.icons",
-                    "App icons need the agent's file transfer, which isn't built yet.",
-                ))
+                let id = Self::id_of(&params)?;
+                let blobs = ctx
+                    .blobs
+                    .as_ref()
+                    .ok_or_else(|| RpcError::unsupported("apps.icons", "This agent has no file transfer."))?;
+                let size = params.get("size").and_then(Value::as_u64).unwrap_or(128).clamp(16, 512) as u32;
+                let entry = self
+                    .apps()
+                    .into_iter()
+                    .find(|e| e.id == id)
+                    .ok_or_else(|| RpcError::not_found("That app isn't installed any more."))?;
+                let themes = desktop::theme_chain(&self.src.data_dirs, self.src.icon_theme.as_deref());
+                let (path, mime) = entry
+                    .icon
+                    .as_deref()
+                    .and_then(|i| desktop::find_icon(&self.src.data_dirs, &themes, i, size))
+                    .ok_or_else(|| RpcError::not_found(format!("{} has no icon file.", entry.name)))?;
+                let data =
+                    tokio::fs::read(&path).await.map_err(|e| RpcError::backend(format!("Can't read the icon: {e}")))?;
+                let t = blobs.offer(&ctx.device, mime, data)?;
+                Ok(json!({ "path": t.path, "expires_s": t.expires_s }))
             }
             _ => Err(RpcError::method_not_found()),
         }

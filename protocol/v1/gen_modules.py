@@ -209,6 +209,8 @@ media = module("media", "media: MPRIS players (scope media, Benign)", {
         "title": nul(STR), "artist": nul(STR), "album": nul(STR),
         "length_ms": nul(U64), "position_ms": nul(U64),
         "art": nul(TOKEN),
+        "art_url": nul({"type": "string", "pattern": "^https://", "maxLength": 2048,
+                        "description": "Artwork on the web, for the deck to fetch itself if it wants; the agent doesn't."}),
     }),
     "PlayersParams": EMPTY,
     "PlayersResult": obj({"players": arr(ref("Player")), "active": nul(PLAYER)}),
