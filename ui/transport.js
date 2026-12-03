@@ -93,6 +93,9 @@
       /** Stops a pairing that's waiting for the words or the answer. */
       cancelPair: () => invoke('gd_pair_confirm', { matches: false }),
       forget: (host) => invoke('gd_forget', { host }),
+      /** PCs announcing themselves on the LAN (DNS-SD), after listening ~2.5 s.
+          -> [{ name, id, addrs: ['ip:port', ...] best first, paired }] */
+      discover: (ms) => invoke('gd_discover', { ms: ms || null }),
     };
   }
 
@@ -163,6 +166,7 @@
       async pair() { throw unsupported('protocol v1 pairing'); },
       async cancelPair() {},
       async forget() { throw unsupported('forgetting a PC here'); },
+      async discover() { return []; }, // the tablet has its own Find my PC
     };
   }
 

@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 
-use gd_deck::{Deck, DeckError, Emit, HostView, Options, Store};
+use gd_deck::{Deck, DeckError, Emit, Found, HostView, Options, Store};
 use serde_json::Value;
 use tauri::{AppHandle, Emitter, Manager, State};
 
@@ -82,6 +82,13 @@ fn gd_pair_confirm(app: S<'_>, matches: bool) -> Result<bool, DeckError> {
     Ok(app.deck()?.confirm_pair(matches))
 }
 
+/// PCs announcing themselves on the LAN, after listening for `ms` (default 2.5 s).
+#[tauri::command]
+async fn gd_discover(app: S<'_>, ms: Option<u64>) -> Result<Vec<Found>, DeckError> {
+    let wait = std::time::Duration::from_millis(ms.unwrap_or(2500).clamp(500, 10_000));
+    app.deck()?.discover(wait).await
+}
+
 #[tauri::command]
 fn gd_forget(app: S<'_>, host: String) -> Result<(), DeckError> {
     app.deck()?.forget(&host)
@@ -107,6 +114,7 @@ fn main() {
             gd_pair,
             gd_pair_confirm,
             gd_forget,
+            gd_discover,
         ])
         .run(tauri::generate_context!())
         .expect("GlassDeck couldn't start");

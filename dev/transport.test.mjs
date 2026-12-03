@@ -102,6 +102,15 @@ test('tauri: commands, and errors from the deck as GdError', async () => {
   same(invoked[1], ['gd_call', { host: 'h1', method: 'power.shutdown', params: {} }]);
 });
 
+test('tauri: discover passes through; legacy finds nothing', async () => {
+  const f = [{ name: 'i7', id: 'ab', addrs: ['10.0.0.2:8788'], paired: false }];
+  const { GD, invoked } = tauri({ gd_discover: () => f });
+  same(await GD.discover(), f);
+  same(invoked[0], ['gd_discover', { ms: null }]);
+  const { GD: L } = legacy(() => ok({}));
+  same(await L.discover(), []);
+});
+
 test('tauri: subscription events, including ones that beat the subscribe reply', async () => {
   const { GD, invoked, emit } = tauri({
     gd_subscribe: (args, emit) => {
