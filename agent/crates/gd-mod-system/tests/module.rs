@@ -126,6 +126,11 @@ async fn registers_with_the_router() {
     r.register(Arc::new(module(true))).unwrap();
 }
 
+#[test]
+fn glassdeckd_constructor() {
+    assert_eq!(gd_mod_system::module().id(), "system");
+}
+
 #[tokio::test]
 async fn telemetry_streams_until_cancelled() {
     let m = module(true);
