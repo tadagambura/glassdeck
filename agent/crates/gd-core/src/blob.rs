@@ -36,17 +36,39 @@ pub struct BlobToken {
 /// Receives an upload's body. Its error text goes back to the deck.
 pub type BlobSink = Box<dyn FnOnce(Vec<u8>) -> BoxFuture<'static, Result<(), String>> + Send>;
 
+/// A live stream with one deck (docs/DISPLAY.md §2): binary messages out, text in.
+pub struct StreamConn {
+    /// Binary messages to the deck. Bounded and small: use `try_send` to drop
+    /// frames when the deck can't keep up, or `send` to wait.
+    pub out: tokio::sync::mpsc::Sender<Vec<u8>>,
+    /// Text messages from the deck (input events). Excess input is dropped, not queued.
+    pub input: tokio::sync::mpsc::Receiver<String>,
+    /// Fires when the socket closes, the device is revoked or the agent stops.
+    /// Dropping `out` (returning from the handler) closes the socket.
+    pub closed: tokio_util::sync::CancellationToken,
+}
+
+/// Runs a stream once the deck connects; it ends when the future returns.
+pub type StreamHandler = Box<dyn FnOnce(StreamConn) -> BoxFuture<'static, ()> + Send>;
+
+/// Frames waiting to go to the deck, per stream.
+pub const STREAM_OUT_QUEUE: usize = 2;
+
 pub trait Blobs: Send + Sync {
     /// One GET by `device` within [`TOKEN_TTL`] receives `data`.
     fn offer(&self, device: &DeviceId, mime: &str, data: Vec<u8>) -> Result<BlobToken, RpcError>;
     /// One PUT by `device` within [`TOKEN_TTL`], at most `max_bytes`, is handed to `done`.
     fn accept(&self, device: &DeviceId, max_bytes: u64, done: BlobSink) -> Result<BlobToken, RpcError>;
+    /// One WebSocket from `device` within [`TOKEN_TTL`] on the returned path
+    /// (`/v1/stream/<token>`) is handed to `handler`.
+    fn stream(&self, device: &DeviceId, handler: StreamHandler) -> Result<BlobToken, RpcError>;
 }
 
 /// A pending transfer, as the transport takes it.
 pub enum Pending {
     Offer { mime: String, data: Vec<u8> },
     Accept { max_bytes: u64, done: BlobSink },
+    Stream { handler: StreamHandler },
 }
 
 struct Entry {
@@ -62,6 +84,7 @@ pub struct MemoryBlobs {
 }
 
 pub const PATH_PREFIX: &str = "/v1/blob/";
+pub const STREAM_PREFIX: &str = "/v1/stream/";
 
 impl MemoryBlobs {
     pub fn new() -> Self {
@@ -69,6 +92,7 @@ impl MemoryBlobs {
     }
 
     fn put(&self, device: &DeviceId, pending: Pending) -> Result<BlobToken, RpcError> {
+        let prefix = if matches!(pending, Pending::Stream { .. }) { STREAM_PREFIX } else { PATH_PREFIX };
         let mut g = self.entries.lock().unwrap_or_else(|e| e.into_inner());
         let now = Instant::now();
         g.retain(|_, e| e.until > now);
@@ -77,7 +101,7 @@ impl MemoryBlobs {
         }
         let token = hex::encode(rand::random::<[u8; 24]>());
         g.insert(token.clone(), Entry { device: device.clone(), until: now + TOKEN_TTL, pending });
-        Ok(BlobToken { path: format!("{PATH_PREFIX}{token}"), expires_s: TOKEN_TTL.as_secs() as u32 })
+        Ok(BlobToken { path: format!("{prefix}{token}"), expires_s: TOKEN_TTL.as_secs() as u32 })
     }
 
     /// Removes and returns the transfer for `token` if `device` owns it and it hasn't expired.
@@ -112,6 +136,10 @@ impl Blobs for MemoryBlobs {
 
     fn accept(&self, device: &DeviceId, max_bytes: u64, done: BlobSink) -> Result<BlobToken, RpcError> {
         self.put(device, Pending::Accept { max_bytes: max_bytes.min(MAX_ACCEPT), done })
+    }
+
+    fn stream(&self, device: &DeviceId, handler: StreamHandler) -> Result<BlobToken, RpcError> {
+        self.put(device, Pending::Stream { handler })
     }
 }
 

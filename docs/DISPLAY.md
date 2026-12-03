@@ -14,7 +14,7 @@ The deck becomes a real extra monitor for the PC. GNOME arranges windows onto it
 
 | Method | Params | Result |
 |---|---|---|
-| `display.start` | `{width, height, scale?, max_fps?}`. Size in physical pixels, 640–3840 × 480–2160. `max_fps` defaults to 60 | `{id, stream: {path, expires_s}, width, height, codec}`. `codec` is a WebCodecs string, e.g. `avc1.640028` |
+| `display.start` | `{width, height, scale?, max_fps?, codecs?}`. Size in physical pixels, 640–3840 × 480–2160. `scale` is the deck's devicePixelRatio, used for the monitor's GNOME scale. `max_fps` defaults to 60. `codecs` lists what the deck can decode in hardware (from `VideoDecoder.isConfigSupported`), best first, e.g. `["avc1.640033"]`; the host picks the first it can encode. v1 encodes H.264 only | `{id, stream: {path, expires_s}, width, height, codec}`. `codec` is the WebCodecs string derived from the actual SPS (profile, constraints, level), e.g. `avc1.64002A` for 1080p60 |
 | `display.stop` | `{id}` | `{}` |
 | `display.list` | `{}` | `{displays: [{id, width, height, since}]}` |
 
@@ -30,10 +30,13 @@ At most one virtual display per deck, and two per PC. Ending the session (a disc
 
 | Type | Payload | Meaning |
 |---|---|---|
-| `0x01` config | JSON `{codec, width, height, description?}` (`description` = base64 avcC, or absent for Annex-B) | (Re)configure the decoder. Sent first, and again whenever the size changes |
-| `0x02` key | 8-byte big-endian timestamp µs + H.264 access unit (Annex-B) | Key frame |
+| `0x01` config | JSON `{codec, width, height}` | (Re)configure the decoder. Sent first, and again whenever the size or codec changes |
+| `0x02` key | 8-byte big-endian timestamp µs + H.264 access unit (Annex-B) | Key frame (IDR). **Always carries SPS and PPS in-band** |
 | `0x03` delta | as above | Delta frame |
-| `0x04` cursor | JSON `{x, y, visible, shape?}` | Pointer position and shape, drawn by the deck, so moving the pointer costs no video |
+| `0x04` cursor | JSON `{x, y, visible, shape?}`; `shape` = `{png (base64), hx, hy}`, only when the shape changes | Pointer position and shape, drawn by the deck, so moving the pointer costs no video |
+| `0x05` bye | JSON `{reason}` | Sent just before the host closes (display stopped on the PC, device revoked, encoder failed), so the deck can say why |
+
+The bitstream is **Annex-B only**: no avcC `description`. Every key frame repeats SPS and PPS (with ffmpeg: `-bsf:v dump_extra -forced-idr 1`), so a decoder can start or restart at any key frame.
 
 **Deck → host: text messages** (JSON, one per message):
 

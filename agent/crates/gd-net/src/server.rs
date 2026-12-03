@@ -27,9 +27,10 @@ use crate::devices::DeviceStore;
 use crate::http::{self, Rewind};
 use crate::identity::{Identity, spki_id};
 use crate::pairing::{self, Outcome, PairMsg, PairRequest, Pairing, Refusal};
-use gd_core::blob::{MemoryBlobs, PATH_PREFIX, Pending};
+use gd_core::blob::{MemoryBlobs, PATH_PREFIX, Pending, STREAM_PREFIX};
 
 pub const SUBPROTOCOL: &str = "glassdeck.v1";
+pub const STREAM_SUBPROTOCOL: &str = "glassdeck.stream.v1";
 pub const PROTOCOL_MAJOR: u32 = 1;
 pub const PROTOCOL_MINOR: u32 = 0;
 
@@ -75,6 +76,8 @@ pub struct Server {
     limits: Limits,
     tls: TlsAcceptor,
     sessions: Mutex<HashMap<u64, (String, CancellationToken)>>,
+    /// Open stream sockets (Extra Display), by id: device and cancel token.
+    streams: Mutex<HashMap<u64, (String, CancellationToken)>>,
     next_session: AtomicU64,
     macs: Mutex<Vec<String>>,
 }
@@ -82,6 +85,7 @@ pub struct Server {
 enum Route {
     Session(String),
     Pair(String),
+    Stream(String, gd_core::StreamHandler),
 }
 
 impl Server {
@@ -105,6 +109,7 @@ impl Server {
             limits,
             tls,
             sessions: Mutex::new(HashMap::new()),
+            streams: Mutex::new(HashMap::new()),
             next_session: AtomicU64::new(1),
             macs: Mutex::new(Vec::new()),
         }))
@@ -126,11 +131,14 @@ impl Server {
     }
 
     /// Closes every open session of a device (after revoking it).
+    /// Closes every open session and stream of a device (after revoking it).
     pub fn disconnect_device(&self, device_id: &str) {
-        if let Ok(s) = self.sessions.lock() {
-            for (dev, cancel) in s.values() {
-                if dev == device_id {
-                    cancel.cancel();
+        for map in [&self.sessions, &self.streams] {
+            if let Ok(s) = map.lock() {
+                for (dev, cancel) in s.values() {
+                    if dev == device_id {
+                        cancel.cancel();
+                    }
                 }
             }
         }
@@ -188,8 +196,9 @@ impl Server {
             .max_frame_size(Some(self.limits.max_message));
         let devices = self.devices.clone();
         let pairing = self.pairing.clone();
+        let blobs = self.blobs.clone();
         let callback = |req: &Request, resp: Response| -> Result<Response, ErrorResponse> {
-            let (r, proto) = decide(req.uri().path(), client_id.as_deref(), &devices, &pairing)?;
+            let (r, proto) = decide(req.uri().path(), client_id.as_deref(), &devices, &pairing, &blobs)?;
             let offered = req
                 .headers()
                 .get("sec-websocket-protocol")
@@ -219,6 +228,7 @@ impl Server {
         match route {
             Some(Route::Session(dev)) => self.session(ws, dev, peer, shutdown).await,
             Some(Route::Pair(dev)) => self.pair(ws, dev, peer).await,
+            Some(Route::Stream(dev, handler)) => self.stream(ws, dev, handler, peer, shutdown).await,
             None => {}
         }
     }
@@ -257,6 +267,67 @@ impl Server {
             }
             _ => http::respond_text(tls, 405, "Wrong method for that link.").await,
         }
+    }
+
+    // ------------------------------------------------------------- streams
+
+    async fn stream(
+        &self,
+        ws: Ws,
+        device_id: String,
+        handler: gd_core::StreamHandler,
+        peer: SocketAddr,
+        shutdown: CancellationToken,
+    ) {
+        let id = self.next_session.fetch_add(1, Ordering::Relaxed);
+        let closed = shutdown.child_token();
+        if let Ok(mut s) = self.streams.lock() {
+            s.insert(id, (device_id.clone(), closed.clone()));
+        }
+        tracing::info!(%peer, device = %device_id, stream = id, "stream opened");
+        let (mut sink, mut source) = ws.split();
+        let (out_tx, mut out_rx) = mpsc::channel::<Vec<u8>>(gd_core::blob::STREAM_OUT_QUEUE);
+        let (in_tx, in_rx) = mpsc::channel::<String>(64);
+        let conn = gd_core::StreamConn { out: out_tx, input: in_rx, closed: closed.clone() };
+        let module = tokio::spawn(handler(conn));
+
+        let c = closed.clone();
+        let writer = async move {
+            loop {
+                tokio::select! {
+                    _ = c.cancelled() => break,
+                    m = out_rx.recv() => match m {
+                        Some(bytes) => if sink.send(Message::Binary(bytes.into())).await.is_err() { break },
+                        None => break, // the module finished
+                    }
+                }
+            }
+            let _ = sink.close().await;
+            c.cancel();
+        };
+        let c = closed.clone();
+        let reader = async move {
+            loop {
+                tokio::select! {
+                    _ = c.cancelled() => break,
+                    m = source.next() => match m {
+                        Some(Ok(Message::Text(t))) => { let _ = in_tx.try_send(t.as_str().to_string()); }
+                        Some(Ok(Message::Binary(_))) | Some(Ok(Message::Close(_))) | Some(Err(_)) | None => break,
+                        Some(Ok(_)) => {}
+                    }
+                }
+            }
+            c.cancel();
+        };
+        tokio::join!(writer, reader);
+        closed.cancel();
+        if tokio::time::timeout(Duration::from_secs(5), module).await.is_err() {
+            tracing::warn!(stream = id, "a stream handler didn't stop within 5 s of its socket closing");
+        }
+        if let Ok(mut s) = self.streams.lock() {
+            s.remove(&id);
+        }
+        tracing::info!(device = %device_id, stream = id, "stream closed");
     }
 
     // ------------------------------------------------------------ sessions
@@ -575,6 +646,7 @@ fn decide(
     client_id: Option<&str>,
     devices: &DeviceStore,
     pairing: &Pairing,
+    blobs: &MemoryBlobs,
 ) -> Result<(Route, &'static str), ErrorResponse> {
     let Some(client) = client_id else {
         return Err(reject(StatusCode::UNAUTHORIZED, "A client certificate is required."));
@@ -586,6 +658,17 @@ fn decide(
         },
         "/v1/pair" if pairing.is_open() => Ok((Route::Pair(client.to_string()), pairing::SUBPROTOCOL)),
         "/v1/pair" => Err(reject(StatusCode::FORBIDDEN, "No pairing window is open. Run `glassdeck pair` on the PC.")),
+        p if p.starts_with(STREAM_PREFIX) => {
+            if devices.get(client).is_none() {
+                return Err(reject(StatusCode::FORBIDDEN, "This deck isn't paired with the PC."));
+            }
+            match blobs.take(&p[STREAM_PREFIX.len()..], &gd_core::DeviceId(client.to_string())) {
+                Some(Pending::Stream { handler }) => {
+                    Ok((Route::Stream(client.to_string(), handler), STREAM_SUBPROTOCOL))
+                }
+                _ => Err(reject(StatusCode::NOT_FOUND, "That link has expired or was already used.")),
+            }
+        }
         _ => Err(reject(StatusCode::NOT_FOUND, "Not found.")),
     }
 }
