@@ -204,7 +204,7 @@ async fn consequential_calls_are_audited_and_reads_are_not() {
     r.call(&c, CancellationToken::new(), "demo.echo", json!({})).await.unwrap();
     assert!(audit_lines(&dir).is_empty());
 
-    r.call(&c, CancellationToken::new(), "demo.kill", json!({ "pid": 42 })).await.unwrap();
+    r.call(&c, CancellationToken::new(), "demo.kill", json!({ "pid": 7_654_321 })).await.unwrap();
     let lines = audit_lines(&dir);
     assert_eq!(lines.len(), 2);
     assert_eq!(lines[0]["outcome"], "requested");
@@ -213,7 +213,7 @@ async fn consequential_calls_are_audited_and_reads_are_not() {
     assert_eq!(lines[1]["device"], "a");
     assert_eq!(lines[1]["risk"], "consequential");
     // params are digested, never stored
-    assert!(!std::fs::read_to_string(dir.path().join("audit.jsonl")).unwrap().contains("42"));
+    assert!(!std::fs::read_to_string(dir.path().join("audit.jsonl")).unwrap().contains("7654321"));
 }
 
 #[tokio::test]

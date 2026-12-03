@@ -34,7 +34,10 @@ pub enum PairMsg {
     Spake { spake: String },
     /// both ways: HMAC proving which TLS keys this side saw
     Confirm { mac: String },
-    /// host → deck, after the owner approved on the host
+    /// deck → host: the person said the words on the deck match. The host
+    /// stores the deck only after this AND the owner's approval on the host.
+    WordsMatch,
+    /// host → deck, after both sides approved
     Done { host_id: String, host_name: String },
     /// either way
     Fail { reason: String },
