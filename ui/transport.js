@@ -1,0 +1,177 @@
+/* GlassDeck transport adapter (docs/DECK.md §1).
+
+   Pages talk to a PC only through window.GD. There are two kinds:
+
+   - 'tauri': the Windows deck app (deck/app). Calls go to its gd_* commands;
+     its Rust side holds the device key and the pinned mutual-TLS session to
+     the PC (protocol v1). This page never sees a key, a socket or a PIN.
+   - 'legacy-http': the MatePad app or a browser talking to the Windows PC's
+     original HTTP server on port 8787 with the PIN. GD.legacy.request() is
+     the one place that sends the PIN; app.js's api() calls it.
+
+   Errors are GdError { kind, code, message, data } with PROTOCOL §2 codes where
+   there is one; `message` is written for people and can be shown as is.
+
+   Loaded before app.js and works in Node too (dev/transport.test.mjs). */
+'use strict';
+
+(function (root) {
+  const CODES = { forbidden: -32001, unsupported: -32002, needs_setup: -32003, confirm_required: -32004, rate_limited: -32005, backend: -32010, not_found: -32011 };
+
+  class GdError extends Error {
+    constructor({ kind = 'rpc', code = null, message = 'Something went wrong.', data = null, status } = {}) {
+      super(message);
+      this.name = 'GdError';
+      this.kind = kind;
+      this.code = code;
+      this.data = data;
+      if (status !== undefined) this.status = status; // the HTTP status, legacy only
+    }
+  }
+
+  // ------------------------------------------------------------------ tauri
+  function tauriTransport(T) {
+    const invoke = (cmd, args) => T.core.invoke(cmd, args).catch((e) => {
+      throw new GdError(e && typeof e === 'object' ? e : { kind: 'app', message: String(e) });
+    });
+
+    // One listener for every subscription. The deck may send a subscription's
+    // first events before gd_subscribe's answer arrives here, so events for an
+    // id nobody has claimed yet wait a moment in `early`.
+    const subs = new Map();
+    const early = new Map();
+    T.event.listen('gd:event', ({ payload: p }) => {
+      if (!p || !p.sub) return;
+      const h = subs.get(p.sub);
+      if (!h) {
+        if (!early.has(p.sub)) { early.set(p.sub, []); setTimeout(() => early.delete(p.sub), 5000); }
+        early.get(p.sub).push(p);
+        return;
+      }
+      deliver(h, p);
+    });
+    function deliver(h, p) {
+      if ('data' in p) h.onData(p.data);
+      else if (p.status) h.onStatus(p.status);
+      else if (p.ended) { subs.delete(p.sub); h.onStatus('ended', p.error ? new GdError(p.error) : null); }
+    }
+
+    return {
+      kind: 'tauri',
+      deviceName: () => invoke('gd_device_name'),
+      /** -> [{ id, name, addr, online }] */
+      hosts: () => invoke('gd_hosts'),
+      /** -> { protocol, host: { id, facts }, device, capabilities } */
+      hello: (host) => invoke('gd_hello', { host }),
+      /** -> the method's result. A destructive method first throws code -32004
+          with data.confirm_token: ask, then call again with params.$confirm. */
+      call: (host, method, params = {}) => invoke('gd_call', { host, method, params }),
+      /** onStatus(status, err): 'reconnecting', 'live' or 'ended' (err says why
+          the PC refused to restart it). Resolves to a function that stops it. */
+      async subscribe(host, topic, params, onData, onStatus = () => {}) {
+        const sub = await invoke('gd_subscribe', { host, topic, params: params || {} });
+        const h = { onData, onStatus };
+        subs.set(sub, h);
+        (early.get(sub) || []).forEach((p) => deliver(h, p));
+        early.delete(sub);
+        return () => { if (subs.delete(sub)) invoke('gd_unsubscribe', { sub }).catch(() => {}); };
+      },
+      /** Pairs with the PC showing `code`. onWords(words) shows the four words
+          and resolves to whether they match the PC's. onStatus('approve_on_pc')
+          means the owner must now approve on the PC. -> the new host. */
+      async pair(addr, code, name, { onWords, onStatus = () => {} }) {
+        const offWords = await T.event.listen('gd:pair-words', async ({ payload }) => {
+          let ok = false;
+          try { ok = !!(await onWords(payload.words)); } catch (e) { ok = false; }
+          invoke('gd_pair_confirm', { matches: ok }).catch(() => {});
+        });
+        const offStatus = await T.event.listen('gd:pair-status', ({ payload }) => onStatus(payload.stage));
+        try {
+          return await invoke('gd_pair', { addr, code, name: name || null });
+        } finally { offWords(); offStatus(); }
+      },
+      /** Stops a pairing that's waiting for the words or the answer. */
+      cancelPair: () => invoke('gd_pair_confirm', { matches: false }),
+      forget: (host) => invoke('gd_forget', { host }),
+    };
+  }
+
+  // ------------------------------------------------------------ legacy-http
+  function legacyTransport(fetchImpl) {
+    // app.js tells us where the PC is and what the PIN is (configure()).
+    let cfg = { host: () => '', pin: () => '', port: 8787 };
+    const urlFor = (host) => (host.includes(':') ? `http://${host}` : `http://${host}:${cfg.port}`);
+
+    /** The original API, with the same timeouts, messages and errors app.js
+        always had. `host`/`pin` override the configured ones (pairing probes). */
+    async function request(path, opts = {}) {
+      const { method = 'GET', body, timeout = 6000, host, pin } = opts;
+      const url = urlFor(host || cfg.host()) + path;
+      const ctl = new AbortController();
+      const t = setTimeout(() => ctl.abort(), timeout);
+      try {
+        const headers = { 'X-Deck-Pin': pin != null ? pin : cfg.pin() };
+        if (body !== undefined) headers['Content-Type'] = 'application/json';
+        const r = await fetchImpl(url, { method, headers, body: body !== undefined ? JSON.stringify(body) : undefined, signal: ctl.signal });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) {
+          throw new GdError({ kind: 'rpc', code: r.status === 401 ? CODES.forbidden : CODES.backend, message: j.error || `The PC answered ${r.status}`, status: r.status });
+        }
+        return j;
+      } catch (e) {
+        if (e.name === 'AbortError') throw new GdError({ kind: 'connect', message: "The PC didn't answer in time." });
+        if (e instanceof TypeError) throw new GdError({ kind: 'connect', message: "Can't reach the PC." });
+        throw e;
+      } finally {
+        clearTimeout(t);
+      }
+    }
+
+    // v1 methods the old server can do with the same meaning. Anything else is
+    // 'unsupported' until a page needs it (the full table is in DECK.md §2).
+    const control = (type, value) => request('/control', { method: 'POST', body: { type, value } });
+    const V1 = {
+      'media.play_pause': () => control('media', 'playpause'),
+      'media.next': () => control('media', 'next'),
+      'media.prev': () => control('media', 'prev'),
+      'power.lock': () => control('power', 'lock'),
+      'power.suspend': () => control('power', 'sleep'),
+      'power.reboot': () => control('power', 'restart'),
+      'power.shutdown': () => control('power', 'shutdown'),
+      'power.cancel': () => control('power', 'cancel'),
+    };
+    const unsupported = (what) => new GdError({ kind: 'rpc', code: CODES.unsupported, message: `This PC runs the older GlassDeck server, which can't do ${what}.`, data: { capability: what } });
+
+    return {
+      kind: 'legacy-http',
+      legacy: {
+        configure(c) { cfg = Object.assign({}, cfg, c); },
+        request,
+      },
+      deviceName: async () => 'Tablet',
+      async hosts() {
+        const h = cfg.host();
+        return h ? [{ id: h, name: h, addr: h, online: true }] : [];
+      },
+      async hello() { throw unsupported('session.hello'); },
+      async call(host, method, params = {}) {
+        const f = V1[method];
+        if (!f) throw unsupported(method);
+        return f(params);
+      },
+      async subscribe(host, topic) { throw unsupported(topic); },
+      async pair() { throw unsupported('protocol v1 pairing'); },
+      async cancelPair() {},
+      async forget() { throw unsupported('forgetting a PC here'); },
+    };
+  }
+
+  const T = root.__TAURI__;
+  const GD = root.__TAURI_INTERNALS__ && T && T.core && T.event
+    ? tauriTransport(T)
+    : legacyTransport((...a) => root.fetch(...a));
+  GD.GdError = GdError;
+  GD.CODES = CODES;
+  root.GD = GD;
+  root.GdError = GdError;
+})(typeof window !== 'undefined' ? window : globalThis);

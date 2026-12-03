@@ -11,20 +11,25 @@ There is one `ui/` and two decks:
 
 ## 1. The adapter interface
 
-Today `ui/app.js` calls `api(path, opts)` and polls on timers. It becomes one object, chosen at start-up. That's `tauri` when `window.__TAURI_INTERNALS__` exists, otherwise `legacy-http`:
+`ui/transport.js` sets `window.GD`, chosen at start-up: `tauri` when `window.__TAURI_INTERNALS__` and `window.__TAURI__` exist, otherwise `legacy-http`. `dev/transport.test.mjs` tests both kinds, and CI runs it.
 
 ```js
-// ui/transport.js
-const T = {
-  kind,                                   // 'legacy-http' | 'tauri'
-  hosts(),                                // -> [{ id, name, online }]   (legacy: the one saved PC)
-  hello(host),                            // -> capability document (legacy: built from /hello + /layout)
-  call(host, method, params),             // -> result, or throws GdError { code, message, data }
-  subscribe(host, topic, params, onData), // -> unsubscribe()
-  blobUrl(host, token),                   // -> URL the UI can put in <img>/<audio>   (tauri: asset protocol)
-  upload(host, method, params, file),     // upload_token + PUT            (legacy: POST /sound/upload)
+GD = {
+  kind,                                            // 'legacy-http' | 'tauri'
+  hosts(),                                         // -> [{ id, name, addr, online }]   (legacy: the one saved PC)
+  hello(host),                                     // -> { protocol, host: { id, facts }, device, capabilities }
+  call(host, method, params),                      // -> result, or throws GdError { kind, code, message, data }
+  subscribe(host, topic, params, onData, onStatus), // -> Promise<stop()>. onStatus('reconnecting' | 'live' | 'ended', err)
+  pair(addr, code, name, { onWords, onStatus }),   // onWords(words) -> Promise<bool>; onStatus('approve_on_pc')
+  cancelPair(), forget(host), deviceName(),
+  legacy: { configure({ host, pin, port }), request(path, opts) },  // legacy-http only: the old API, with the PIN
+  CODES, GdError,
 };
 ```
+
+Not built yet: `blobUrl(host, token)` and `upload(host, method, params, file)` (sound files and icons over v1). They arrive with the first page that needs them.
+
+In the deck app, `app.js` calls `deckBoot()` (`ui/deck.js`) instead of `boot()`. `deck.js` holds the deck's own screens: adding a PC (address and code, the four words, approval on the PC), the paired-PC list, and a first Home. That Home shows the PC's capabilities with their notes and live `system.telemetry`. Linux pages use `GD` and `deckCall(method, params, ask)`, which asks before a destructive call and retries it with `$confirm`.
 
 Rules:
 - **Pages only use `T`.** No `fetch`, no PIN and no host address in page code, so the PIN-handling code lives in `legacy-http` alone.
@@ -32,6 +37,8 @@ Rules:
 - **Capabilities drive the UI.** A page or button only appears when `hello()` lists its capability as `available`. `degraded` and `needs_setup` show the capability's `note`. This replaces checks like `S.mac && N.wake`.
 
 ## 2. `legacy-http`: v1 names over the old API
+
+**Built so far:** `app.js`'s `api()` goes through `GD.legacy.request` and behaves as it always did. `GD.call` maps `media.play_pause` / `next` / `prev` and `power.*` to `POST /control`. Any other v1 name throws `unsupported` with a plain reason. The rest of this table is still the plan. It only gets built if a shared page needs it on a Windows PC, which may never happen: Tao's side is frozen.
 
 The UI is written against v1 method and topic names. `legacy-http` translates them for Windows PCs, so new UI code never has two paths.
 

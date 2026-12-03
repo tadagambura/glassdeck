@@ -1,0 +1,33 @@
+/* The Windows deck app's own screens (ui/deck.js). Only used when body has .deck-app. */
+.deck-home { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: none; grid-auto-rows: min-content; align-content: start;
+  overflow-y: auto; scrollbar-width: none; }
+.deck-home::-webkit-scrollbar { display: none; }
+.deck-card { gap: 4px; }
+.deck-wide { grid-column: 1 / -1; }
+.deck-p { color: var(--ink-2); font-size: 14px; line-height: 1.45; margin: 8px 0 0; }
+.deck-app code, .sheet code { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: .92em; padding: 1px 6px; border-radius: 6px;
+  background: var(--raise); border: 1px solid var(--line-2); }
+.deck-kvs, .deck-live { display: flex; flex-direction: column; gap: 8px; margin-top: 14px; }
+.deck-kv { display: flex; justify-content: space-between; gap: 14px; font-size: 13.5px; }
+.deck-kv span { color: var(--ink-3); flex: none; }
+.deck-kv b { font-weight: 600; text-align: right; overflow-wrap: anywhere; }
+.deck-caps { list-style: none; margin: 12px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px 18px; }
+.deck-caps li { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.deck-caps .status { margin: 0; font-size: 11.5px; color: var(--ink-2); }
+.deck-caps b { font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+.deck-plus { width: 20px; height: 20px; display: grid; place-items: center; font-size: 20px; line-height: 1; flex: none; }
+.deck-err { color: var(--red-ink); font-size: 13.5px; margin: 14px 0 0; }
+.deck-words { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin: 8px 0 6px; }
+.deck-words span { padding: 18px 8px; border-radius: 12px; text-align: center; font-family: var(--display); font-size: 24px; font-weight: 700;
+  background: var(--raise); border: 1px solid var(--line-2); overflow-wrap: anywhere; }
+.deck-spin { width: 34px; height: 34px; margin: 18px auto 8px; border-radius: 50%; border: 3px solid var(--line-2); border-top-color: var(--green);
+  animation: deck-spin .9s linear infinite; }
+@keyframes deck-spin { to { transform: rotate(1turn); } }
+.deck-hosts { display: flex; flex-direction: column; gap: 10px; }
+.deck-host { display: grid; grid-template-columns: auto 1fr auto auto; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 12px;
+  background: var(--raise); border: 1px solid var(--line); }
+.deck-host.cur { border-color: rgba(34, 197, 94, .45); }
+.deck-host .status { margin: 0; }
+.deck-host div { display: flex; flex-direction: column; min-width: 0; }
+.deck-host .btn { height: 38px; padding: 0 16px; }
+@media (max-width: 700px) { .deck-home { grid-template-columns: minmax(0, 1fr); } .deck-words { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

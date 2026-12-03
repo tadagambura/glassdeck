@@ -36,6 +36,7 @@ const S = {
   netHist: [],
 };
 const savePrefs = () => store.set('prefs', S.prefs);
+if (GD.legacy) GD.legacy.configure({ host: () => S.host, pin: () => S.pin, port: DEFAULT_PORT });
 
 // ------------------------------------------------------------------ icons
 const SVG = {
@@ -116,25 +117,9 @@ document.addEventListener('error', (e) => {
 }, true);
 
 // -------------------------------------------------------------------- api
-async function api(path, opts = {}) {
-  const { method = 'GET', body, timeout = 6000, host, pin } = opts;
-  const url = host ? (host.includes(':') ? `http://${host}` : `http://${host}:${DEFAULT_PORT}`) + path : base() + path;
-  const ctl = new AbortController();
-  const t = setTimeout(() => ctl.abort(), timeout);
-  try {
-    const headers = { 'X-Deck-Pin': pin != null ? pin : S.pin };
-    if (body !== undefined) headers['Content-Type'] = 'application/json';
-    const r = await fetch(url, { method, headers, body: body !== undefined ? JSON.stringify(body) : undefined, signal: ctl.signal });
-    const j = await r.json().catch(() => ({}));
-    if (!r.ok) { const err = new Error(j.error || `The PC answered ${r.status}`); err.status = r.status; throw err; }
-    return j;
-  } catch (e) {
-    if (e.name === 'AbortError') throw new Error("The PC didn't answer in time.");
-    if (e instanceof TypeError) throw new Error("Can't reach the PC.");
-    throw e;
-  } finally {
-    clearTimeout(t);
-  }
+// The PC's original HTTP API. ui/transport.js (GD.legacy) sends it, with the PIN.
+function api(path, opts = {}) {
+  return GD.legacy.request(path, opts);
 }
 
 // ------------------------------------------------------------- feedback
@@ -1987,4 +1972,6 @@ function boot() {
   poke();
 }
 
-boot();
+// The Windows deck app (deck/app) talks protocol v1 to Linux PCs: ui/deck.js.
+if (GD.kind === 'tauri') deckBoot();
+else boot();
