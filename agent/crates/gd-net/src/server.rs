@@ -299,7 +299,8 @@ impl Server {
         }
         // Read the device fresh on every call, so a revoke or grant applies at once.
         let Some(dev) = self.devices.get(&st.device_id) else {
-            st.reply(id, Err(RpcError::new(gd_core::error::FORBIDDEN, "This deck isn't paired with the PC any more."))).await;
+            st.reply(id, Err(RpcError::new(gd_core::error::FORBIDDEN, "This deck isn't paired with the PC any more.")))
+                .await;
             return false;
         };
         let caller = Caller {
@@ -322,8 +323,10 @@ impl Server {
             }
             "session.ping" => st.reply(id, Ok(json!({ "ts": gd_core::audit::now_rfc3339() }))).await,
             "session.subscribe" => {
-                let r = self.subscribe(st, &caller, params).await;
-                st.reply(id, r).await;
+                // subscribe() replies itself, so the reply always precedes the first event
+                if let Err(e) = self.subscribe(st, &caller, id.clone(), params).await {
+                    st.reply(id, Err(e)).await;
+                }
             }
             "session.unsubscribe" => {
                 let r = match params.get("sub").and_then(Value::as_str).and_then(|s| st.subs.remove(s)) {
@@ -352,7 +355,13 @@ impl Server {
         true
     }
 
-    async fn subscribe(&self, st: &mut SessionState, caller: &Caller, params: Value) -> Result<Value, RpcError> {
+    async fn subscribe(
+        &self,
+        st: &mut SessionState,
+        caller: &Caller,
+        id: Value,
+        params: Value,
+    ) -> Result<(), RpcError> {
         let topic = params
             .get("topic")
             .and_then(Value::as_str)
@@ -369,8 +378,9 @@ impl Server {
         let sub = format!("s{}", st.next_sub);
         st.next_sub += 1;
         st.subs.insert(sub.clone(), sub_cancel.clone());
+        st.reply(id, Ok(json!({ "sub": sub }))).await;
         let tx = st.tx.clone();
-        let (s2, t2) = (sub.clone(), topic);
+        let (s2, t2) = (sub, topic);
         tokio::spawn(async move {
             loop {
                 tokio::select! {
@@ -391,7 +401,7 @@ impl Server {
                 }
             }
         });
-        Ok(json!({ "sub": sub }))
+        Ok(())
     }
 
     // ------------------------------------------------------------- pairing
@@ -446,8 +456,12 @@ impl Server {
         }
 
         let (answer, decision) = tokio::sync::oneshot::channel();
-        let req =
-            PairRequest { name: name.clone(), device_id: device_id.to_string(), words: pairing::words(my_id, device_id), answer };
+        let req = PairRequest {
+            name: name.clone(),
+            device_id: device_id.to_string(),
+            words: pairing::words(my_id, device_id),
+            answer,
+        };
         if owner.send(req).await.is_err() {
             let _ = send_pair(ws, &PairMsg::Fail { reason: "The pairing window on the PC closed.".into() }).await;
             return Outcome::Abandoned;

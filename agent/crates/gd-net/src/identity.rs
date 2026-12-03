@@ -44,8 +44,8 @@ impl Identity {
     /// A new P-256 identity. `name` only labels the certificate.
     pub fn generate(name: &str) -> Result<Self, IdentityError> {
         let key = KeyPair::generate_for(&PKCS_ECDSA_P256_SHA256).map_err(|e| IdentityError::Generate(e.to_string()))?;
-        let mut params =
-            CertificateParams::new(vec!["glassdeck.invalid".to_string()]).map_err(|e| IdentityError::Generate(e.to_string()))?;
+        let mut params = CertificateParams::new(vec!["glassdeck.invalid".to_string()])
+            .map_err(|e| IdentityError::Generate(e.to_string()))?;
         params.distinguished_name.push(rcgen::DnType::CommonName, name);
         let now = time::OffsetDateTime::now_utc();
         params.not_before = now - time::Duration::days(1);

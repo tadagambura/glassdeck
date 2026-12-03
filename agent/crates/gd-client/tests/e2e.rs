@@ -1,0 +1,279 @@
+//! End to end over real TLS on 127.0.0.1: pairing, calls, subscriptions,
+//! refusals, revocation, rate limits.
+#![allow(clippy::unwrap_used)]
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use futures::stream::BoxStream;
+use gd_client::{Client, ClientError, Options, PairedHost, pair};
+use gd_core::error::{CONFIRM_REQUIRED, FORBIDDEN, RATE_LIMITED};
+use gd_core::*;
+use gd_net::{DeviceStore, Identity, Limits, Pairing, Server};
+use serde_json::{Value, json};
+use tokio::net::TcpListener;
+use tokio_util::sync::CancellationToken;
+
+const SCHEMAS: &str = r#"{ "$defs": {
+  "empty": { "$id": "t/empty", "type": "object", "additionalProperties": false },
+  "msg":   { "$id": "t/msg", "type": "object", "required": ["text"], "properties": { "text": { "type": "string", "maxLength": 100 } }, "additionalProperties": false },
+  "any":   { "$id": "t/any" },
+  "tick":  { "$id": "t/tick", "type": "object", "required": ["n"], "properties": { "n": { "type": "integer" } } }
+} }"#;
+
+static METHODS: &[MethodSpec] = &[
+    MethodSpec {
+        name: "echo",
+        scope: "monitor.read",
+        risk: Risk::Read,
+        params_schema: "t/msg",
+        result_schema: "t/any",
+    },
+    MethodSpec {
+        name: "shutdown",
+        scope: "power.shutdown",
+        risk: Risk::Destructive,
+        params_schema: "t/empty",
+        result_schema: "t/any",
+    },
+];
+static TOPICS: &[TopicSpec] =
+    &[TopicSpec { name: "tick", scope: "monitor.read", schema: "t/tick", min_interval_ms: 10 }];
+
+struct Demo;
+
+#[async_trait]
+impl Module for Demo {
+    fn id(&self) -> &'static str {
+        "demo"
+    }
+    async fn probe(&self, _host: &Host) -> Vec<Capability> {
+        vec![Capability::available("demo.echo", 1, &["echo"])]
+    }
+    fn methods(&self) -> &'static [MethodSpec] {
+        METHODS
+    }
+    fn topics(&self) -> &'static [TopicSpec] {
+        TOPICS
+    }
+    async fn call(&self, _ctx: &CallCtx, method: &str, params: Value) -> Result<Value, RpcError> {
+        Ok(match method {
+            "echo" => json!({ "text": params["text"] }),
+            _ => json!({ "done": true }),
+        })
+    }
+    async fn subscribe(&self, _ctx: &CallCtx, _topic: &str, _p: Value) -> Result<BoxStream<'static, Value>, RpcError> {
+        Ok(Box::pin(futures::stream::iter((1..=3).map(|n| json!({ "n": n })))))
+    }
+}
+
+struct Rig {
+    addr: String,
+    server: Arc<Server>,
+    devices: Arc<DeviceStore>,
+    pairing: Arc<Pairing>,
+    _dir: tempfile::TempDir,
+    _stop: tokio_util::sync::DropGuard,
+}
+
+async fn rig(limits: Limits) -> Rig {
+    let dir = tempfile::tempdir().unwrap();
+    let mut schemas = SchemaStore::new();
+    schemas.add_bundle(&serde_json::from_str(SCHEMAS).unwrap()).unwrap();
+    let mut router = Router::new(schemas, AuditLog::new(dir.path().join("audit.jsonl")));
+    router.register(Arc::new(Demo)).unwrap();
+    let host = Host::without_buses(
+        HostFacts {
+            os: "linux".into(),
+            os_version: None,
+            hostname: "test-host".into(),
+            desktop: DesktopFacts { kind: "none".into(), version: None, server: "none".into() },
+        },
+        Value::Null,
+    );
+    let devices = Arc::new(DeviceStore::in_memory());
+    let pairing = Arc::new(Pairing::new());
+    let server = Server::new(
+        Identity::generate("host").unwrap(),
+        Arc::new(host),
+        Arc::new(router),
+        devices.clone(),
+        pairing.clone(),
+        limits,
+    )
+    .unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    let stop = CancellationToken::new();
+    tokio::spawn(server.clone().serve(listener, stop.clone()));
+    Rig { addr, server, devices, pairing, _dir: dir, _stop: stop.drop_guard() }
+}
+
+/// Opens a pairing window and approves the first request if its words match `expect`.
+fn approve_next(rig: &Rig, approve: bool) -> (String, tokio::task::JoinHandle<Option<[String; 4]>>) {
+    let mut w = rig.pairing.open(Duration::from_secs(60));
+    let code = w.code.clone();
+    let h = tokio::spawn(async move {
+        let req = w.requests.recv().await?;
+        let words = req.words.clone();
+        let _ = req.answer.send(approve);
+        // keep the window's receiver alive until the deck has its answer
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        Some(words)
+    });
+    (code, h)
+}
+
+async fn paired(rig: &Rig) -> (Identity, PairedHost) {
+    let deck = Identity::generate("deck").unwrap();
+    let (code, owner) = approve_next(rig, true);
+    let mut seen = None;
+    let host = pair(&rig.addr, &code, "EliteBook", &deck, |w| {
+        seen = Some(w.clone());
+        true
+    })
+    .await
+    .unwrap();
+    assert_eq!(owner.await.unwrap().unwrap(), seen.unwrap(), "both screens show the same words");
+    (deck, host)
+}
+
+#[tokio::test]
+async fn pair_then_call_and_subscribe() {
+    let rig = rig(Limits::default()).await;
+    let (deck, host) = paired(&rig).await;
+    assert_eq!(host.id, rig.server.host_id());
+    assert_eq!(host.name, "test-host");
+    let dev = rig.devices.get(deck.id()).unwrap();
+    assert_eq!(dev.name, "EliteBook");
+    assert!(dev.scopes.contains("monitor.read") && !dev.scopes.contains("power.shutdown"));
+    assert!(!rig.pairing.is_open(), "a successful pairing closes the window");
+
+    let c = Client::connect(&host, &deck, Options::default()).await.unwrap();
+    let hello = c.hello().await.unwrap();
+    assert_eq!(hello["host"]["id"], host.id.as_str());
+    assert_eq!(hello["capabilities"][0]["id"], "demo.echo");
+    assert_eq!(hello["device"]["name"], "EliteBook");
+
+    assert_eq!(c.call("demo.echo", json!({ "text": "hi" })).await.unwrap(), json!({ "text": "hi" }));
+
+    let mut sub = c.subscribe("demo.tick", json!({})).await.unwrap();
+    for n in 1..=3 {
+        assert_eq!(sub.events.recv().await.unwrap(), json!({ "n": n }));
+    }
+    assert!(sub.events.recv().await.is_none(), "the stream ended");
+}
+
+#[tokio::test]
+async fn scopes_and_confirmation_over_the_network() {
+    let rig = rig(Limits::default()).await;
+    let (deck, host) = paired(&rig).await;
+    let c = Client::connect(&host, &deck, Options::default()).await.unwrap();
+
+    let e = c.call("demo.shutdown", json!({})).await.unwrap_err();
+    assert!(matches!(e, ClientError::Rpc(ref r) if r.code == FORBIDDEN), "{e:?}");
+
+    rig.devices.grant(deck.id(), &["power.shutdown".into()]).unwrap();
+    let ClientError::Rpc(e) = c.call("demo.shutdown", json!({})).await.unwrap_err() else { panic!() };
+    assert_eq!(e.code, CONFIRM_REQUIRED);
+    let token = e.data.unwrap()["confirm_token"].as_str().unwrap().to_string();
+    assert_eq!(c.call("demo.shutdown", json!({ "$confirm": token })).await.unwrap(), json!({ "done": true }));
+}
+
+#[tokio::test]
+async fn wrong_codes_close_the_window() {
+    let rig = rig(Limits::default()).await;
+    let (code, _owner) = approve_next(&rig, true);
+    let wrong = if code == "000000" { "111111" } else { "000000" };
+    let deck = Identity::generate("deck").unwrap();
+    for _ in 0..3 {
+        let e = pair(&rig.addr, wrong, "x", &deck, |_| true).await.unwrap_err();
+        assert!(e.to_string().contains("Wrong code"), "{e}");
+    }
+    let e = pair(&rig.addr, &code, "x", &deck, |_| true).await.unwrap_err();
+    assert!(matches!(e, ClientError::Refused(ref m) if m.contains("No pairing window")), "{e:?}");
+    assert!(rig.devices.list().is_empty());
+}
+
+#[tokio::test]
+async fn the_owner_can_say_no() {
+    let rig = rig(Limits::default()).await;
+    let (code, _owner) = approve_next(&rig, false);
+    let deck = Identity::generate("deck").unwrap();
+    let e = pair(&rig.addr, &code, "x", &deck, |_| true).await.unwrap_err();
+    assert!(e.to_string().contains("Not approved"), "{e}");
+    assert!(rig.devices.list().is_empty());
+}
+
+#[tokio::test]
+async fn no_window_no_pairing() {
+    let rig = rig(Limits::default()).await;
+    let deck = Identity::generate("deck").unwrap();
+    let e = pair(&rig.addr, "123456", "x", &deck, |_| true).await.unwrap_err();
+    assert!(matches!(e, ClientError::Refused(_)), "{e:?}");
+}
+
+#[tokio::test]
+async fn unpaired_decks_and_impostor_hosts_are_refused() {
+    let first = rig(Limits::default()).await;
+    let (_deck, host) = paired(&first).await;
+
+    // a deck the host doesn't know
+    let stranger = Identity::generate("stranger").unwrap();
+    let e = Client::connect(&host, &stranger, Options::default()).await.err().unwrap();
+    assert!(matches!(e, ClientError::Refused(ref m) if m.contains("isn't paired")), "{e:?}");
+
+    // the right deck, but the host isn't the one it pinned
+    let other = rig(Limits::default()).await;
+    let fake = PairedHost { id: host.id.clone(), name: host.name.clone(), addr: other.addr.clone() };
+    let e = Client::connect(&fake, &_deck, Options::default()).await.err().unwrap();
+    assert!(matches!(e, ClientError::Connect(ref m) if m.contains("not the paired PC")), "{e:?}");
+}
+
+#[tokio::test]
+async fn revoking_ends_the_session() {
+    let rig = rig(Limits::default()).await;
+    let (deck, host) = paired(&rig).await;
+    let c = Client::connect(&host, &deck, Options::default()).await.unwrap();
+    c.hello().await.unwrap();
+    rig.devices.revoke(deck.id()).unwrap();
+    rig.server.disconnect_device(deck.id());
+    tokio::time::timeout(Duration::from_secs(2), c.closed().cancelled()).await.unwrap();
+    assert!(Client::connect(&host, &deck, Options::default()).await.is_err());
+}
+
+#[tokio::test]
+async fn quiet_sessions_close_and_pings_keep_them_open() {
+    let limits = Limits { idle_timeout: Duration::from_millis(400), ..Limits::default() };
+    let rig = rig(limits).await;
+    let (deck, host) = paired(&rig).await;
+
+    let pinging =
+        Client::connect(&host, &deck, Options { ping_every: Duration::from_millis(100), ..Options::default() })
+            .await
+            .unwrap();
+    let silent = Client::connect(&host, &deck, Options { ping_every: Duration::from_secs(60), ..Options::default() })
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(2), silent.closed().cancelled()).await.unwrap();
+    assert!(!pinging.closed().is_cancelled());
+    pinging.hello().await.unwrap();
+}
+
+#[tokio::test]
+async fn bursts_are_rate_limited() {
+    let limits = Limits { rate_burst: 5.0, rate_per_sec: 1.0, ..Limits::default() };
+    let rig = rig(limits).await;
+    let (deck, host) = paired(&rig).await;
+    let c = Client::connect(&host, &deck, Options { ping_every: Duration::from_secs(60), ..Options::default() })
+        .await
+        .unwrap();
+    let mut limited = 0;
+    for _ in 0..10 {
+        if let Err(ClientError::Rpc(e)) = c.call("demo.echo", json!({ "text": "x" })).await {
+            assert_eq!(e.code, RATE_LIMITED);
+            limited += 1;
+        }
+    }
+    assert!(limited >= 4, "{limited}");
+}

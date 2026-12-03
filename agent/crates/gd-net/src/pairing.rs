@@ -161,7 +161,13 @@ impl Pairing {
         let code = new_code();
         let (tx, rx) = mpsc::channel(1);
         let mut g = self.open.lock().unwrap_or_else(|e| e.into_inner());
-        *g = Some(Open { code: code.clone(), until: Instant::now() + ttl, attempts_left: MAX_ATTEMPTS, busy: false, to_owner: tx });
+        *g = Some(Open {
+            code: code.clone(),
+            until: Instant::now() + ttl,
+            attempts_left: MAX_ATTEMPTS,
+            busy: false,
+            to_owner: tx,
+        });
         PairWindow { code, expires_in: ttl, requests: rx }
     }
 

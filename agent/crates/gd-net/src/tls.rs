@@ -17,10 +17,15 @@ use rustls_pki_types::{CertificateDer, ServerName, UnixTime};
 
 use crate::identity::{Identity, spki_id};
 
+// ring rather than aws-lc-rs: it builds on Windows without CMake/NASM, which
+// the EliteBook deck needs. rustls deprecates it only for lacking post-quantum
+// key exchange; revisit when the deck toolchain can take aws-lc-rs.
+#[allow(deprecated)]
 pub fn provider() -> Arc<CryptoProvider> {
     Arc::new(rustls::crypto::ring::default_provider())
 }
 
+#[allow(deprecated)]
 fn algorithms() -> WebPkiSupportedAlgorithms {
     rustls::crypto::ring::default_provider().signature_verification_algorithms
 }

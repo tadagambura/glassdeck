@@ -36,7 +36,8 @@ pub fn now() -> i64 {
 pub fn valid_scope(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= 64
-        && s.split('.').all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_'))
+        && s.split('.')
+            .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_'))
 }
 
 pub struct DeviceStore {
@@ -62,7 +63,8 @@ impl DeviceStore {
     /// Opens the store at `path`, creating an empty one if it doesn't exist.
     pub fn open(path: PathBuf) -> Result<Self, StoreError> {
         let file = if path.exists() {
-            let text = std::fs::read_to_string(&path).map_err(|e| StoreError::Read(path.display().to_string(), e.to_string()))?;
+            let text = std::fs::read_to_string(&path)
+                .map_err(|e| StoreError::Read(path.display().to_string(), e.to_string()))?;
             serde_json::from_str(&text).map_err(|e| StoreError::Read(path.display().to_string(), e.to_string()))?
         } else {
             File { version: 1, devices: BTreeMap::new() }

@@ -484,6 +484,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "gd-client"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "futures",
+ "gd-core",
+ "gd-net",
+ "rustls",
+ "rustls-pki-types",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "tokio-rustls",
+ "tokio-tungstenite",
+ "tokio-util",
+ "tracing",
+]
+
+[[package]]
 name = "gd-core"
 version = "0.1.0"
 dependencies = [

@@ -1,0 +1,382 @@
+//! The deck's side of GlassDeck protocol v1 (docs/PROTOCOL.md §2, §4, §5).
+//!
+//! [`pair`] runs the one-time-code pairing and returns the host's pinned id.
+//! [`Client::connect`] then opens a mutual-TLS WebSocket that only that host
+//! can answer, and offers [`Client::call`] and [`Client::subscribe`].
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use futures::{SinkExt, StreamExt};
+use gd_core::RpcError;
+use gd_net::Identity;
+use gd_net::pairing::{self, PairMsg};
+use gd_net::tls::{PinnedServerKey, client_config};
+use rustls_pki_types::ServerName;
+use serde_json::{Value, json};
+use tokio::net::TcpStream;
+use tokio::sync::{mpsc, oneshot};
+use tokio_rustls::TlsConnector;
+use tokio_rustls::client::TlsStream;
+use tokio_tungstenite::WebSocketStream;
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+use tokio_tungstenite::tungstenite::http::HeaderValue;
+use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
+use tokio_tungstenite::tungstenite::{self, Message};
+use tokio_util::sync::CancellationToken;
+
+pub use gd_net::server::SUBPROTOCOL;
+
+type Ws = WebSocketStream<TlsStream<TcpStream>>;
+
+#[derive(Debug, thiserror::Error)]
+pub enum ClientError {
+    /// The PC answered with an error.
+    #[error("{0}")]
+    Rpc(#[from] RpcError),
+    /// Couldn't reach the PC, or it isn't the pinned one.
+    #[error("{0}")]
+    Connect(String),
+    /// The PC refused the connection (not paired, no pairing window, …).
+    #[error("{0}")]
+    Refused(String),
+    /// Pairing failed (wrong code, not approved, …).
+    #[error("{0}")]
+    Pairing(String),
+    #[error("The connection to the PC closed.")]
+    Closed,
+}
+
+/// A host after pairing: what the deck must remember.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct PairedHost {
+    pub id: String,
+    pub name: String,
+    pub addr: String,
+}
+
+const MAX_MESSAGE: usize = 64 * 1024;
+
+async fn open(
+    addr: &str,
+    path: &str,
+    proto: &str,
+    identity: &Identity,
+    verifier: Arc<PinnedServerKey>,
+) -> Result<Ws, ClientError> {
+    let cfg = client_config(identity, verifier).map_err(|e| ClientError::Connect(e.to_string()))?;
+    let tcp = tokio::time::timeout(Duration::from_secs(8), TcpStream::connect(addr))
+        .await
+        .map_err(|_| ClientError::Connect(format!("No answer from {addr}.")))?
+        .map_err(|e| ClientError::Connect(format!("Can't reach {addr}: {e}")))?;
+    let _ = tcp.set_nodelay(true);
+    let name = ServerName::try_from("glassdeck.invalid").map_err(|e| ClientError::Connect(e.to_string()))?;
+    let tls = TlsConnector::from(cfg)
+        .connect(name, tcp)
+        .await
+        .map_err(|e| ClientError::Connect(format!("Secure connection to {addr} failed: {e}")))?;
+    let mut req =
+        format!("wss://{addr}{path}").into_client_request().map_err(|e| ClientError::Connect(e.to_string()))?;
+    req.headers_mut().insert(
+        "sec-websocket-protocol",
+        HeaderValue::from_str(proto).map_err(|e| ClientError::Connect(e.to_string()))?,
+    );
+    let wcfg = WebSocketConfig::default().max_message_size(Some(MAX_MESSAGE)).max_frame_size(Some(MAX_MESSAGE));
+    match tokio_tungstenite::client_async_with_config(req, tls, Some(wcfg)).await {
+        Ok((ws, _)) => Ok(ws),
+        Err(tungstenite::Error::Http(resp)) => {
+            let body = resp.body().as_ref().map(|b| String::from_utf8_lossy(b).to_string()).unwrap_or_default();
+            Err(ClientError::Refused(if body.is_empty() {
+                format!("The PC refused ({}).", resp.status())
+            } else {
+                body
+            }))
+        }
+        Err(e) => Err(ClientError::Connect(e.to_string())),
+    }
+}
+
+async fn send(ws: &mut Ws, m: &PairMsg) -> Result<(), ClientError> {
+    let t = serde_json::to_string(m).map_err(|e| ClientError::Pairing(e.to_string()))?;
+    ws.send(Message::Text(t.into())).await.map_err(|_| ClientError::Closed)
+}
+
+async fn recv(ws: &mut Ws, wait: Duration) -> Result<PairMsg, ClientError> {
+    loop {
+        match tokio::time::timeout(wait, ws.next()).await {
+            Ok(Some(Ok(Message::Text(t)))) => {
+                let m: PairMsg = serde_json::from_str(t.as_str())
+                    .map_err(|_| ClientError::Pairing("Bad reply from the PC.".into()))?;
+                if let PairMsg::Fail { reason } = m {
+                    return Err(ClientError::Pairing(reason));
+                }
+                return Ok(m);
+            }
+            Ok(Some(Ok(Message::Ping(_) | Message::Pong(_)))) => continue,
+            Ok(_) => return Err(ClientError::Closed),
+            Err(_) => return Err(ClientError::Pairing("The PC stopped answering.".into())),
+        }
+    }
+}
+
+/// Pairs with the host at `addr` ("ip:port") using the code it shows.
+///
+/// `confirm_words` gets the four words; show them and return whether the
+/// person says they match the PC's. The host's owner must also approve on the
+/// PC, so this can wait up to two minutes after the words appear.
+pub async fn pair(
+    addr: &str,
+    code: &str,
+    device_name: &str,
+    identity: &Identity,
+    confirm_words: impl FnOnce(&[String; 4]) -> bool,
+) -> Result<PairedHost, ClientError> {
+    let code = code.trim();
+    if code.len() != 6 || !code.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(ClientError::Pairing("The code is 6 digits.".into()));
+    }
+    let verifier = PinnedServerKey::unpinned();
+    let mut ws = open(addr, "/v1/pair", pairing::SUBPROTOCOL, identity, verifier.clone()).await?;
+    let host_id = verifier.seen().ok_or_else(|| ClientError::Connect("No server key seen.".into()))?;
+    let step = Duration::from_secs(30);
+
+    let (state, msg_a) = pairing::deck_start(code);
+    send(&mut ws, &PairMsg::Start { name: device_name.to_string(), spake: pairing::encode(&msg_a) }).await?;
+    let PairMsg::Spake { spake } = recv(&mut ws, step).await? else {
+        return Err(ClientError::Pairing("Unexpected reply from the PC.".into()));
+    };
+    let msg_b = pairing::decode(&spake).ok_or_else(|| ClientError::Pairing("Bad reply from the PC.".into()))?;
+    let key = state.finish(&msg_b).map_err(|_| ClientError::Pairing("Bad reply from the PC.".into()))?;
+    send(&mut ws, &PairMsg::Confirm { mac: pairing::proof(&key, b"deck", identity.id(), &host_id) }).await?;
+    let PairMsg::Confirm { mac } = recv(&mut ws, step).await? else {
+        return Err(ClientError::Pairing("Unexpected reply from the PC.".into()));
+    };
+    if !pairing::check_proof(&key, b"host", &host_id, identity.id(), &mac) {
+        return Err(ClientError::Pairing("The PC couldn't prove it knows the code. Pairing stopped.".into()));
+    }
+    if !confirm_words(&pairing::words(&host_id, identity.id())) {
+        let _ = send(&mut ws, &PairMsg::Fail { reason: "The words didn't match on the deck.".into() }).await;
+        return Err(ClientError::Pairing("Stopped: the words didn't match.".into()));
+    }
+    let PairMsg::Done { host_id: said, host_name } = recv(&mut ws, Duration::from_secs(150)).await? else {
+        return Err(ClientError::Pairing("Unexpected reply from the PC.".into()));
+    };
+    if said != host_id {
+        return Err(ClientError::Pairing("The PC's key changed during pairing. Stopped.".into()));
+    }
+    let _ = ws.close(None).await;
+    Ok(PairedHost { id: host_id, name: host_name, addr: addr.to_string() })
+}
+
+#[derive(Debug, Clone)]
+pub struct Options {
+    /// How often to ping. The host closes sessions that are quiet for 15 s.
+    pub ping_every: Duration,
+    pub call_timeout: Duration,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self { ping_every: Duration::from_secs(5), call_timeout: Duration::from_secs(35) }
+    }
+}
+
+type Pending = HashMap<u64, (oneshot::Sender<Result<Value, RpcError>>, Option<mpsc::Sender<Value>>)>;
+
+/// A live session with one paired host.
+pub struct Client {
+    tx: mpsc::Sender<Message>,
+    pending: Arc<Mutex<Pending>>,
+    subs: Arc<Mutex<HashMap<String, mpsc::Sender<Value>>>>,
+    next_id: AtomicU64,
+    closed: CancellationToken,
+    opts: Options,
+}
+
+/// Events from one subscription. `None` from `next()` means it ended.
+pub struct Subscription {
+    pub id: String,
+    pub events: mpsc::Receiver<Value>,
+}
+
+impl Client {
+    /// Connects to `host` and refuses anything but its pinned key.
+    pub async fn connect(host: &PairedHost, identity: &Identity, opts: Options) -> Result<Arc<Self>, ClientError> {
+        let ws = open(&host.addr, "/v1/ws", SUBPROTOCOL, identity, PinnedServerKey::pinned(&host.id)).await?;
+        let (mut sink, mut stream) = ws.split();
+        let (tx, mut rx) = mpsc::channel::<Message>(256);
+        let closed = CancellationToken::new();
+        let client = Arc::new(Self {
+            tx,
+            pending: Arc::new(Mutex::new(HashMap::new())),
+            subs: Arc::new(Mutex::new(HashMap::new())),
+            next_id: AtomicU64::new(1),
+            closed: closed.clone(),
+            opts,
+        });
+
+        let c1 = closed.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::select! {
+                    _ = c1.cancelled() => break,
+                    m = rx.recv() => match m {
+                        Some(m) => if sink.send(m).await.is_err() { break },
+                        None => break,
+                    }
+                }
+            }
+            let _ = sink.close().await;
+            c1.cancel();
+        });
+
+        let (pending, subs, c2) = (client.pending.clone(), client.subs.clone(), closed.clone());
+        tokio::spawn(async move {
+            while let Some(Ok(m)) = tokio::select! { m = stream.next() => m, _ = c2.cancelled() => None } {
+                match m {
+                    Message::Text(t) => dispatch(t.as_str(), &pending, &subs).await,
+                    Message::Close(_) => break,
+                    _ => {}
+                }
+            }
+            c2.cancel();
+            // fail every waiting call; end every subscription
+            if let Ok(mut p) = pending.lock() {
+                for (_, (tx, _)) in p.drain() {
+                    let _ = tx.send(Err(RpcError::backend("The connection to the PC closed.")));
+                }
+            }
+            if let Ok(mut s) = subs.lock() {
+                s.clear();
+            }
+        });
+
+        let weak = Arc::downgrade(&client);
+        let every = client.opts.ping_every;
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(every).await;
+                let Some(c) = weak.upgrade() else { break };
+                if c.closed.is_cancelled() {
+                    break;
+                }
+                let _ = c.call("session.ping", json!({})).await;
+            }
+        });
+        Ok(client)
+    }
+
+    /// Fires when the session ends (the PC closed it, the network dropped, or [`Client::close`]).
+    pub fn closed(&self) -> CancellationToken {
+        self.closed.clone()
+    }
+
+    pub fn close(&self) {
+        self.closed.cancel();
+    }
+
+    async fn request(
+        &self,
+        method: &str,
+        params: Value,
+        sub: Option<mpsc::Sender<Value>>,
+    ) -> Result<Value, ClientError> {
+        if self.closed.is_cancelled() {
+            return Err(ClientError::Closed);
+        }
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        let (tx, rx) = oneshot::channel();
+        if let Ok(mut p) = self.pending.lock() {
+            p.insert(id, (tx, sub));
+        }
+        let msg = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params });
+        if self.tx.send(Message::Text(msg.to_string().into())).await.is_err() {
+            return Err(ClientError::Closed);
+        }
+        let r = tokio::time::timeout(self.opts.call_timeout, rx).await;
+        if let Ok(mut p) = self.pending.lock() {
+            p.remove(&id);
+        }
+        match r {
+            Ok(Ok(r)) => r.map_err(ClientError::Rpc),
+            Ok(Err(_)) => Err(ClientError::Closed),
+            Err(_) => Err(ClientError::Connect("The PC didn't answer in time.".into())),
+        }
+    }
+
+    /// Calls a method. Destructive methods first fail with `confirm_required`;
+    /// ask the person, then call again with `"$confirm": <token>` in params.
+    pub async fn call(&self, method: &str, params: Value) -> Result<Value, ClientError> {
+        self.request(method, params, None).await
+    }
+
+    pub async fn hello(&self) -> Result<Value, ClientError> {
+        self.call("session.hello", json!({})).await
+    }
+
+    pub async fn subscribe(&self, topic: &str, params: Value) -> Result<Subscription, ClientError> {
+        let (tx, rx) = mpsc::channel(64);
+        let r = self.request("session.subscribe", json!({ "topic": topic, "params": params }), Some(tx)).await?;
+        let id = r.get("sub").and_then(Value::as_str).unwrap_or_default().to_string();
+        Ok(Subscription { id, events: rx })
+    }
+
+    pub async fn unsubscribe(&self, sub: &str) -> Result<(), ClientError> {
+        if let Ok(mut s) = self.subs.lock() {
+            s.remove(sub);
+        }
+        self.call("session.unsubscribe", json!({ "sub": sub })).await.map(|_| ())
+    }
+}
+
+async fn dispatch(text: &str, pending: &Mutex<Pending>, subs: &Mutex<HashMap<String, mpsc::Sender<Value>>>) {
+    let Ok(v) = serde_json::from_str::<Value>(text) else { return };
+    if v.get("method").and_then(Value::as_str) == Some("event") {
+        let p = &v["params"];
+        let Some(sub) = p.get("sub").and_then(Value::as_str) else { return };
+        let target = subs.lock().ok().and_then(|s| s.get(sub).cloned());
+        if let Some(tx) = target {
+            if p.get("ended").and_then(Value::as_bool) == Some(true) {
+                if let Ok(mut s) = subs.lock() {
+                    s.remove(sub);
+                }
+            } else {
+                // a slow reader loses events rather than stalling the session
+                let _ = tx.try_send(p.get("data").cloned().unwrap_or(Value::Null));
+            }
+        }
+        return;
+    }
+    let Some(id) = v.get("id").and_then(Value::as_u64) else { return };
+    let entry = pending.lock().ok().and_then(|mut p| p.remove(&id));
+    let Some((tx, sub)) = entry else { return };
+    let r = if let Some(err) = v.get("error") {
+        Err(serde_json::from_value::<RpcErrorWire>(err.clone())
+            .map(|e| {
+                let mut r = RpcError::new(e.code, e.message);
+                r.data = e.data;
+                r
+            })
+            .unwrap_or_else(|_| RpcError::backend("Bad error from the PC.")))
+    } else {
+        let result = v.get("result").cloned().unwrap_or(Value::Null);
+        // register the subscription before resolving, so no event is missed
+        if let (Some(stx), Some(sid)) = (sub, result.get("sub").and_then(Value::as_str))
+            && let Ok(mut s) = subs.lock()
+        {
+            s.insert(sid.to_string(), stx);
+        }
+        Ok(result)
+    };
+    let _ = tx.send(r);
+}
+
+#[derive(serde::Deserialize)]
+struct RpcErrorWire {
+    code: i32,
+    message: String,
+    #[serde(default)]
+    data: Option<Value>,
+}
