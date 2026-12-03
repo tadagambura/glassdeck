@@ -27,7 +27,7 @@ use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::{self, Message};
 use tokio_util::sync::CancellationToken;
 
-pub use gd_net::server::SUBPROTOCOL;
+pub use gd_net::server::{STREAM_SUBPROTOCOL, SUBPROTOCOL};
 
 type Ws = WebSocketStream<TlsStream<TcpStream>>;
 
@@ -204,6 +204,19 @@ pub struct Client {
     opts: Options,
     host: PairedHost,
     identity: Identity,
+}
+
+/// An open stream: binary messages from the PC, text messages to it.
+pub struct Stream {
+    pub messages: mpsc::Receiver<Vec<u8>>,
+    pub input: mpsc::Sender<String>,
+    pub closed: CancellationToken,
+}
+
+impl Stream {
+    pub fn close(&self) {
+        self.closed.cancel();
+    }
 }
 
 /// Events from one subscription. `None` from `next()` means it ended.
@@ -397,6 +410,49 @@ impl Client {
             return Err(ClientError::Refused(String::from_utf8_lossy(&body).into_owned()));
         }
         Ok((mime, body))
+    }
+
+    /// Opens a stream a method returned (`/v1/stream/<token>`, docs/DISPLAY.md §2).
+    pub async fn open_stream(&self, path: &str) -> Result<Stream, ClientError> {
+        if !path.starts_with("/v1/stream/") || path.contains(['\r', '\n', ' ']) {
+            return Err(ClientError::Connect("Not a stream link.".into()));
+        }
+        let ws =
+            open(&self.host.addr, path, STREAM_SUBPROTOCOL, &self.identity, PinnedServerKey::pinned(&self.host.id))
+                .await?;
+        let (mut sink, mut source) = ws.split();
+        let (msg_tx, msg_rx) = mpsc::channel::<Vec<u8>>(8);
+        let (in_tx, mut in_rx) = mpsc::channel::<String>(64);
+        let closed = CancellationToken::new();
+        let c = closed.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::select! {
+                    _ = c.cancelled() => break,
+                    m = in_rx.recv() => match m {
+                        Some(t) => if sink.send(Message::Text(t.into())).await.is_err() { break },
+                        None => break,
+                    }
+                }
+            }
+            let _ = sink.close().await;
+            c.cancel();
+        });
+        let c = closed.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::select! {
+                    _ = c.cancelled() => break,
+                    m = source.next() => match m {
+                        Some(Ok(Message::Binary(b))) => if msg_tx.send(b.to_vec()).await.is_err() { break },
+                        Some(Ok(Message::Close(_))) | Some(Err(_)) | None => break,
+                        Some(Ok(_)) => {}
+                    }
+                }
+            }
+            c.cancel();
+        });
+        Ok(Stream { messages: msg_rx, input: in_tx, closed })
     }
 
     /// Uploads `data` to a path a method gave for it.

@@ -37,6 +37,7 @@ fn module(fake: Arc<Fake>) -> AppsModule {
             data_dirs: vec![fixtures().join("home"), fixtures().join("system")],
             desktops: vec!["ubuntu".into(), "GNOME".into()],
             proc_dir: fixtures().join("proc"),
+            icon_theme: Some("Mytheme".into()),
         },
         fake,
     )
@@ -70,7 +71,11 @@ async fn list_follows_the_xdg_rules() {
     let v = m.call(&ctx(), "list", json!({})).await.unwrap();
     store().check(&schema_id("ListResult"), &v).unwrap();
     let ids: Vec<&str> = v["apps"].as_array().unwrap().iter().map(|a| a["id"].as_str().unwrap()).collect();
-    assert_eq!(ids, vec!["org.gnome.Nautilus.desktop", "firefox_firefox.desktop", "vendor-tool.desktop"], "by name");
+    assert_eq!(
+        ids,
+        vec!["org.gnome.Nautilus.desktop", "firefox_firefox.desktop", "gone-icon.desktop", "vendor-tool.desktop"],
+        "by name"
+    );
 
     let files = &v["apps"][0];
     assert_eq!(files["name"], "Files (mine)", "the user's copy hides the system one");
@@ -80,7 +85,7 @@ async fn list_follows_the_xdg_rules() {
     let ff = &v["apps"][1];
     assert_eq!(ff["name"], "Firefox", "unlocalized name, not an action's");
     assert_eq!(ff["running"], true, "snap.firefox.firefox-<uuid>.scope");
-    assert_eq!(v["apps"][2]["running"], false);
+    assert_eq!(v["apps"][3]["running"], false);
 }
 
 #[tokio::test]
@@ -108,14 +113,47 @@ async fn launch_failure_names_the_app() {
     assert!(e.message.starts_with("Firefox didn't start"), "{}", e.message);
 }
 
+/// Asks for an icon and fetches it the way the agent's blob endpoint does.
+async fn icon(m: &AppsModule, id: &str, size: u32) -> Result<(String, Vec<u8>), RpcError> {
+    let blobs = Arc::new(gd_core::blob::MemoryBlobs::new());
+    let c = CallCtx::for_test_with_blobs(blobs.clone());
+    let v = m.call(&c, "icon_token", json!({"id": id, "size": size})).await?;
+    store().check(&schema_id("IconTokenResult"), &v).unwrap();
+    let token = v["path"].as_str().unwrap().strip_prefix(gd_core::blob::PATH_PREFIX).unwrap();
+    match blobs.take(token, &c.device).unwrap() {
+        gd_core::blob::Pending::Offer { mime, data } => Ok((mime, data)),
+        _ => panic!("expected a download"),
+    }
+}
+
 #[tokio::test]
-async fn icons_wait_for_the_blob_store() {
+async fn icons_come_from_the_theme_chain() {
     let m = module(Arc::new(Fake::default()));
     let caps = m.probe(&host()).await;
-    assert_eq!(caps.iter().find(|c| c.id == "apps.launch").unwrap().status, CapStatus::Available);
-    assert_eq!(caps.iter().find(|c| c.id == "apps.icons").unwrap().status, CapStatus::Unsupported);
-    let e = m.call(&ctx(), "icon_token", json!({"id": "firefox_firefox.desktop"})).await.unwrap_err();
+    assert_eq!(caps.iter().find(|c| c.id == "apps.icons").unwrap().status, CapStatus::Available);
+
+    // the desktop's theme first
+    assert_eq!(
+        icon(&m, "org.gnome.Nautilus.desktop", 48).await.unwrap(),
+        ("image/png".into(), b"\x89PNG theme-48".to_vec())
+    );
+    // then hicolor: the smallest PNG at least as big as asked, else the SVG
+    assert_eq!(icon(&m, "vendor-tool.desktop", 32).await.unwrap().1, b"\x89PNG hicolor-48".to_vec());
+    assert_eq!(icon(&m, "vendor-tool.desktop", 200).await.unwrap().1, b"\x89PNG hicolor-256".to_vec());
+    assert_eq!(icon(&m, "vendor-tool.desktop", 512).await.unwrap(), ("image/svg+xml".into(), b"<svg/>".to_vec()));
+    // an absolute Icon= that isn't there (e.g. a removed snap)
+    assert_eq!(icon(&m, "gone-icon.desktop", 128).await.unwrap_err().code, error::NOT_FOUND);
+    // no blob store: unsupported
+    let e = m.call(&ctx(), "icon_token", json!({"id": "vendor-tool.desktop"})).await.unwrap_err();
     assert_eq!(e.code, error::UNSUPPORTED);
+}
+
+#[test]
+fn theme_chain_follows_inherits() {
+    let dirs = vec![fixtures().join("system")];
+    assert_eq!(desktop::theme_chain(&dirs, Some("Mytheme")), vec!["Mytheme", "hicolor"]);
+    assert_eq!(desktop::theme_chain(&dirs, None), vec!["hicolor"]);
+    assert_eq!(desktop::theme_chain(&dirs, Some("../etc")), vec!["hicolor"]);
 }
 
 #[tokio::test]
@@ -144,6 +182,12 @@ fn ids() {
 #[ignore]
 async fn live_list() {
     let m = AppsModule::new(Sources::from_env(), Arc::new(Fake::default()));
+    for id in ["org.gnome.Nautilus.desktop", "firefox_firefox.desktop"] {
+        match icon(&m, id, 128).await {
+            Ok((mime, data)) => eprintln!("{id}: {mime}, {} bytes", data.len()),
+            Err(e) => eprintln!("{id}: {}", e.message),
+        }
+    }
     let v = m.call(&ctx(), "list", json!({})).await.unwrap();
     store().check(&schema_id("ListResult"), &v).unwrap();
     let apps = v["apps"].as_array().unwrap();

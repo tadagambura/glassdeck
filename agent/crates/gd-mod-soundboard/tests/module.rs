@@ -175,16 +175,69 @@ async fn delete_moves_to_the_trash() {
 }
 
 #[tokio::test]
-async fn bad_ids_and_uploads() {
+async fn bad_ids() {
     let b = board_with_files();
     for id in ["../x.mp3", "a/b.mp3", "x.exe", ".hidden.mp3", ""] {
         assert_eq!(call(&b, "play", json!({"id": id})).await.unwrap_err().code, error::INVALID_PARAMS, "{id}");
     }
+    let caps = b.m.probe(&host()).await;
+    assert!(caps.iter().all(|c| c.status == CapStatus::Available));
+}
+
+/// Gets a PUT token and delivers `body` the way the agent's blob endpoint does.
+async fn upload(b: &Board, params: Value, body: Vec<u8>) -> Result<(), String> {
+    let blobs = std::sync::Arc::new(gd_core::blob::MemoryBlobs::new());
+    let c = CallCtx::for_test_with_blobs(blobs.clone());
+    let v = b.m.call(&c, "upload_token", params).await.map_err(|e| e.message)?;
+    store().check(&schema_id("UploadTokenResult"), &v).unwrap();
+    let token = v["path"].as_str().unwrap().strip_prefix(gd_core::blob::PATH_PREFIX).unwrap();
+    assert!(blobs.take(token, &DeviceId("someone-else".into())).is_none(), "bound to the device");
+    match blobs.take(token, &c.device).unwrap() {
+        gd_core::blob::Pending::Accept { max_bytes, done } => {
+            assert!(body.len() as u64 <= max_bytes);
+            done(body).await
+        }
+        _ => panic!("expected an upload token"),
+    }
+}
+
+#[tokio::test]
+async fn uploads_become_pads() {
+    let b = board_with_files();
+    let mut wav = Vec::new();
+    wav.extend_from_slice(b"RIFF\0\0\0\0WAVEfmt ");
+    wav.resize(64, 0);
+    upload(&b, json!({"name": "Big Cheer!", "bytes": 64, "format": "wav"}), wav.clone()).await.unwrap();
+    upload(&b, json!({"name": "Big Cheer!", "bytes": 64, "format": "wav"}), wav).await.unwrap();
+    let v = call(&b, "list", json!({})).await.unwrap();
+    let ids: Vec<&str> = v["items"].as_array().unwrap().iter().map(|i| i["id"].as_str().unwrap()).collect();
+    assert!(ids.contains(&"Big Cheer.wav") && ids.contains(&"Big Cheer 2.wav"), "{ids:?}");
+    let cheer = v["items"].as_array().unwrap().iter().find(|i| i["id"] == "Big Cheer.wav").unwrap();
+    assert_eq!(cheer["name"], "Big Cheer!", "the name as typed");
+
+    // not audio: refused, and nothing is written
+    let e = upload(&b, json!({"name": "evil", "bytes": 20, "format": "mp3"}), b"#!/bin/sh\nrm -rf ~\n".to_vec()).await;
+    assert!(e.unwrap_err().contains("isn't a real mp3"));
+    assert!(!b.sounds.join("evil.mp3").exists());
+
+    // limits and formats come from the schema
+    assert!(upload(&b, json!({"name": "x", "bytes": 9_000_000, "format": "mp3"}), vec![]).await.is_err());
+    assert!(upload(&b, json!({"name": "x", "bytes": 10, "format": "exe"}), vec![]).await.is_err());
+    // without a blob store (tests, or an agent with no transport): unsupported
     let e = call(&b, "upload_token", json!({"name": "x", "bytes": 10, "format": "mp3"})).await.unwrap_err();
     assert_eq!(e.code, error::UNSUPPORTED);
-    let caps = b.m.probe(&host()).await;
-    assert_eq!(caps[0].status, CapStatus::Available);
-    assert_eq!(caps[1].status, CapStatus::Unsupported);
+}
+
+#[test]
+fn sniffing_and_names() {
+    assert!(board::sniff("flac", b"fLaC...."));
+    assert!(board::sniff("mp3", b"ID3\x04"));
+    assert!(board::sniff("mp3", &[0xFF, 0xFB, 0x90]));
+    assert!(board::sniff("m4a", b"\0\0\0\x20ftypM4A "));
+    assert!(!board::sniff("ogg", b"RIFF"));
+    let d = tempfile::tempdir().unwrap();
+    assert_eq!(board::upload_name(d.path(), "../../etc/passwd", "mp3"), "etc passwd.mp3");
+    assert_eq!(board::upload_name(d.path(), "???", "wav"), "sound.wav");
 }
 
 #[tokio::test]

@@ -23,6 +23,13 @@ const SCHEMAS: &str = r#"{ "$defs": {
 
 static METHODS: &[MethodSpec] = &[
     MethodSpec {
+        name: "watch",
+        scope: "monitor.read",
+        risk: Risk::Read,
+        params_schema: "t/empty",
+        result_schema: "t/any",
+    },
+    MethodSpec {
         name: "echo",
         scope: "monitor.read",
         risk: Risk::Read,
@@ -72,6 +79,22 @@ impl Module for Demo {
     async fn call(&self, ctx: &CallCtx, method: &str, params: Value) -> Result<Value, RpcError> {
         Ok(match method {
             "echo" => json!({ "text": params["text"] }),
+            "watch" => {
+                let blobs = ctx.blobs.as_ref().ok_or_else(|| RpcError::backend("no blobs"))?;
+                let handler: gd_core::StreamHandler = Box::new(|mut conn: gd_core::StreamConn| {
+                    Box::pin(async move {
+                        for n in 1u8..=3 {
+                            let _ = conn.out.send(vec![2, n]).await;
+                        }
+                        // echo one input message, then wait for the deck to hang up
+                        if let Some(t) = conn.input.recv().await {
+                            let _ = conn.out.send(format!("echo:{t}").into_bytes()).await;
+                        }
+                        conn.closed.cancelled().await;
+                    })
+                });
+                json!({ "stream": blobs.stream(&ctx.device, handler)? })
+            }
             "icon" => {
                 let blobs = ctx.blobs.as_ref().ok_or_else(|| RpcError::backend("no blobs"))?;
                 json!({ "icon": blobs.offer(&ctx.device, "image/png", ICON.to_vec())? })
@@ -365,4 +388,29 @@ async fn blobs_download_and_upload_once_per_token() {
     // a GET on an upload link is refused
     let p = up(c.call("demo.upload", json!({})).await.unwrap());
     assert!(c.get_blob(&p).await.unwrap_err().to_string().contains("Wrong method"));
+}
+
+#[tokio::test]
+async fn streams_carry_frames_out_and_input_in() {
+    let rig = rig(Limits::default()).await;
+    let (deck, host) = paired(&rig).await;
+    let c = Client::connect(&host, &deck, Options::default()).await.unwrap();
+    let path = c.call("demo.watch", json!({})).await.unwrap()["stream"]["path"].as_str().unwrap().to_string();
+    assert!(path.starts_with("/v1/stream/"));
+
+    let mut s = c.open_stream(&path).await.unwrap();
+    for n in 1u8..=3 {
+        assert_eq!(s.messages.recv().await.unwrap(), vec![2, n]);
+    }
+    s.input.send("hi".into()).await.unwrap();
+    assert_eq!(s.messages.recv().await.unwrap(), b"echo:hi");
+    assert!(c.open_stream(&path).await.is_err(), "single use");
+
+    // revoking the deck closes its streams too
+    let path = c.call("demo.watch", json!({})).await.unwrap()["stream"]["path"].as_str().unwrap().to_string();
+    let s2 = c.open_stream(&path).await.unwrap();
+    rig.devices.revoke(deck.id()).unwrap();
+    rig.server.disconnect_device(deck.id());
+    tokio::time::timeout(Duration::from_secs(2), s2.closed.cancelled()).await.unwrap();
+    s.close();
 }
