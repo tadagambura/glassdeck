@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "The deck window: the app's own gd_* commands and listening for their events. No network, file or shell access from the web view.",
+  "windows": ["main"],
+  "permissions": ["core:event:default"]
+}
