@@ -244,6 +244,13 @@ http.createServer(async (req, res) => {
     if (key === 'GET /health') return send(res, 200, health());
     if (key === 'GET /processes') return send(res, 200, procs());
     if (key === 'GET /windows') return send(res, 200, { monitors, windows });
+    if (key === 'POST /windows/closeall') {
+      const keep = ['LibreHardwareMonitor', 'OpenRGB', 'FanControl'];
+      const gone = windows.filter((w) => !keep.includes(w.process) && !/GlassDeck/.test(w.title));
+      gone.forEach((w) => windows.splice(windows.indexOf(w), 1));
+      console.log('close all', gone.length);
+      return send(res, 200, { ok: true, closed: gone.length, message: gone.length ? `Closing ${gone.length} app${gone.length === 1 ? '' : 's'}` : 'Nothing to close' });
+    }
     if (key === 'POST /window') {
       const b = await body(req);
       const w = windows.find((x) => x.id === b.id);
