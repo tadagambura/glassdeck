@@ -1,16 +1,21 @@
 [package]
 name = "gd-mod-system"
-description = "GlassDeck system module: host facts and live telemetry (procfs, hwmon, NVML)"
+description = "GlassDeck system module: host facts and live telemetry (procfs, hwmon, nvidia-smi)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+futures.workspace = true
+gd-core = { path = "../gd-core" }
 serde_json.workspace = true
+time.workspace = true
+tokio = { workspace = true, features = ["process"] }
 
 [dev-dependencies]
-gd-core = { path = "../gd-core" }
+futures.workspace = true
+tokio-util.workspace = true
 
 [lints]
 workspace = true

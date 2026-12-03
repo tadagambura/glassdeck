@@ -1,0 +1,5 @@
+Filesystem     Type  Mounted on     1B-blocks        Avail
+/dev/nvme0n1p2 ext4  /           982240026624 420645916672
+/dev/nvme0n1p1 vfat  /boot/efi     1124999168   1118392320
+/dev/sdd1      exfat /mnt/music 1000171241472 968562573312
+/dev/sda1      exfat /mnt/hgst   500090011648 468481736704
