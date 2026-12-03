@@ -1,0 +1,166 @@
+#![allow(clippy::unwrap_used)]
+
+//! The audio module on the i7's pw-dump, with a fake wpctl that only records
+//! what it was asked (no test changes the machine's real volume).
+
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use futures::StreamExt;
+use gd_core::*;
+use gd_mod_audio::{AudioModule, Backend, SCHEMAS, pw, schema_id};
+use serde_json::{Value, json};
+use tokio_util::sync::CancellationToken;
+
+fn dump() -> String {
+    std::fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/i7/pw-dump.json")).unwrap()
+}
+
+#[derive(Default)]
+struct Fake {
+    fail: bool,
+    calls: Mutex<Vec<String>>,
+}
+
+#[async_trait]
+impl Backend for Fake {
+    async fn dump(&self) -> Result<String, String> {
+        if self.fail { Err("Host is down".into()) } else { Ok(dump()) }
+    }
+    async fn wpctl(&self, args: &[String]) -> Result<(), String> {
+        self.calls.lock().unwrap().push(args.join(" "));
+        Ok(())
+    }
+}
+
+fn store() -> SchemaStore {
+    let mut s = SchemaStore::new();
+    s.add_bundle(&serde_json::from_str(SCHEMAS).unwrap()).unwrap();
+    s
+}
+
+fn ctx() -> CallCtx {
+    CallCtx { device: DeviceId("test".into()), session: SessionId(1), cancel: CancellationToken::new() }
+}
+
+fn host() -> Host {
+    Host::without_buses(
+        HostFacts {
+            os: "linux".into(),
+            os_version: None,
+            hostname: "host".into(),
+            desktop: DesktopFacts { kind: "gnome".into(), version: None, server: "wayland".into() },
+        },
+        Value::Null,
+    )
+}
+
+fn with(f: Fake) -> (AudioModule, Arc<Fake>) {
+    let f = Arc::new(f);
+    (AudioModule::new(f.clone()), f)
+}
+
+#[tokio::test]
+async fn mixer_matches_the_i7() {
+    let (m, _) = with(Fake::default());
+    let v = m.call(&ctx(), "mixer", json!({})).await.unwrap();
+    store().check(&schema_id("MixerResult"), &v).unwrap();
+    let out = &v["outputs"][0];
+    assert_eq!(out["id"], 135);
+    assert_eq!(out["default"], true, "the default metadata names this sink");
+    assert_eq!(out["volume_pct"], 94.0, "cube root of 0.83059, as GNOME shows it");
+    assert_eq!(v["inputs"], json!([]), "the i7 has no microphone");
+    let apps = v["apps"].as_array().unwrap();
+    assert_eq!(apps.len(), 2);
+    let play = apps.iter().find(|a| a["kind"] == "playback").unwrap();
+    assert_eq!(play["app"], "linux-wallpaperengine");
+    assert_eq!(play["streams"], 2);
+    let rec = apps.iter().find(|a| a["kind"] == "record").unwrap();
+    assert_eq!(rec["streams"], 3);
+    assert_eq!(rec["binary"], "linux-wallpaperengine");
+}
+
+#[tokio::test]
+async fn controls_become_wpctl_calls_on_listed_ids_only() {
+    let (m, f) = with(Fake::default());
+    let ok = json!({"ok": true});
+    let s = store();
+    for (method, params) in [
+        ("set_volume", json!({"id": 135, "volume_pct": 50})),
+        ("set_mute", json!({"id": 135, "muted": true})),
+        ("set_default", json!({"id": 135})),
+        ("app_volume", json!({"app": "linux-wallpaperengine", "volume_pct": 120})),
+        ("app_volume", json!({"app": "wallpaperengine-audioprocessing", "kind": "record", "muted": false})),
+    ] {
+        let v = m.call(&ctx(), method, params).await.unwrap();
+        s.check(&schema_id("Ok"), &v).unwrap();
+        assert_eq!(v, ok);
+    }
+    assert_eq!(
+        *f.calls.lock().unwrap(),
+        vec![
+            "set-volume --limit 1.5 135 0.5000",
+            "set-mute 135 1",
+            "set-default 135",
+            "set-volume --limit 1.5 71 1.2000",
+            "set-volume --limit 1.5 144 1.2000",
+            "set-mute 98 0",
+            "set-mute 118 0",
+            "set-mute 139 0",
+        ]
+    );
+
+    // a stream id isn't a device, and unknown ids and apps are not found
+    for (method, params) in [
+        ("set_volume", json!({"id": 71, "volume_pct": 10})),
+        ("set_mute", json!({"id": 9999, "muted": true})),
+        ("app_volume", json!({"app": "nope", "muted": true})),
+    ] {
+        assert_eq!(m.call(&ctx(), method, params).await.unwrap_err().code, error::NOT_FOUND);
+    }
+    assert_eq!(f.calls.lock().unwrap().len(), 8, "nothing more was sent");
+}
+
+#[tokio::test]
+async fn pipewire_down_is_unsupported_and_a_backend_error() {
+    let (m, _) = with(Fake { fail: true, ..Fake::default() });
+    assert_eq!(m.probe(&host()).await[0].status, CapStatus::Unsupported);
+    assert_eq!(m.call(&ctx(), "mixer", json!({})).await.unwrap_err().code, error::BACKEND);
+}
+
+#[tokio::test]
+async fn topic_pushes_the_mixer_then_stops() {
+    let (m, _) = with(Fake::default());
+    let c = ctx();
+    let mut s = m.subscribe(&c, "mixer", json!({"interval_ms": 1000})).await.unwrap();
+    let first = tokio::time::timeout(Duration::from_secs(3), s.next()).await.unwrap().unwrap();
+    store().check(&schema_id("MixerEvent"), &first).unwrap();
+    c.cancel.cancel();
+    assert!(tokio::time::timeout(Duration::from_secs(3), s.next()).await.unwrap().is_none());
+}
+
+#[tokio::test]
+async fn registers_with_the_router() {
+    let dir = std::env::temp_dir().join(format!("gd-audio-{}", std::process::id()));
+    let mut r = Router::new(store(), AuditLog::new(dir.join("audit.jsonl")));
+    r.register(gd_mod_audio::module()).unwrap();
+}
+
+#[test]
+fn cube_root_volumes() {
+    assert_eq!(pw::pct(1.0), 100.0);
+    assert_eq!(pw::pct(0.125), 50.0);
+    assert_eq!(pw::pct(0.0), 0.0);
+    assert!(pw::mixer("not json").is_err());
+}
+
+/// Reads the i7's real mixer. Read-only: no volume is changed.
+#[tokio::test]
+#[ignore]
+async fn live_mixer() {
+    let m = AudioModule::new(Arc::new(gd_mod_audio::Commands));
+    let v = m.call(&ctx(), "mixer", json!({})).await.unwrap();
+    store().check(&schema_id("MixerResult"), &v).unwrap();
+    eprintln!("{}", serde_json::to_string_pretty(&v).unwrap());
+}
