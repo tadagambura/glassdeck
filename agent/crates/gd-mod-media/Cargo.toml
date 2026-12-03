@@ -17,6 +17,7 @@ zbus.workspace = true
 zbus = { workspace = true, features = ["service"] }
 tokio-util.workspace = true
 futures.workspace = true
+tempfile.workspace = true
 
 [lints]
 workspace = true

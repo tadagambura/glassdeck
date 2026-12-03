@@ -4,7 +4,8 @@
 //! - `media.play_pause` / `next` / `prev`: on the named player, or the active one.
 //! - topic `media.now_playing`: the active player, pushed when it changes.
 //!
-//! Album art (`art`) needs the agent's blob store and is null for now.
+//! Album art (`art`) is a one-time download of a local image file the player
+//! names; anything else (https:// art, a file that isn't an image) is null.
 //! Schemas: `protocol/v1/media.schema.json`.
 
 use std::collections::HashMap;
@@ -77,6 +78,8 @@ pub struct PlayerState {
     pub album: Option<String>,
     pub length_us: Option<i64>,
     pub position_us: Option<i64>,
+    /// mpris:artUrl as the player gave it (file:// or https://).
+    pub art_url: Option<String>,
 }
 
 /// What the module needs from the session bus. The real one is MPRIS over
@@ -171,6 +174,7 @@ impl Backend for Mpris {
             album: s(meta.get("xesam:album")),
             length_us: i(meta.get("mpris:length")),
             position_us: i(p.get("Position")),
+            art_url: s(meta.get("mpris:artUrl")),
         })
     }
 
@@ -183,8 +187,65 @@ impl Backend for Mpris {
     }
 }
 
-/// One player as the schema has it.
-pub fn player_json(id: &str, st: &PlayerState) -> Value {
+/// The biggest artwork file served.
+const MAX_ART: u64 = 8 * 1024 * 1024;
+
+/// A file:// URL's path, percent-decoded; None for anything else.
+pub fn art_path(url: &str) -> Option<std::path::PathBuf> {
+    let rest = url.strip_prefix("file://")?;
+    let rest = rest.strip_prefix("localhost").unwrap_or(rest);
+    if !rest.starts_with('/') {
+        return None;
+    }
+    let b = rest.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() {
+            let hex = std::str::from_utf8(&b[i + 1..i + 3]).ok()?;
+            out.push(u8::from_str_radix(hex, 16).ok()?);
+            i += 3;
+        } else {
+            out.push(b[i]);
+            i += 1;
+        }
+    }
+    let s = String::from_utf8(out).ok()?;
+    (!s.contains('\0')).then(|| s.into())
+}
+
+/// The image type of `data` from its first bytes, if it is one.
+pub fn image_mime(data: &[u8]) -> Option<&'static str> {
+    let at = |i: usize, m: &[u8]| data.get(i..i + m.len()) == Some(m);
+    if at(0, b"\x89PNG\r\n\x1a\n") {
+        Some("image/png")
+    } else if at(0, b"\xFF\xD8\xFF") {
+        Some("image/jpeg")
+    } else if at(0, b"GIF8") {
+        Some("image/gif")
+    } else if at(0, b"RIFF") && at(8, b"WEBP") {
+        Some("image/webp")
+    } else {
+        None
+    }
+}
+
+/// A player's artwork, for a one-time download. Any app on the session bus can
+/// set artUrl, so only a regular local file that really is an image is served:
+/// never an arbitrary file a hostile player points at.
+pub async fn art_token(blobs: &dyn gd_core::blob::Blobs, device: &gd_core::DeviceId, url: &str) -> Value {
+    let Some(path) = art_path(url) else { return Value::Null };
+    let ok = tokio::fs::metadata(&path).await.is_ok_and(|m| m.is_file() && m.len() <= MAX_ART);
+    let data = if ok { tokio::fs::read(&path).await.ok() } else { None };
+    let Some((mime, data)) = data.and_then(|d| image_mime(&d).map(|m| (m, d))) else { return Value::Null };
+    match blobs.offer(device, mime, data) {
+        Ok(t) => json!({ "path": t.path, "expires_s": t.expires_s }),
+        Err(_) => Value::Null,
+    }
+}
+
+/// One player as the schema has it; `art` is a blob token or null.
+pub fn player_json(id: &str, st: &PlayerState, art: Value) -> Value {
     let status = match st.status.as_str() {
         "Playing" => "playing",
         "Paused" => "paused",
@@ -208,7 +269,7 @@ pub fn player_json(id: &str, st: &PlayerState) -> Value {
         "album": st.album,
         "length_ms": ms(st.length_us),
         "position_ms": ms(st.position_us),
-        "art": null,
+        "art": art,
     })
 }
 
@@ -220,6 +281,14 @@ pub fn active(players: &[(String, PlayerState)]) -> Option<&str> {
 
 fn valid_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 200 && id.chars().all(|c| c.is_ascii_alphanumeric() || "_.-".contains(c))
+}
+
+/// The topic's last artwork and the token made for it.
+struct ArtCache {
+    blobs: Option<Arc<dyn gd_core::blob::Blobs>>,
+    device: gd_core::DeviceId,
+    url: Option<String>,
+    token: Value,
 }
 
 pub struct MediaModule {
@@ -252,10 +321,22 @@ impl MediaModule {
         Ok(out)
     }
 
-    async fn now_playing(b: &dyn Backend) -> Value {
+    /// The topic's event. A new art token is made only when the artwork
+    /// changes (the deck fetches when `art.path` changes); a playing track is
+    /// pushed every second and must not use up the device's tokens.
+    async fn now_playing(b: &dyn Backend, art: &mut ArtCache) -> Value {
         let all = Self::all(b).await.unwrap_or_default();
-        let player = active(&all).and_then(|a| all.iter().find(|(id, _)| id == a)).map(|(id, st)| player_json(id, st));
-        json!({ "player": player })
+        let Some((id, st)) = active(&all).and_then(|a| all.iter().find(|(id, _)| id == a)) else {
+            return json!({ "player": null });
+        };
+        if art.url != st.art_url {
+            art.url = st.art_url.clone();
+            art.token = match (&art.blobs, &st.art_url) {
+                (Some(blobs), Some(url)) => art_token(blobs.as_ref(), &art.device, url).await,
+                _ => Value::Null,
+            };
+        }
+        json!({ "player": player_json(id, st, art.token.clone()) })
     }
 }
 
@@ -288,12 +369,19 @@ impl Module for MediaModule {
         TOPICS
     }
 
-    async fn call(&self, _ctx: &CallCtx, method: &str, params: Value) -> Result<Value, RpcError> {
+    async fn call(&self, ctx: &CallCtx, method: &str, params: Value) -> Result<Value, RpcError> {
         let b = self.backend()?;
         if method == "players" {
             let all = Self::all(b.as_ref()).await?;
             let active = active(&all).map(str::to_string);
-            let players: Vec<Value> = all.iter().map(|(id, st)| player_json(id, st)).collect();
+            let mut players = Vec::new();
+            for (id, st) in &all {
+                let art = match (&ctx.blobs, &st.art_url) {
+                    (Some(blobs), Some(url)) => art_token(blobs.as_ref(), &ctx.device, url).await,
+                    _ => Value::Null,
+                };
+                players.push(player_json(id, st, art));
+            }
             return Ok(json!({ "players": players, "active": active }));
         }
         let mpris = match method {
@@ -331,9 +419,10 @@ impl Module for MediaModule {
         }
         let b = self.backend()?;
         let cancel = ctx.cancel.clone();
+        let art = ArtCache { blobs: ctx.blobs.clone(), device: ctx.device.clone(), url: None, token: Value::Null };
         // poll once a second and push only changes; position moves while playing,
         // so a playing track is pushed every second
-        let stream = futures::stream::unfold((b, None::<Value>, true), move |(b, last, first)| {
+        let stream = futures::stream::unfold((b, None::<Value>, true, art), move |(b, last, first, mut art)| {
             let cancel = cancel.clone();
             async move {
                 loop {
@@ -346,9 +435,9 @@ impl Module for MediaModule {
                     } else if cancel.is_cancelled() {
                         return None;
                     }
-                    let ev = MediaModule::now_playing(b.as_ref()).await;
+                    let ev = MediaModule::now_playing(b.as_ref(), &mut art).await;
                     if last.as_ref() != Some(&ev) {
-                        return Some((ev.clone(), (b, Some(ev), false)));
+                        return Some((ev.clone(), (b, Some(ev), false, art)));
                     }
                 }
             }

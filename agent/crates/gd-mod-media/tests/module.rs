@@ -70,6 +70,7 @@ fn st(status: &str, title: &str) -> PlayerState {
         album: None,
         length_us: Some(200_000_000),
         position_us: Some(1_500_000),
+        art_url: None,
     }
 }
 
@@ -95,6 +96,68 @@ async fn players_and_controls_with_a_fake() {
 
     let e = m.call(&ctx(), "prev", json!({"player": "../x"})).await.unwrap_err();
     assert_eq!(e.code, error::INVALID_PARAMS);
+}
+
+#[tokio::test]
+async fn art_is_served_only_when_it_is_a_local_image() {
+    let d = tempfile::tempdir().unwrap();
+    let png = d.path().join("cover art.png");
+    std::fs::write(&png, b"\x89PNG\r\n\x1a\nrest").unwrap();
+    let secret = d.path().join("id_rsa");
+    std::fs::write(&secret, b"-----BEGIN OPENSSH PRIVATE KEY-----").unwrap();
+    let url = |p: &std::path::Path| format!("file://{}", p.display().to_string().replace(' ', "%20"));
+
+    let f = Arc::new(Fake::default());
+    let with = |status: &str, title: &str, art: Option<String>| PlayerState { art_url: art, ..st(status, title) };
+    *f.players.lock().unwrap() = vec![
+        ("good".into(), with("Playing", "Song", Some(url(&png)))),
+        ("evil".into(), with("Paused", "x", Some(url(&secret)))),
+        ("web".into(), with("Paused", "y", Some("https://example.com/a.jpg".into()))),
+        ("dir".into(), with("Paused", "z", Some(url(d.path())))),
+    ];
+    let m = MediaModule::new(Some(f.clone()));
+    let blobs = Arc::new(gd_core::blob::MemoryBlobs::new());
+    let c = CallCtx::for_test_with_blobs(blobs.clone());
+    let v = m.call(&c, "players", json!({})).await.unwrap();
+    store().check(&schema_id("PlayersResult"), &v).unwrap();
+    let art = |i: usize| v["players"][i]["art"].clone();
+    for i in 1..4 {
+        assert_eq!(art(i), Value::Null, "{}", v["players"][i]["id"]);
+    }
+    let token = art(0)["path"].as_str().unwrap().strip_prefix(gd_core::blob::PATH_PREFIX).unwrap().to_string();
+    match blobs.take(&token, &c.device).unwrap() {
+        gd_core::blob::Pending::Offer { mime, data } => {
+            assert_eq!(mime, "image/png");
+            assert!(data.starts_with(b"\x89PNG"));
+        }
+        _ => panic!("expected a download"),
+    }
+    assert_eq!(blobs.len(), 0, "only the image was offered");
+
+    // the topic makes one token per artwork, not one per push
+    let mut s = m.subscribe(&c, "now_playing", json!({})).await.unwrap();
+    let first = s.next().await.unwrap();
+    store().check(&schema_id("NowPlayingEvent"), &first).unwrap();
+    assert!(first["player"]["art"]["path"].is_string());
+    f.players.lock().unwrap()[0].1.position_us = Some(9_000_000);
+    let second = s.next().await.unwrap();
+    assert_eq!(second["player"]["art"], first["player"]["art"], "same artwork, same token");
+    assert_eq!(blobs.len(), 1);
+    // without a blob store: null
+    assert_eq!(m.call(&ctx(), "players", json!({})).await.unwrap()["players"][0]["art"], Value::Null);
+}
+
+#[test]
+fn art_paths() {
+    use gd_mod_media::{art_path, image_mime};
+    assert_eq!(art_path("file:///tmp/a%20b.png").unwrap(), std::path::PathBuf::from("/tmp/a b.png"));
+    assert_eq!(art_path("file://localhost/x.jpg").unwrap(), std::path::PathBuf::from("/x.jpg"));
+    assert!(art_path("https://x/y.png").is_none());
+    assert!(art_path("file://host/x.png").is_none());
+    assert!(art_path("file:///a%00b").is_none());
+    assert!(art_path("file:///a%2").is_some_and(|p| p.to_str() == Some("/a%2")));
+    assert_eq!(image_mime(b"\xFF\xD8\xFF\xE0"), Some("image/jpeg"));
+    assert_eq!(image_mime(b"#!/bin/sh"), None);
 }
 
 #[tokio::test]
