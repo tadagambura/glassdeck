@@ -21,6 +21,9 @@ const S = {
   host: store.get('host', ''),
   pin: store.get('pin', ''),
   mac: store.get('mac', ''),
+  pcId: store.get('pcId', ''),
+  pairKey: store.get('pairKey', ''),
+  verified: false,
   pcName: store.get('pcName', ''),
   layout: store.get('layout', null),
   state: null,
@@ -1553,6 +1556,7 @@ function settingsSheet(firstRun = false) {
     <label>PIN</label><input type="tel" data-pin placeholder="6 digits" maxlength="6" value="${esc(S.pin)}">
     <label>Name on the tablet</label><input type="text" data-label maxlength="24" placeholder="e.g. My PC" value="${esc(S.prefs.pcLabel || '')}">
     <div class="row"><button class="btn" data-connect>Connect</button></div>
+    <p class="why" data-why hidden></p>
     ${firstRun ? '' : `
     <label>This tablet</label>
     ${PREF_ROWS.flatMap(([, rows]) => rows).map(([k, n]) => `<label class="switch"><span>${n}</span><input type="checkbox" data-pref="${k}"></label>`).join('')}
@@ -1563,7 +1567,7 @@ function settingsSheet(firstRun = false) {
   s.querySelector('[data-scan]').addEventListener('click', () => scan(s));
   const lab = s.querySelector('[data-label]');
   lab.addEventListener('change', () => { S.prefs.pcLabel = lab.value.trim(); savePrefs(); setOnline(S.online); });
-  const go = () => connect(s.querySelector('[data-host]').value.trim(), s.querySelector('[data-pin]').value.trim());
+  const go = () => { if (!s.querySelector('[data-connect]').disabled) connect(s.querySelector('[data-host]').value.trim(), s.querySelector('[data-pin]').value.trim()); };
   s.querySelector('[data-connect]').addEventListener('click', go);
   s.querySelector('[data-pin]').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.target.blur(); go(); } });
   s.querySelector('[data-host]').addEventListener('keydown', (e) => { if (e.key === 'Enter') s.querySelector('[data-pin]').focus(); });
@@ -1575,54 +1579,162 @@ function settingsSheet(firstRun = false) {
   }));
 }
 
-async function scan(s) {
-  const out = s.querySelector('[data-found]');
+function randHex(n) {
+  const b = new Uint8Array(n);
+  crypto.getRandomValues(b);
+  return Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
+}
+
+// Is this /hello answer from the PC this tablet is paired with? Newer PCs prove it
+// with the key they gave the tablet at pairing; older ones are known by MAC.
+function isOurs(r, nonce) {
+  if (!r || r.app !== 'GlassDeck') return false;
+  if (S.pairKey) return r.id === S.pcId && r.proof === gdHmac(S.pairKey, 'glassdeck:' + nonce);
+  if (S.mac) return !!r.mac && r.mac.toLowerCase() === S.mac.toLowerCase();
+  return true;
+}
+
+// Asks without the PIN, so a different machine at this address never sees it.
+async function whoIs(host, timeout = 2500) {
+  const nonce = randHex(16);
+  const r = await api(`/hello?nonce=${nonce}`, { host, pin: '', timeout });
+  return isOurs(r, nonce) ? 'ours' : 'other';
+}
+
+// Ask every address on this Wi-Fi "are you GlassDeck?" (never with the PIN).
+// onHit returns true to stop early.
+async function sweep(onHit) {
   let ip = '';
   try { ip = (N && N.localIp && N.localIp()) || ''; } catch (e) { ip = ''; }
   const prefixes = ip ? [ip.split('.').slice(0, 3).join('.')] : ['192.168.1', '192.168.0', '10.0.0'];
-  out.innerHTML = `<div class="hint">Looking on ${prefixes.map((p) => p + '.x').join(', ')}…</div>`;
-  const found = [];
+  const saved = /^\d+\.\d+\.\d+\.\d+$/.test(S.host) ? S.host.split('.').slice(0, 3).join('.') : '';
+  if (saved && !prefixes.includes(saved)) prefixes.unshift(saved);
   const targets = [];
   for (const p of prefixes) for (let i = 1; i < 255; i++) targets.push(`${p}.${i}`);
-  let next = 0;
+  let next = 0, done = false;
   const worker = async () => {
-    while (next < targets.length) {
+    while (!done && next < targets.length) {
       const h = targets[next++];
+      const nonce = randHex(16);
       try {
-        const r = await api('/hello', { host: h, timeout: 1200 });
-        if (r.app === 'GlassDeck') {
-          found.push({ host: h, name: r.host });
-          out.innerHTML = '';
-          for (const f of found) {
-            const b = document.createElement('button');
-            b.innerHTML = `<b>${esc(f.name)}</b><span>${esc(f.host)}</span>`;
-            b.addEventListener('click', () => { s.querySelector('[data-host]').value = f.host; s.querySelector('[data-pin]').focus(); });
-            out.appendChild(b);
-          }
-        }
+        const r = await api(`/hello?nonce=${nonce}`, { host: h, pin: '', timeout: 1200 });
+        if (r.app === 'GlassDeck' && onHit(h, r, nonce)) done = true;
       } catch (e) { /* nothing there */ }
     }
   };
   await Promise.all(Array.from({ length: 48 }, worker));
+  return prefixes;
+}
+
+async function scan(s) {
+  const out = s.querySelector('[data-found]');
+  const btn = s.querySelector('[data-scan]');
+  btn.disabled = true; btn.classList.add('busy'); btn.textContent = 'Looking…';
+  out.innerHTML = '<div class="hint">Looking on this Wi-Fi…</div>';
+  const found = [];
+  await sweep((h, r, nonce) => {
+    found.push({ host: h, name: r.host, ours: !!S.host && (S.pairKey || S.mac) && isOurs(r, nonce) });
+    out.innerHTML = '';
+    for (const f of found) {
+      const b = document.createElement('button');
+      b.innerHTML = `<b>${esc(f.name)}${f.ours ? ' <em>this tablet\'s PC</em>' : ''}</b><span>${esc(f.host)}</span>`;
+      b.addEventListener('click', () => { s.querySelector('[data-host]').value = f.host; s.querySelector('[data-pin]').focus(); });
+      out.appendChild(b);
+    }
+    return false;
+  });
+  btn.disabled = false; btn.classList.remove('busy'); btn.textContent = 'Find my PC';
   if (!found.length) out.innerHTML = '<div class="hint">No PC found. Is GlassDeck running on it, and is it on this Wi-Fi? You can type its address instead.</div>';
 }
 
-async function connect(host, pin) {
-  if (!host || !pin) { toast('Enter the PC address and PIN', true); return; }
-  const lab = document.querySelector('#sheet [data-label]');
-  if (lab) { S.prefs.pcLabel = lab.value.trim(); savePrefs(); }
+// The PC stopped answering at its address: look for it on the network, in case
+// the router gave it a new one. Backs off to every 2 minutes while it's off.
+const HUNT = { busy: false, at: 0, wait: 15000 };
+async function hunt(force) {
+  if (HUNT.busy || !(S.pairKey || S.mac) || document.hidden) return;
+  if (!force && Date.now() < HUNT.at) return;
+  HUNT.busy = true;
+  setWhy(`Looking for ${pcLabel()} on this Wi-Fi…`);
+  let host = '';
   try {
-    const hello = await api('/hello', { host, pin, timeout: 4000 });
-    const layout = await api('/layout', { host, pin, timeout: 6000 });
-    Object.assign(S, { host, pin, layout, pcName: hello.host, mac: hello.mac || S.mac, online: true, fails: 0 });
-    store.set('host', host); store.set('pin', pin); store.set('layout', layout); store.set('pcName', hello.host); store.set('mac', S.mac);
+    await sweep((h, r, nonce) => { if (isOurs(r, nonce)) { host = h; return true; } return false; });
+  } finally {
+    HUNT.busy = false;
+    HUNT.wait = host ? 15000 : Math.min(HUNT.wait * 2, 120000);
+    HUNT.at = Date.now() + HUNT.wait;
+  }
+  if (!host) { if (!S.online) setWhy(`Not found on this Wi-Fi. Still looking: is ${pcLabel()} on?`); return; }
+  if (host !== S.host) {
+    S.host = host; store.set('host', host);
+    toast(`Found ${pcLabel()} at its new address, ${host}`);
+  }
+  S.verified = true;
+  $('#offlineWhy').textContent = 'Is it on and on the same Wi-Fi?';
+  refreshState();
+}
+
+function setWhy(text) {
+  $('#offlineWhy').textContent = text;
+  updatePcCard();
+}
+
+function retryNow() {
+  toast('Trying again…');
+  S.verified = false;
+  HUNT.at = 0;
+  refreshState();
+}
+
+// Once online, get the pairing key from PCs new enough to have one.
+async function upgradePairing() {
+  if (S.pairKey) return;
+  try {
+    const p = await api('/pair', { timeout: 5000 });
+    if (p && p.id && p.key) { S.pcId = p.id; S.pairKey = p.key; store.set('pcId', p.id); store.set('pairKey', p.key); }
+  } catch (e) { /* older PC: stays known by MAC */ }
+}
+
+async function connect(host, pin) {
+  const sheet = document.querySelector('#sheet');
+  const btn = sheet && sheet.querySelector('[data-connect]');
+  const why = sheet && sheet.querySelector('[data-why]');
+  const say = (text) => { if (why) { why.textContent = text; why.hidden = !text; } };
+  if (!host || !pin) { say('Enter the PC address and PIN.'); return; }
+  const lab = sheet && sheet.querySelector('[data-label]');
+  if (lab) { S.prefs.pcLabel = lab.value.trim(); savePrefs(); }
+  if (btn) { btn.disabled = true; btn.classList.add('busy'); btn.textContent = 'Connecting…'; }
+  say('');
+  // a PC that has just woken up can be slow: give it a second chance
+  const ask = async (path, opts) => {
+    try { return await api(path, opts); } catch (e) {
+      if (e.status) throw e;
+      return api(path, opts);
+    }
+  };
+  try {
+    const hello = await ask('/hello', { host, pin: '', timeout: 6000 });
+    if (hello.app !== 'GlassDeck') throw new Error("That address isn't running GlassDeck.");
+    if (btn) btn.textContent = 'Checking the PIN…';
+    const layout = await ask('/layout', { host, pin, timeout: 15000 });
+    let pair = null;
+    try { pair = await api('/pair', { host, pin, timeout: 5000 }); } catch (e) { /* older PC */ }
+    Object.assign(S, { host, pin, layout, pcName: hello.host, mac: hello.mac || '', pcId: (pair && pair.id) || '', pairKey: (pair && pair.key) || '',
+      online: true, verified: true, fails: 0 });
+    ['host', 'pin', 'layout', 'pcName', 'mac', 'pcId', 'pairKey'].forEach((k) => store.set(k, S[k]));
+    HUNT.wait = 15000;
     closeSheet();
     render();
     setOnline(true);
     refreshState();
     toast(`Connected to ${pcLabel()}`);
   } catch (e) {
-    toast(e.status === 401 ? 'Wrong PIN. Check the PIN shown on the PC.' : e.message, true);
+    const msg = e.status === 401 ? 'Wrong PIN. Check the PIN shown on the PC.'
+      : /in time|reach/.test(e.message) ? `No answer from ${host}. Is the PC on, GlassDeck running, and the address right? Find my PC can look for it.` : e.message;
+    say(msg);
+    if (!why) toast(msg, true);
+    haptic(30);
+  } finally {
+    if (btn) { btn.disabled = false; btn.classList.remove('busy'); btn.textContent = 'Connect'; }
   }
 }
 
@@ -1670,6 +1782,19 @@ async function refreshState() {
   if (!S.host || pollBusy) return;
   pollBusy = true;
   try {
+    // check who answers at the saved address before sending it the PIN
+    if (!S.verified) {
+      let who = null;
+      try { who = await whoIs(S.host); } catch (e) { /* no answer */ }
+      if (who !== 'ours') {
+        S.fails++;
+        setWhy(who === 'other' ? `Another PC answers at ${S.host} now.` : 'Is it on and on the same Wi-Fi?');
+        if (S.online || S.fails >= 2) setOnline(false);
+        hunt();
+        return;
+      }
+      S.verified = true;
+    }
     S.state = await api('/state', { timeout: 5000 });
     S.fails = 0;
     if (!S.online) {
@@ -1679,6 +1804,7 @@ async function refreshState() {
         if (S.layout.host) { S.pcName = S.layout.host; store.set('pcName', S.pcName); setOnline(true); }
         render();
       } catch (e) { /* keep cached */ }
+      upgradePairing();
     }
     const note = S.state.cooling && S.state.cooling.note;
     if (note && S.state.cooling.noteAt !== S.noteAt) { S.noteAt = S.state.cooling.noteAt; toast(note); }
@@ -1686,7 +1812,7 @@ async function refreshState() {
   } catch (e) {
     S.fails++;
     if (e.status === 401) { $('#offlineWhy').textContent = 'The PIN changed. Open settings.'; setOnline(false); }
-    else if (S.fails >= 2) { $('#offlineWhy').textContent = 'Is it on and on the same Wi-Fi?'; setOnline(false); }
+    else if (S.fails >= 2) { S.verified = false; $('#offlineWhy').textContent = 'Is it on and on the same Wi-Fi?'; setOnline(false); }
   } finally { pollBusy = false; }
 }
 
@@ -1782,14 +1908,14 @@ function boot() {
   });
   $('#status').addEventListener('click', () => settingsSheet(false));
   $('#me').addEventListener('click', () => settingsSheet(false));
-  $('#retryBtn').addEventListener('click', () => { toast('Trying again…'); refreshState(); });
+  $('#retryBtn').addEventListener('click', retryNow);
   $('#wakeBtn').addEventListener('click', wakePc);
   $('#refreshBtn').addEventListener('click', refreshAll);
   attachPress($('#pcCta'), { scale: false, tap: () => {
     const m = $('#pcCta').dataset.mode;
     if (m === 'connect') settingsSheet(!S.host);
     else if (m === 'wake') wakePc();
-    else if (m === 'retry') { toast('Trying again…'); refreshState(); }
+    else if (m === 'retry') retryNow();
     else power('lock');
   } });
   $('#pcMore').addEventListener('click', () => openMenu($('#pcCard'), '<div><b>Power</b></div>', powerItems()));

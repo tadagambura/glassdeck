@@ -3,12 +3,14 @@
 //   adb reverse tcp:8787 tcp:8787       (then use 127.0.0.1 in the app)
 // It also serves ui/ at http://localhost:8787/ui/ for a desktop browser.
 import http from 'node:http';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const PIN = '123456';
+const PAIR = { id: '6d6f636b70633031', key: 'mock-pair-key-for-development-only' };
 const PORT = Number(process.env.PORT || 8787);
 const config = JSON.parse(fs.readFileSync(path.join(root, 'pc/config.default.json'), 'utf8'));
 const running = new Set(['spotify', 'discord', 'steam', 'chrome']);
@@ -181,13 +183,18 @@ http.createServer(async (req, res) => {
     const type = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.svg': 'image/svg+xml' }[path.extname(f)] || 'application/octet-stream';
     return send(res, 200, fs.readFileSync(f), type);
   }
-  if (p === '/hello') return send(res, 200, { app: 'GlassDeck', version: 'mock', host: 'GAMING-PC', mac: 'AA:BB:CC:DD:EE:FF' });
+  if (p === '/hello') {
+    const nonce = url.searchParams.get('nonce');
+    const proof = nonce ? crypto.createHmac('sha256', PAIR.key).update('glassdeck:' + nonce).digest('hex') : undefined;
+    return send(res, 200, { app: 'GlassDeck', version: 'mock', host: 'GAMING-PC', mac: 'AA:BB:CC:DD:EE:FF', id: PAIR.id, proof });
+  }
   const pin = req.headers['x-deck-pin'] || url.searchParams.get('pin');
   if (pin !== PIN) return send(res, 401, { error: 'Wrong PIN.' });
   await new Promise((r) => setTimeout(r, 60));
   try {
     const key = `${req.method} ${p}`;
     if (key === 'GET /layout') return send(res, 200, layout());
+    if (key === 'GET /pair') return send(res, 200, PAIR);
     if (key === 'GET /state') return send(res, 200, { playing: nowPlaying(), running: [...running], sensors: sensors(), fanProfile, cooling: cooling(), rgb });
     if (key === 'GET /sounds') return send(res, 200, soundList());
     if (key === 'POST /sound') {
