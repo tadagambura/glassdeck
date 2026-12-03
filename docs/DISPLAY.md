@@ -1,0 +1,79 @@
+# Extra Display (proposal)
+
+The deck becomes a real extra monitor for the PC. GNOME arranges windows onto it like any screen, and touching it moves the pointer there. This builds on spike X1 ([docs/spikes/X1-virtual-monitor.md](spikes/X1-virtual-monitor.md)).
+
+**Status:** proposal. Owner: session one (agent and transport). The deck side (decoder, touch capture) is the deck session's.
+
+## 1. Capability and methods (module `display`)
+
+| | |
+|---|---|
+| Capability | `display.virtual`. **available** on GNOME with `org.gnome.Mutter.ScreenCast` ≥ 4 and an H.264 encoder; otherwise **unsupported**, with a plain note ("Extra Display needs GNOME on Wayland" / "…needs a video encoder") |
+| Scope | `display.extend`, *not* granted by default. Adding a monitor changes the owner's desktop |
+| Risk | `consequential`: audited |
+
+| Method | Params | Result |
+|---|---|---|
+| `display.start` | `{width, height, scale?, max_fps?}`. Size in physical pixels, 640–3840 × 480–2160. `max_fps` defaults to 60 | `{id, stream: {path, expires_s}, width, height, codec}`. `codec` is a WebCodecs string, e.g. `avc1.640028` |
+| `display.stop` | `{id}` | `{}` |
+| `display.list` | `{}` | `{displays: [{id, width, height, since}]}` |
+
+At most one virtual display per deck, and two per PC. Ending the session (a disconnect, revocation or the agent stopping) removes the deck's display at once. Mutter also removes it if the agent dies.
+
+## 2. The stream channel
+
+`display.start` returns `stream.path` = `/v1/stream/<token>`: single-use, bound to the device, 60 s to connect, like blob tokens (PROTOCOL §2 Bulk). The deck opens
+
+`wss://host:8788/v1/stream/<token>`, subprotocol `glassdeck.stream.v1`, on its own mutual-TLS connection so that video never queues behind JSON-RPC.
+
+**Host → deck: binary messages**, each 1 type byte, then a payload:
+
+| Type | Payload | Meaning |
+|---|---|---|
+| `0x01` config | JSON `{codec, width, height, description?}` (`description` = base64 avcC, or absent for Annex-B) | (Re)configure the decoder. Sent first, and again whenever the size changes |
+| `0x02` key | 8-byte big-endian timestamp µs + H.264 access unit (Annex-B) | Key frame |
+| `0x03` delta | as above | Delta frame |
+| `0x04` cursor | JSON `{x, y, visible, shape?}` | Pointer position and shape, drawn by the deck, so moving the pointer costs no video |
+
+**Deck → host: text messages** (JSON, one per message):
+
+| `t` | Fields | Effect |
+|---|---|---|
+| `pointer` | `x, y` (0..1 of the display), `buttons` (bitmask) | Absolute pointer motion and buttons on the virtual monitor |
+| `wheel` | `dx, dy` (pixels) | Scroll |
+| `touch` | `id, phase` (`down`, `move`, `up`, `cancel`), `x, y` | Touch, through RemoteDesktop's touch API, so GNOME gestures work |
+| `key` | `code` (evdev keycode), `down` | Key events for an on-screen keyboard |
+| `keyframe` | | Ask for a key frame (decoder reset or after loss) |
+| `stats` | `decoded, dropped, rtt_ms` | Feedback for the rate controller |
+
+Input goes through `org.gnome.Mutter.RemoteDesktop` sessions attached to the same ScreenCast session (`NotifyPointerMotionAbsolute` on the virtual stream, `NotifyTouchDown/Motion/Up`, `NotifyKeyboardKeycode`). No dialog.
+
+**Flow control:** the host keeps at most 2 unsent frames per stream. When the socket is slower than the encoder, it drops deltas, sends the next frame as a key frame and lowers the bitrate. Frames are damage-driven, so an idle display costs almost nothing.
+
+## 3. Host pipeline
+
+```
+Mutter RecordVirtual ──PipeWire (BGRA, damage)──▶ encoder ──Annex-B H.264──▶ stream socket
+          ▲                                                                   │
+          └──────────── Mutter RemoteDesktop ◀── input JSON ─────────────────┘
+```
+
+Encoder choice, best first, chosen at probe time:
+
+1. **GStreamer `nvh264enc`** (NVENC on the RTX 3060): needs `gstreamer1.0-plugins-bad`, which isn't installed on the i7. One `sudo apt install` by Tada gives the simplest and lowest-latency pipeline, all in one process: `pipewiresrc ! cudaupload ! nvh264enc ! appsink`.
+2. **ffmpeg `h264_nvenc`** (installed): `pipewiresrc ! videoconvert ! fdsink` raw into `ffmpeg -f rawvideo … -c:v h264_nvenc -tune ull -f h264 -`. It works today. It costs an extra raw-frame copy through a pipe; that's fine at 1080p, tight at 4K60.
+3. **Software** (`openh264` or `x264` if present) at reduced size and fps, reported as **degraded**.
+
+Encoder settings: low-latency preset, no B-frames, CBR with a cap starting at 8 Mb/s for 1080p, a key frame every 2 s and on request. Processes run in the agent's cgroup and are killed with the session.
+
+## 4. Deck side
+
+The deck (Tauri WebView2 on the EliteBook) decodes with **WebCodecs `VideoDecoder`** (hardware H.264 on Windows) and draws to a full-screen canvas. Touch, pen and mouse events are normalised to 0..1 and sent as `pointer`/`touch`. A "Disconnect display" control stays reachable (hold Esc for 2 s, like the kiosk). If decoding fails, the deck asks for a `keyframe` and reconfigures. After 3 failures it stops and says why.
+
+## 5. Steps
+
+1. gd-net: `/v1/stream/<token>` routing (reuse the blob token table with a `Stream` kind) and a `StreamSink` handed to the module.
+2. `gd-mod-display`: Mutter ScreenCast and RemoteDesktop over zbus, the PipeWire → encoder pipeline (option 2 first, option 1 when present), probe, methods.
+3. A CLI test client: receive N frames to a `.h264` file and check that it plays (`ffprobe`).
+4. Deck: decoder + input (deck session).
+5. End to end on the EliteBook.
