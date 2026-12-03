@@ -1,0 +1,18 @@
+[package]
+name = "glassdeck-deck"
+description = "GlassDeck for a Windows tablet or a laptop in tablet mode: the shared web UI in a Tauri shell that holds the keys"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+gd-deck = { path = "../core" }
+serde_json = "1"
+tauri = { version = "2", features = [] }
+
+[lints]
+workspace = true
