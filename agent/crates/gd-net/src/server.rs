@@ -76,6 +76,7 @@ pub struct Server {
     tls: TlsAcceptor,
     sessions: Mutex<HashMap<u64, (String, CancellationToken)>>,
     next_session: AtomicU64,
+    macs: Mutex<Vec<String>>,
 }
 
 enum Route {
@@ -105,11 +106,19 @@ impl Server {
             tls,
             sessions: Mutex::new(HashMap::new()),
             next_session: AtomicU64::new(1),
+            macs: Mutex::new(Vec::new()),
         }))
     }
 
     pub fn host_id(&self) -> &str {
         self.identity.id()
+    }
+
+    /// MAC addresses a deck can send Wake-on-LAN to, shown in `session.hello` as `host.macs`.
+    pub fn set_wake_macs(&self, macs: Vec<String>) {
+        if let Ok(mut m) = self.macs.lock() {
+            *m = macs;
+        }
     }
 
     pub fn session_count(&self) -> usize {
@@ -370,7 +379,8 @@ impl Server {
                 let caps = self.router.capabilities(&self.host).await;
                 let r = json!({
                     "protocol": { "major": PROTOCOL_MAJOR, "minor": PROTOCOL_MINOR },
-                    "host": { "id": self.identity.id(), "facts": self.host.facts },
+                    "host": { "id": self.identity.id(), "facts": self.host.facts,
+                              "macs": self.macs.lock().map(|m| m.clone()).unwrap_or_default() },
                     "device": { "id": dev.id, "name": dev.name, "scopes": dev.scopes, "expires_at": dev.expires_at },
                     "capabilities": caps,
                 });
