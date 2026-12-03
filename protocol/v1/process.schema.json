@@ -1,0 +1,169 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:glassdeck:v1:process",
+  "title": "process: list and end processes (list: monitor.read; end: process.kill, Consequential)",
+  "$defs": {
+    "Process": {
+      "type": "object",
+      "properties": {
+        "pid": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "start_ticks": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "/proc/<pid>/stat field 22. Echoed back by end so a reused pid is never hit."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "user": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "cpu_pct": {
+          "type": "number",
+          "minimum": 0
+        },
+        "mem_bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "threads": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "app_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "protected": {
+          "type": "boolean",
+          "description": "True for the session, desktop and system processes end refuses."
+        }
+      },
+      "required": [
+        "app_id",
+        "cpu_pct",
+        "mem_bytes",
+        "name",
+        "pid",
+        "protected",
+        "start_ticks",
+        "threads",
+        "user"
+      ],
+      "additionalProperties": false
+    },
+    "ListParams": {
+      "type": "object",
+      "properties": {
+        "sort": {
+          "enum": [
+            "cpu",
+            "memory",
+            "name"
+          ],
+          "default": "cpu"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 500,
+          "default": 100
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "ListResult": {
+      "type": "object",
+      "properties": {
+        "processes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Process"
+          }
+        },
+        "total": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "processes",
+        "total"
+      ],
+      "additionalProperties": false
+    },
+    "EndParams": {
+      "type": "object",
+      "properties": {
+        "pid": {
+          "type": "integer",
+          "minimum": 2
+        },
+        "start_ticks": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "pid",
+        "start_ticks"
+      ],
+      "additionalProperties": false
+    },
+    "EndResult": {
+      "type": "object",
+      "properties": {
+        "how": {
+          "enum": [
+            "terminated",
+            "killed"
+          ],
+          "description": "SIGTERM was enough, or SIGKILL after 5 s."
+        }
+      },
+      "required": [
+        "how"
+      ],
+      "additionalProperties": false
+    },
+    "ListTopicParams": {
+      "type": "object",
+      "properties": {
+        "interval_ms": {
+          "type": "integer",
+          "minimum": 1000,
+          "maximum": 60000,
+          "default": 1000,
+          "description": "How often to push, in ms."
+        },
+        "sort": {
+          "enum": [
+            "cpu",
+            "memory",
+            "name"
+          ]
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 500
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "ListEvent": {
+      "$ref": "#/$defs/ListResult"
+    }
+  }
+}

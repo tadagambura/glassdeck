@@ -1,0 +1,493 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:glassdeck:v1:system",
+  "title": "system: host facts and live telemetry (scope monitor.read)",
+  "$defs": {
+    "InfoParams": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false,
+      "description": "No parameters."
+    },
+    "InfoResult": {
+      "type": "object",
+      "properties": {
+        "hostname": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "os": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "version": {
+              "type": "string"
+            },
+            "kernel": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kernel",
+            "name",
+            "version"
+          ],
+          "additionalProperties": false
+        },
+        "desktop": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "session": {
+              "enum": [
+                "wayland",
+                "x11",
+                "tty",
+                "other"
+              ]
+            }
+          },
+          "required": [
+            "name",
+            "session"
+          ],
+          "additionalProperties": false
+        },
+        "cpu": {
+          "type": "object",
+          "properties": {
+            "model": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "cores": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "threads": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "cores",
+            "model",
+            "threads"
+          ],
+          "additionalProperties": false
+        },
+        "gpus": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "vendor": {
+                "enum": [
+                  "nvidia",
+                  "amd",
+                  "intel",
+                  "other"
+                ]
+              },
+              "driver": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "driver",
+              "name",
+              "vendor"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "memory_total_bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "boot_time": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "boot_time",
+        "cpu",
+        "desktop",
+        "gpus",
+        "hostname",
+        "memory_total_bytes",
+        "os"
+      ],
+      "additionalProperties": false
+    },
+    "TelemetryParams": {
+      "type": "object",
+      "properties": {
+        "interval_ms": {
+          "type": "integer",
+          "minimum": 1000,
+          "maximum": 60000,
+          "default": 1000,
+          "description": "How often to push, in ms."
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "TelemetryEvent": {
+      "type": "object",
+      "properties": {
+        "cpu": {
+          "type": "object",
+          "properties": {
+            "util_pct": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            "per_core_pct": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 100
+              }
+            },
+            "temp_c": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "freq_mhz": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "load_avg": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "minItems": 3,
+              "maxItems": 3
+            }
+          },
+          "required": [
+            "freq_mhz",
+            "load_avg",
+            "per_core_pct",
+            "temp_c",
+            "util_pct"
+          ],
+          "additionalProperties": false
+        },
+        "gpus": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "util_pct": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "minimum": 0,
+                "maximum": 100
+              },
+              "temp_c": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "fan_pct": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "minimum": 0,
+                "maximum": 100
+              },
+              "power_w": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "mem_used_bytes": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0
+              },
+              "mem_total_bytes": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0
+              }
+            },
+            "required": [
+              "fan_pct",
+              "mem_total_bytes",
+              "mem_used_bytes",
+              "name",
+              "power_w",
+              "temp_c",
+              "util_pct"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "memory": {
+          "type": "object",
+          "properties": {
+            "used_bytes": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "total_bytes": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "swap_used_bytes": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "swap_total_bytes": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "swap_total_bytes",
+            "swap_used_bytes",
+            "total_bytes",
+            "used_bytes"
+          ],
+          "additionalProperties": false
+        },
+        "disks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "mount": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "total_bytes": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0
+              },
+              "free_bytes": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0
+              },
+              "read_bps": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "write_bps": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "temp_c": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "free_bytes",
+              "mount",
+              "name",
+              "read_bps",
+              "temp_c",
+              "total_bytes",
+              "write_bps"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "net": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "iface": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "kind": {
+                "enum": [
+                  "ethernet",
+                  "wifi",
+                  "virtual",
+                  "other"
+                ]
+              },
+              "up": {
+                "type": "boolean"
+              },
+              "rx_bps": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "tx_bps": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "iface",
+              "kind",
+              "rx_bps",
+              "tx_bps",
+              "up"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "temps": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "Stable per host, e.g. 'hwmon:nct6687:fan5'.",
+                "minLength": 1
+              },
+              "chip": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "value_c": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "chip",
+              "id",
+              "label",
+              "value_c"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "fans": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "Stable per host, e.g. 'hwmon:nct6687:fan5'.",
+                "minLength": 1
+              },
+              "chip": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "rpm": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "chip",
+              "id",
+              "label",
+              "rpm"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "uptime_s": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "cpu",
+        "disks",
+        "fans",
+        "gpus",
+        "memory",
+        "net",
+        "temps",
+        "uptime_s"
+      ],
+      "additionalProperties": false,
+      "description": "First event after subscribing has null rates (no earlier sample yet)."
+    }
+  }
+}

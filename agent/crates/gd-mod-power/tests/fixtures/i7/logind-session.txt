@@ -1,0 +1,4 @@
+{"type":"s","data":"wayland"}
+{"type":"s","data":"user"}
+{"type":"b","data":true}
+{"type":"b","data":false}

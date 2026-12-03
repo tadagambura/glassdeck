@@ -1,0 +1,94 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:glassdeck:v1:power",
+  "title": "power: logind (lock: power.lock, Benign; the rest: power.shutdown, Destructive)",
+  "$defs": {
+    "LockParams": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false,
+      "description": "No parameters."
+    },
+    "SuspendParams": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false,
+      "description": "No parameters."
+    },
+    "RebootParams": {
+      "type": "object",
+      "properties": {
+        "delay_s": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 3600,
+          "default": 0,
+          "description": "Seconds; cancel stops it until then."
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "ShutdownParams": {
+      "type": "object",
+      "properties": {
+        "delay_s": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 3600,
+          "default": 0,
+          "description": "Seconds; cancel stops it until then."
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "CancelParams": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false,
+      "description": "No parameters."
+    },
+    "ScheduledResult": {
+      "type": "object",
+      "properties": {
+        "at": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        },
+        "action": {
+          "enum": [
+            "lock",
+            "suspend",
+            "reboot",
+            "shutdown"
+          ]
+        }
+      },
+      "required": [
+        "action",
+        "at"
+      ],
+      "additionalProperties": false
+    },
+    "CancelResult": {
+      "type": "object",
+      "properties": {
+        "cancelled": {
+          "type": "boolean",
+          "description": "False when nothing was scheduled."
+        }
+      },
+      "required": [
+        "cancelled"
+      ],
+      "additionalProperties": false
+    }
+  }
+}
