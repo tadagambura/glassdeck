@@ -261,10 +261,11 @@ function Get-Windows {
 # Close all on the Displays page: every window it shows, asked politely (WM_CLOSE),
 # so apps with unsaved work ask on the PC. GlassDeck and its helpers stay open.
 $script:KeepOpen = @('LibreHardwareMonitor', 'OpenRGB', 'FanControl')
-function Close-AllWindows {
+function Close-AllWindows([string[]]$only) {
     $n = 0
     foreach ($w in @((Get-Windows).windows)) {
         if ($script:KeepOpen -contains $w.process -or $w.title -match 'GlassDeck') { continue }
+        if ($only -and $only -notcontains $w.process) { continue }
         if ([GlassDeckNative]::CloseWindow([long]$w.id)) { $n++ }
     }
     $n
@@ -1390,7 +1391,8 @@ function Invoke-Request($ctx) {
             Send-Json $ctx 200 @{ ok = $true; message = $msg }; return
         }
         '^POST /windows/closeall$' {
-            $n = Close-AllWindows
+            $b = Read-Body $ctx
+            $n = Close-AllWindows @($b.only | Where-Object { $_ } | ForEach-Object { [string]$_ })
             Send-Json $ctx 200 @{ ok = $true; closed = $n; message = $(if ($n) { "Closing $n app$(if ($n -ne 1) { 's' })" } else { 'Nothing to close' }) }; return
         }
         '^GET /processes$' { Send-Json $ctx 200 @(Get-ProcessList); return }

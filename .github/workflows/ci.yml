@@ -94,10 +94,10 @@ jobs:
           if (Get-Process -Id $np.Id -ErrorAction SilentlyContinue) { throw 'End task did not end notepad' }
           Write-Host "endtask: $($r.message)"
 
-          # Close all: closes an unsaved-free notepad politely
+          # Close all: closes an unsaved-free notepad politely (limited to notepad: the runner's own terminal is a window too)
           $np = Start-Process notepad -PassThru
           Start-Sleep 1.5
-          $r = Invoke-RestMethod http://localhost:8787/windows/closeall -Method Post -Headers $h -Body '{}' -ContentType 'application/json'
+          $r = Invoke-RestMethod http://localhost:8787/windows/closeall -Method Post -Headers $h -Body '{"only":["notepad"]}' -ContentType 'application/json'
           Write-Host "close all: $($r.message)"
           Start-Sleep 1.5
           if ($r.closed -lt 1 -or (Get-Process -Id $np.Id -ErrorAction SilentlyContinue)) { throw 'Close all did not close notepad' }
