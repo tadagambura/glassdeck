@@ -16,7 +16,7 @@
 'use strict';
 
 (function (root) {
-  const CODES = { forbidden: -32001, unsupported: -32002, needs_setup: -32003, confirm_required: -32004, rate_limited: -32005, backend: -32010, not_found: -32011 };
+  const CODES = { method_not_found: -32601, invalid_params: -32602, forbidden: -32001, unsupported: -32002, needs_setup: -32003, confirm_required: -32004, rate_limited: -32005, backend: -32010, not_found: -32011 };
 
   class GdError extends Error {
     constructor({ kind = 'rpc', code = null, message = 'Something went wrong.', data = null, status } = {}) {
