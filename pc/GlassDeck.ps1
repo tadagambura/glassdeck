@@ -15,6 +15,8 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+# names start.cmd's window, so the Displays page's Close all leaves it open
+try { $Host.UI.RawUI.WindowTitle = 'GlassDeck' } catch { }
 $Version = '0.1.0'
 
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
@@ -254,6 +256,18 @@ function Get-Windows {
         }
     })
     [ordered]@{ monitors = @(Get-MonitorsPublic); windows = $wins }
+}
+
+# Close all on the Displays page: every window it shows, asked politely (WM_CLOSE),
+# so apps with unsaved work ask on the PC. GlassDeck and its helpers stay open.
+$script:KeepOpen = @('LibreHardwareMonitor', 'OpenRGB', 'FanControl')
+function Close-AllWindows {
+    $n = 0
+    foreach ($w in @((Get-Windows).windows)) {
+        if ($script:KeepOpen -contains $w.process -or $w.title -match 'GlassDeck') { continue }
+        if ([GlassDeckNative]::CloseWindow([long]$w.id)) { $n++ }
+    }
+    $n
 }
 
 # zone: full, left, right, top, bottom, tl, tr, bl, br, move (fx/fy = where
@@ -1374,6 +1388,10 @@ function Invoke-Request($ctx) {
             $b = Read-Body $ctx
             $msg = Set-WindowZone ([string]$b.id) ([string]$b.op) ([int]$b.monitor) ([string]$b.zone) ([double]$b.fx) ([double]$b.fy)
             Send-Json $ctx 200 @{ ok = $true; message = $msg }; return
+        }
+        '^POST /windows/closeall$' {
+            $n = Close-AllWindows
+            Send-Json $ctx 200 @{ ok = $true; closed = $n; message = $(if ($n) { "Closing $n app$(if ($n -ne 1) { 's' })" } else { 'Nothing to close' }) }; return
         }
         '^GET /processes$' { Send-Json $ctx 200 @(Get-ProcessList); return }
         '^POST /endtask$' {

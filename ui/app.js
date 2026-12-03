@@ -46,6 +46,7 @@ const SVG = {
   sleep: '<svg viewBox="0 0 24 24"><path d="M12.3 2a9.9 9.9 0 1 0 9.6 12.4A8 8 0 0 1 12.3 2z"/></svg>',
   power: '<svg viewBox="0 0 24 24"><path d="M13 3h-2v10h2zm4.83 2.17-1.42 1.42A6.92 6.92 0 0 1 19 12a7 7 0 1 1-11.42-5.42L6.17 5.17A8.93 8.93 0 0 0 3 12a9 9 0 0 0 18 0c0-2.74-1.23-5.18-3.17-6.83z"/></svg>',
   fan: '<svg viewBox="0 0 24 24"><path d="M12 11a1 1 0 1 0 0 2 1 1 0 0 0 0-2zm.5-9C17 2 17.11 5.57 14.75 6.75c-.99.49-1.43 1.54-1.62 2.47.48.2.9.51 1.22.91 3.7-2 7.65-1.21 7.65 2.37 0 4.5-3.57 4.6-4.75 2.23-.5-.99-1.56-1.43-2.49-1.62-.2.49-.52.91-.92 1.23 1.99 3.69 1.2 7.66-2.38 7.66-4.5 0-4.6-3.58-2.24-4.76.98-.49 1.42-1.53 1.62-2.45-.49-.2-.92-.52-1.24-.92C5.92 14 2 13.2 2 9.62 2 5.12 5.56 5 6.74 7.37c.5.99 1.55 1.42 2.48 1.62.19-.48.51-.9.9-1.22C8.13 4.09 8.93.12 12.5 2z"/></svg>',
+  closeAll: '<svg viewBox="0 0 24 24"><path d="M19 3H5a2 2 0 0 0-2 2v14c0 1.1.9 2 2 2h14a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2zm0 16H5V8h14zM8.9 11.4l1.4-1.4 1.7 1.7 1.7-1.7 1.4 1.4-1.7 1.7 1.7 1.7-1.4 1.4-1.7-1.7-1.7 1.7-1.4-1.4 1.7-1.7z"/></svg>',
   monitor: '<svg viewBox="0 0 24 24"><path d="M21 3H3a2 2 0 0 0-2 2v11c0 1.1.9 2 2 2h7v2H8v2h8v-2h-2v-2h7a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2zm0 13H3V5h18z"/></svg>',
   tablet: '<svg viewBox="0 0 24 24"><path d="M19 1H5a2 2 0 0 0-2 2v18c0 1.1.9 2 2 2h14a2 2 0 0 0 2-2V3a2 2 0 0 0-2-2zm-7 21a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3zm7-4H5V4h14z"/></svg>',
   open: '<svg viewBox="0 0 24 24"><path d="M19 19H5V5h7V3H5a2 2 0 0 0-2 2v14c0 1.1.9 2 2 2h14a2 2 0 0 0 2-2v-7h-2zM14 3v2h3.59l-9.83 9.83 1.41 1.41L19 6.41V10h2V3z"/></svg>',
@@ -1206,10 +1207,46 @@ function zoneAt(fx, fy, portrait) {
 
 function buildDisplays(sec) {
   sec.classList.add('displays-page');
-  sec.innerHTML = `<div class="dmap" data-dmap><div class="hint">Loading displays…</div></div>
+  sec.innerHTML = `<div class="dbox"><div class="dmap" data-dmap><div class="hint">Loading displays…</div></div>
+    <button class="dclose" data-closeall hidden>${SVG.closeAll}<span>Close all</span></button></div>
     <div class="dfoot"><div class="dtray glass"><span class="tl">Minimised</span><div class="tray" data-tray></div></div>
     <div class="dhint">Drag a window · top = full screen · sides = half · corners = quarter · hold for more</div></div>`;
+  const btn = sec.querySelector('[data-closeall]');
+  attachPress(btn, { scale: false, tap: () => closeAllTap(btn) });
   if (winData) requestAnimationFrame(drawDisplays);
+}
+
+// What Close all would close: what the page shows, minus GlassDeck and its helpers.
+const KEEP_OPEN = ['librehardwaremonitor', 'openrgb', 'fancontrol'];
+function closable() {
+  return ((winData && winData.windows) || []).filter((w) => !KEEP_OPEN.includes((w.process || '').toLowerCase()) && !/GlassDeck/.test(w.title || ''));
+}
+
+// Two taps: the first asks "Close 6 apps?", the second does it.
+let closeArm = null;
+async function closeAllTap(btn) {
+  const n = closable().length;
+  if (!n) { toast('No apps open'); return; }
+  if (!closeArm) {
+    haptic(10);
+    btn.classList.add('armed');
+    btn.querySelector('span').textContent = `Close ${n} app${n === 1 ? '' : 's'}?`;
+    closeArm = setTimeout(() => disarmClose(btn), 3500);
+    return;
+  }
+  disarmClose(btn);
+  haptic(20);
+  try {
+    const r = await api('/windows/closeall', { method: 'POST', body: {} });
+    toast(r.closed ? `${r.message}. Any with unsaved work will ask on the PC.` : r.message);
+  } catch (e) { toast(e.message, true); }
+  setTimeout(refreshWindows, 400);
+  setTimeout(refreshWindows, 2000);
+}
+function disarmClose(btn) {
+  clearTimeout(closeArm); closeArm = null;
+  btn.classList.remove('armed');
+  btn.querySelector('span').textContent = 'Close all';
 }
 
 function onDisplaysPage() {
@@ -1249,9 +1286,12 @@ function drawDisplays() {
   const maxX = Math.max(...mons.map((m) => m.x + m.width)), maxY = Math.max(...mons.map((m) => m.y + m.height));
   const box = map.getBoundingClientRect();
   const gap = 18;
-  const sc = Math.min((box.width - gap * (mons.length + 1)) / (maxX - minX), (box.height - 20) / (maxY - minY));
+  const top = 58; // room for Close all
+  const sc = Math.min((box.width - gap * (mons.length + 1)) / (maxX - minX), (box.height - 20 - top) / (maxY - minY));
   const totalW = (maxX - minX) * sc + gap * (mons.length - 1), totalH = (maxY - minY) * sc;
-  const ox = (box.width - totalW) / 2, oy = (box.height - totalH) / 2;
+  const ox = (box.width - totalW) / 2, oy = top + (box.height - top - totalH) / 2;
+  const ca = document.querySelector('.page[data-kind="displays"] [data-closeall]');
+  if (ca) { ca.hidden = false; ca.disabled = !closable().length; }
   const order = mons.slice().sort((a, b) => a.x - b.x);
 
   map.innerHTML = '';
