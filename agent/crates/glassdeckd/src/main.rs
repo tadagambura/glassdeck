@@ -95,6 +95,7 @@ fn schema_store() -> Result<SchemaStore, String> {
         ("agent", agent_module::SCHEMAS),
         ("apps", gd_mod_apps::SCHEMAS),
         ("audio", gd_mod_audio::SCHEMAS),
+        ("display", gd_mod_display::SCHEMAS),
         ("media", gd_mod_media::SCHEMAS),
         ("power", gd_mod_power::SCHEMAS),
         ("process", gd_mod_process::SCHEMAS),
@@ -118,6 +119,7 @@ fn modules() -> Vec<Arc<dyn Module>> {
         gd_mod_audio::module(),
         gd_mod_apps::module(),
         gd_mod_soundboard::module(),
+        gd_mod_display::module(),
     ]
 }
 

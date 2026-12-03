@@ -1,0 +1,25 @@
+[package]
+name = "gd-mod-display"
+description = "GlassDeck display module: Extra Display, a GNOME virtual monitor streamed to the deck"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+gd-core = { path = "../gd-core" }
+futures.workspace = true
+hex.workspace = true
+rand.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["process"] }
+tokio-util.workspace = true
+tracing.workspace = true
+zbus.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["process", "rt-multi-thread", "macros"] }
+
+[lints]
+workspace = true
