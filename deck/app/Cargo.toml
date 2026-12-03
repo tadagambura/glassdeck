@@ -14,5 +14,8 @@ gd-deck = { path = "../core" }
 serde_json = "1"
 tauri = { version = "2", features = [] }
 
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_System_Power"] }
+
 [lints]
 workspace = true

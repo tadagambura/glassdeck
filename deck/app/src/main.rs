@@ -4,6 +4,8 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod kiosk;
+
 use std::sync::Arc;
 
 use gd_deck::{Deck, DeckError, Emit, Found, HostView, Options, Store};
@@ -96,6 +98,12 @@ fn gd_forget(app: S<'_>, host: String) -> Result<(), DeckError> {
 
 fn main() {
     tauri::Builder::default()
+        .manage(kiosk::Awake::default())
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::Focused(focused) = event {
+                kiosk::focus_changed(window.app_handle(), *focused);
+            }
+        })
         .setup(|app| {
             let emit = Arc::new(ToWebview(app.handle().clone()));
             let deck = Store::default_dir()
@@ -115,6 +123,8 @@ fn main() {
             gd_pair_confirm,
             gd_forget,
             gd_discover,
+            kiosk::deck_fullscreen,
+            kiosk::deck_keep_awake,
         ])
         .run(tauri::generate_context!())
         .expect("GlassDeck couldn't start");

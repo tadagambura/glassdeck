@@ -96,6 +96,11 @@
       /** PCs announcing themselves on the LAN (DNS-SD), after listening ~2.5 s.
           -> [{ name, id, addrs: ['ip:port', ...] best first, paired }] */
       discover: (ms) => invoke('gd_discover', { ms: ms || null }),
+      /** The deck's own window: full screen, and keeping the screen on while in front. */
+      app: {
+        fullscreen: (on) => invoke('deck_fullscreen', { on: !!on }),
+        keepAwake: (on) => invoke('deck_keep_awake', { on: !!on }),
+      },
     };
   }
 

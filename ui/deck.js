@@ -121,6 +121,8 @@ async function deckBoot() {
   poke();
 
   DECK.booted = true;
+  if (S.prefs.homeOnStart) DECK.page = 'home';
+  deckKiosk();
   deckNav();
   deckShow('connecting');
   try {
@@ -138,10 +140,12 @@ function deckNav() {
   nav.innerHTML = deckPages().map((p) => `<button class="ni" type="button" role="tab" data-page="${esc(p.id)}">${p.icon}<span>${esc(p.label)}</span></button>`).join('')
     + `<div class="sec">PCs</div>
     <button class="ni" type="button" data-pcs>${SVG.monitor}<span>Paired PCs</span></button>
-    <button class="ni" type="button" data-add><span class="deck-plus">+</span><span>Add a PC</span></button>`;
+    <button class="ni" type="button" data-add><span class="deck-plus">+</span><span>Add a PC</span></button>
+    <button class="ni" type="button" data-this>${SVG.gear}<span>This deck</span></button>`;
   nav.querySelectorAll('[data-page]').forEach((b) => b.addEventListener('click', () => deckGo(b.dataset.page)));
   nav.querySelector('[data-pcs]').addEventListener('click', deckHostsSheet);
   nav.querySelector('[data-add]').addEventListener('click', () => deckPairSheet(false));
+  nav.querySelector('[data-this]').addEventListener('click', deckSettingsSheet);
   deckMarkNav();
 }
 
@@ -336,6 +340,46 @@ function deckRenderLive(el, t) {
     ...(t.gpus || []).map((g) => [g.name || 'Graphics', fmtPct(g.util_pct) + fmtTemp(g.temp_c)]),
   ];
   el.innerHTML = rows.map(([k, v]) => `<div class="deck-kv"><span>${esc(k)}</span><b>${esc(v)}</b></div>`).join('');
+}
+
+// ------------------------------------------------------- this deck
+// Full screen and "keep the screen on" are on unless turned off: the deck
+// usually sits on a desk in tablet mode. With a keyboard, holding Esc for two
+// seconds leaves full screen too.
+const deckPref = (k) => S.prefs[k] !== false;
+
+function deckKiosk() {
+  GD.app.fullscreen(deckPref('deckFull')).catch((e) => console.warn(e.message));
+  GD.app.keepAwake(deckPref('deckAwake')).catch((e) => console.warn(e.message));
+  let held = null;
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || e.repeat || held || !deckPref('deckFull')) return;
+    held = setTimeout(() => {
+      held = null;
+      deckSetKiosk('deckFull', false);
+      toast('Left full screen. Turn it back on in This deck.');
+    }, 2000);
+  });
+  document.addEventListener('keyup', (e) => {
+    if (e.key === 'Escape' && held) { clearTimeout(held); held = null; }
+  });
+}
+
+function deckSetKiosk(k, on) {
+  S.prefs[k] = on;
+  savePrefs();
+  (k === 'deckFull' ? GD.app.fullscreen(on) : GD.app.keepAwake(on)).catch((e) => toast(e.message, true));
+}
+
+function deckSettingsSheet() {
+  const row = (k, label) => `<label class="switch"><span>${label}</span><input type="checkbox" data-kiosk="${k}" ${deckPref(k) ? 'checked' : ''}></label>`;
+  const s = openSheet(`<h2>This deck</h2><p class="sub">How GlassDeck behaves on this screen.</p>
+    ${row('deckFull', 'Full screen (hold Esc for 2 seconds to leave)')}
+    ${row('deckAwake', 'Keep the screen on while GlassDeck is in front')}
+    ${PREF_ROWS.flatMap(([, rows]) => rows).filter(([k]) => k === 'homeOnStart' || k === 'animate').map(([k, n]) => `<label class="switch"><span>${n}</span><input type="checkbox" data-pref="${k}"></label>`).join('')}
+    <label class="switch"><span>Dim to a clock when idle</span><input type="checkbox" data-pref="dim"></label>`);
+  s.querySelectorAll('[data-kiosk]').forEach((i) => i.addEventListener('change', () => deckSetKiosk(i.dataset.kiosk, i.checked)));
+  wirePrefs(s);
 }
 
 // ------------------------------------------------------------ PC list
