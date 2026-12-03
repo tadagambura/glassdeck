@@ -42,9 +42,7 @@ pub fn unseal(sealed: &[u8]) -> io::Result<Vec<u8>> {
     }
     if let Some(body) = sealed.strip_prefix(PLAIN) {
         if cfg!(windows) {
-            return Err(bad(
-                "This key isn't sealed. A Windows deck only accepts a DPAPI-sealed key.",
-            ));
+            return Err(bad("This key isn't sealed. A Windows deck only accepts a DPAPI-sealed key."));
         }
         return Ok(body.to_vec());
     }
@@ -70,10 +68,7 @@ mod dpapi {
 
     fn blob(bytes: &[u8]) -> io::Result<CRYPT_INTEGER_BLOB> {
         let len = u32::try_from(bytes.len()).map_err(|_| io::Error::other("too large to seal"))?;
-        Ok(CRYPT_INTEGER_BLOB {
-            cbData: len,
-            pbData: bytes.as_ptr().cast_mut(),
-        })
+        Ok(CRYPT_INTEGER_BLOB { cbData: len, pbData: bytes.as_ptr().cast_mut() })
     }
 
     /// Copies DPAPI's output and frees it.
@@ -91,10 +86,7 @@ mod dpapi {
     pub fn protect(plain: &[u8]) -> io::Result<Vec<u8>> {
         let input = blob(plain)?;
         let entropy = blob(ENTROPY)?;
-        let mut out = CRYPT_INTEGER_BLOB {
-            cbData: 0,
-            pbData: ptr::null_mut(),
-        };
+        let mut out = CRYPT_INTEGER_BLOB { cbData: 0, pbData: ptr::null_mut() };
         // SAFETY: every pointer is valid for the call; DPAPI only reads `input` and `entropy`.
         let ok = unsafe {
             CryptProtectData(
@@ -117,10 +109,7 @@ mod dpapi {
     pub fn unprotect(sealed: &[u8]) -> io::Result<Vec<u8>> {
         let input = blob(sealed)?;
         let entropy = blob(ENTROPY)?;
-        let mut out = CRYPT_INTEGER_BLOB {
-            cbData: 0,
-            pbData: ptr::null_mut(),
-        };
+        let mut out = CRYPT_INTEGER_BLOB { cbData: 0, pbData: ptr::null_mut() };
         // SAFETY: as in `protect`.
         let ok = unsafe {
             CryptUnprotectData(

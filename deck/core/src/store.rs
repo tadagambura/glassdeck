@@ -27,11 +27,7 @@ pub struct SavedHost {
 
 impl SavedHost {
     pub fn paired(&self) -> PairedHost {
-        PairedHost {
-            id: self.id.clone(),
-            name: self.name.clone(),
-            addr: self.addr.clone(),
-        }
+        PairedHost { id: self.id.clone(), name: self.name.clone(), addr: self.addr.clone() }
     }
 }
 
@@ -53,11 +49,7 @@ impl Store {
     /// `%APPDATA%\GlassDeck` on Windows; `$XDG_CONFIG_HOME/glassdeck-deck` (or
     /// `~/.config/glassdeck-deck`) elsewhere, for development.
     pub fn default_dir() -> io::Result<PathBuf> {
-        let env = |k: &str| {
-            std::env::var_os(k)
-                .filter(|v| !v.is_empty())
-                .map(PathBuf::from)
-        };
+        let env = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
         if cfg!(windows) {
             return env("APPDATA")
                 .map(|d| d.join("GlassDeck"))
@@ -66,12 +58,7 @@ impl Store {
         env("XDG_CONFIG_HOME")
             .or_else(|| env("HOME").map(|h| h.join(".config")))
             .map(|d| d.join("glassdeck-deck"))
-            .ok_or_else(|| {
-                io::Error::new(
-                    io::ErrorKind::NotFound,
-                    "neither XDG_CONFIG_HOME nor HOME is set",
-                )
-            })
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "neither XDG_CONFIG_HOME nor HOME is set"))
     }
 
     pub fn dir(&self) -> &Path {
@@ -95,8 +82,7 @@ impl Store {
         match std::fs::read(&path) {
             Ok(sealed) => {
                 let pem = secret::unseal(&sealed)?;
-                let pem =
-                    String::from_utf8(pem).map_err(|_| invalid("the deck's key isn't text"))?;
+                let pem = String::from_utf8(pem).map_err(|_| invalid("the deck's key isn't text"))?;
                 Identity::from_pem(&pem).map_err(|e| invalid(&e.to_string()))
             }
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
@@ -112,8 +98,8 @@ impl Store {
     pub fn hosts(&self) -> io::Result<Vec<SavedHost>> {
         match std::fs::read(self.hosts_path()) {
             Ok(b) => {
-                let f: HostsFile = serde_json::from_slice(&b)
-                    .map_err(|e| invalid(&format!("hosts.json is damaged: {e}")))?;
+                let f: HostsFile =
+                    serde_json::from_slice(&b).map_err(|e| invalid(&format!("hosts.json is damaged: {e}")))?;
                 Ok(f.hosts)
             }
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
@@ -122,10 +108,7 @@ impl Store {
     }
 
     pub fn save_hosts(&self, hosts: &[SavedHost]) -> io::Result<()> {
-        let f = HostsFile {
-            version: 1,
-            hosts: hosts.to_vec(),
-        };
+        let f = HostsFile { version: 1, hosts: hosts.to_vec() };
         let b = serde_json::to_vec_pretty(&f).map_err(io::Error::other)?;
         gd_net::fsutil::write_private(&self.hosts_path(), &b)
     }
@@ -145,9 +128,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let s = Store::new(dir.path().join("GlassDeck"));
         let a = s.identity("deck").unwrap();
-        let b = Store::new(dir.path().join("GlassDeck"))
-            .identity("deck")
-            .unwrap();
+        let b = Store::new(dir.path().join("GlassDeck")).identity("deck").unwrap();
         assert_eq!(a.id(), b.id());
         let raw = std::fs::read(s.identity_path()).unwrap();
         if cfg!(windows) {
@@ -161,11 +142,7 @@ mod tests {
         let s = Store::new(dir.path());
         std::fs::write(s.identity_path(), b"GDPLAIN1nonsense").unwrap();
         assert!(s.identity("deck").is_err());
-        assert_eq!(
-            std::fs::read(s.identity_path()).unwrap(),
-            b"GDPLAIN1nonsense",
-            "left alone"
-        );
+        assert_eq!(std::fs::read(s.identity_path()).unwrap(), b"GDPLAIN1nonsense", "left alone");
     }
 
     #[test]
@@ -173,12 +150,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let s = Store::new(dir.path());
         assert!(s.hosts().unwrap().is_empty());
-        let h = SavedHost {
-            id: "ab".repeat(32),
-            name: "i7".into(),
-            addr: "10.0.0.2:8788".into(),
-            paired_at: 5,
-        };
+        let h = SavedHost { id: "ab".repeat(32), name: "i7".into(), addr: "10.0.0.2:8788".into(), paired_at: 5 };
         s.save_hosts(std::slice::from_ref(&h)).unwrap();
         assert_eq!(s.hosts().unwrap(), vec![h]);
     }

@@ -55,24 +55,14 @@ pub struct DeckError {
 
 impl DeckError {
     pub fn new(kind: &'static str, message: impl Into<String>) -> Self {
-        Self {
-            kind,
-            code: None,
-            message: message.into(),
-            data: None,
-        }
+        Self { kind, code: None, message: message.into(), data: None }
     }
 }
 
 impl From<ClientError> for DeckError {
     fn from(e: ClientError) -> Self {
         match e {
-            ClientError::Rpc(r) => Self {
-                kind: "rpc",
-                code: Some(r.code),
-                message: r.message,
-                data: r.data,
-            },
+            ClientError::Rpc(r) => Self { kind: "rpc", code: Some(r.code), message: r.message, data: r.data },
             ClientError::Connect(m) => Self::new("connect", m),
             ClientError::Refused(m) => Self::new("refused", m),
             ClientError::Pairing(m) => Self::new("pairing", m),
@@ -117,12 +107,7 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 
 impl Deck {
     /// Opens the store, making the device identity on first run.
-    pub fn open(
-        store: Store,
-        device_name: &str,
-        emit: Arc<dyn Emit>,
-        opts: Options,
-    ) -> Result<Arc<Self>, DeckError> {
+    pub fn open(store: Store, device_name: &str, emit: Arc<dyn Emit>, opts: Options) -> Result<Arc<Self>, DeckError> {
         let identity = store.identity(device_name)?;
         let hosts = store.hosts()?;
         Ok(Arc::new(Self {
@@ -153,11 +138,7 @@ impl Deck {
                 addr: h.addr.clone(),
                 online: conns
                     .get(&h.id)
-                    .and_then(|s| {
-                        s.try_lock()
-                            .ok()
-                            .and_then(|c| c.as_ref().map(|c| !c.closed().is_cancelled()))
-                    })
+                    .and_then(|s| s.try_lock().ok().and_then(|c| c.as_ref().map(|c| !c.closed().is_cancelled())))
                     .unwrap_or(false),
             })
             .collect()
@@ -174,10 +155,7 @@ impl Deck {
     /// The open session to `host`, connecting if there is none.
     async fn client(&self, host: &str) -> Result<Arc<Client>, DeckError> {
         let saved = self.saved(host)?;
-        let slot = lock(&self.conns)
-            .entry(saved.id.clone())
-            .or_default()
-            .clone();
+        let slot = lock(&self.conns).entry(saved.id.clone()).or_default().clone();
         let mut g = slot.lock().await;
         if let Some(c) = g.as_ref()
             && !c.closed().is_cancelled()
@@ -201,12 +179,7 @@ impl Deck {
 
     /// Starts a subscription and returns its id. Its events arrive as [`EVENT`].
     /// If the session drops, it resubscribes on its own until [`Deck::unsubscribe`].
-    pub async fn subscribe(
-        self: &Arc<Self>,
-        host: &str,
-        topic: &str,
-        params: Value,
-    ) -> Result<String, DeckError> {
+    pub async fn subscribe(self: &Arc<Self>, host: &str, topic: &str, params: Value) -> Result<String, DeckError> {
         let client = self.client(host).await?;
         let first = client.subscribe(topic, params.clone()).await?;
         let id = format!("d{}", self.next_sub.fetch_add(1, Ordering::Relaxed));
@@ -236,21 +209,13 @@ impl Deck {
     ///
     /// Emits [`PAIR_WORDS`] and waits for [`Deck::confirm_pair`]; then the PC's
     /// owner must approve on the PC too. Only one pairing runs at a time.
-    pub async fn pair(
-        self: &Arc<Self>,
-        addr: &str,
-        code: &str,
-        device_name: &str,
-    ) -> Result<HostView, DeckError> {
+    pub async fn pair(self: &Arc<Self>, addr: &str, code: &str, device_name: &str) -> Result<HostView, DeckError> {
         let addr = normalize_addr(addr)?;
         let (tx, rx) = tokio::sync::oneshot::channel::<bool>();
         {
             let mut p = lock(&self.pairing);
             if p.is_some() {
-                return Err(DeckError::new(
-                    "busy",
-                    "Another pairing is already running.",
-                ));
+                return Err(DeckError::new("busy", "Another pairing is already running."));
             }
             *p = Some(tx);
         }
@@ -267,12 +232,7 @@ impl Deck {
         *lock(&self.pairing) = None;
         let host = r?;
 
-        let saved = SavedHost {
-            id: host.id,
-            name: host.name,
-            addr,
-            paired_at: unix_now(),
-        };
+        let saved = SavedHost { id: host.id, name: host.name, addr, paired_at: unix_now() };
         {
             let mut hosts = lock(&self.hosts);
             hosts.retain(|h| h.id != saved.id);
@@ -281,21 +241,14 @@ impl Deck {
         }
         // a session from before the new pairing would carry the old grants
         self.drop_session(&saved.id);
-        Ok(HostView {
-            id: saved.id,
-            name: saved.name,
-            addr: saved.addr,
-            online: false,
-        })
+        Ok(HostView { id: saved.id, name: saved.name, addr: saved.addr, online: false })
     }
 
     /// The person's answer to the words: `true` if they match the PC's.
     /// `false` also cancels a pairing that hasn't shown words yet.
     /// Returns whether a pairing was waiting.
     pub fn confirm_pair(&self, matches: bool) -> bool {
-        lock(&self.pairing)
-            .take()
-            .is_some_and(|tx| tx.send(matches).is_ok())
+        lock(&self.pairing).take().is_some_and(|tx| tx.send(matches).is_ok())
     }
 
     /// Forgets a PC: drops its session and subscriptions and removes it from the
@@ -306,10 +259,7 @@ impl Deck {
             let before = hosts.len();
             hosts.retain(|h| h.id != host);
             if hosts.len() == before {
-                return Err(DeckError::new(
-                    "unknown_host",
-                    "That PC isn't paired with this deck.",
-                ));
+                return Err(DeckError::new("unknown_host", "That PC isn't paired with this deck."));
             }
             self.store.save_hosts(&hosts)?;
         }
@@ -412,12 +362,7 @@ impl SubRun {
 /// "host", "host:port", "[v6]", "[v6]:port" or a bare IPv6 address → "host:port".
 pub fn normalize_addr(addr: &str) -> Result<String, DeckError> {
     let a = addr.trim();
-    let bad = || {
-        DeckError::new(
-            "connect",
-            format!("“{a}” isn't a PC address. Type it like 192.168.1.20."),
-        )
-    };
+    let bad = || DeckError::new("connect", format!("“{a}” isn't a PC address. Type it like 192.168.1.20."));
     if a.is_empty() || a.chars().any(|c| c.is_whitespace() || "/?#@\\".contains(c)) {
         return Err(bad());
     }
@@ -450,10 +395,7 @@ pub fn normalize_addr(addr: &str) -> Result<String, DeckError> {
 }
 
 fn unix_now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
 #[cfg(test)]
@@ -469,24 +411,20 @@ mod tests {
         assert_eq!(ok("fe80::1"), "[fe80::1]:8788");
         assert_eq!(ok("[fe80::1]"), "[fe80::1]:8788");
         assert_eq!(ok("[fe80::1]:9"), "[fe80::1]:9");
-        for bad in [
-            "", "a b", "http://x", "x:", ":80", "x:0", "x:99999", "[nope]", "[::1]x", "a:b:c",
-        ] {
+        for bad in ["", "a b", "http://x", "x:", ":80", "x:0", "x:99999", "[nope]", "[::1]x", "a:b:c"] {
             assert!(normalize_addr(bad).is_err(), "{bad}");
         }
     }
 
     #[test]
     fn errors_keep_protocol_codes_for_the_ui() {
-        let r = gd_core::RpcError::new(-32004, "Confirm first")
-            .with_data(json!({ "confirm_token": "t" }));
+        let r = gd_core::RpcError::new(-32004, "Confirm first").with_data(json!({ "confirm_token": "t" }));
         let e = serde_json::to_value(DeckError::from(ClientError::Rpc(r))).unwrap();
         assert_eq!(
             e,
             json!({ "kind": "rpc", "code": -32004, "message": "Confirm first", "data": { "confirm_token": "t" } })
         );
-        let e = serde_json::to_value(DeckError::from(ClientError::Connect("No answer".into())))
-            .unwrap();
+        let e = serde_json::to_value(DeckError::from(ClientError::Connect("No answer".into()))).unwrap();
         assert_eq!(e, json!({ "kind": "connect", "message": "No answer" }));
     }
 }

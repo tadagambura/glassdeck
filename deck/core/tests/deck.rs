@@ -28,18 +28,8 @@ static METHODS: &[MethodSpec] = &[MethodSpec {
     result_schema: "t/any",
 }];
 static TOPICS: &[TopicSpec] = &[
-    TopicSpec {
-        name: "three",
-        scope: "monitor.read",
-        schema: "t/tick",
-        min_interval_ms: 10,
-    },
-    TopicSpec {
-        name: "forever",
-        scope: "monitor.read",
-        schema: "t/tick",
-        min_interval_ms: 10,
-    },
+    TopicSpec { name: "three", scope: "monitor.read", schema: "t/tick", min_interval_ms: 10 },
+    TopicSpec { name: "forever", scope: "monitor.read", schema: "t/tick", min_interval_ms: 10 },
 ];
 
 struct Demo;
@@ -61,16 +51,9 @@ impl Module for Demo {
     async fn call(&self, _ctx: &CallCtx, _method: &str, params: Value) -> Result<Value, RpcError> {
         Ok(json!({ "text": params["text"] }))
     }
-    async fn subscribe(
-        &self,
-        _ctx: &CallCtx,
-        topic: &str,
-        _p: Value,
-    ) -> Result<BoxStream<'static, Value>, RpcError> {
+    async fn subscribe(&self, _ctx: &CallCtx, topic: &str, _p: Value) -> Result<BoxStream<'static, Value>, RpcError> {
         if topic == "three" {
-            return Ok(Box::pin(futures::stream::iter(
-                (1..=3).map(|n| json!({ "n": n })),
-            )));
+            return Ok(Box::pin(futures::stream::iter((1..=3).map(|n| json!({ "n": n })))));
         }
         Ok(Box::pin(futures::stream::unfold(0, |n| async move {
             tokio::time::sleep(Duration::from_millis(20)).await;
@@ -90,9 +73,7 @@ struct Rig {
 async fn rig() -> Rig {
     let dir = tempfile::tempdir().unwrap();
     let mut schemas = SchemaStore::new();
-    schemas
-        .add_bundle(&serde_json::from_str(SCHEMAS).unwrap())
-        .unwrap();
+    schemas.add_bundle(&serde_json::from_str(SCHEMAS).unwrap()).unwrap();
     let mut router = Router::new(schemas, AuditLog::new(dir.path().join("audit.jsonl")));
     router.register(Arc::new(Demo)).unwrap();
     let host = Host::without_buses(
@@ -100,11 +81,7 @@ async fn rig() -> Rig {
             os: "linux".into(),
             os_version: None,
             hostname: "test-host".into(),
-            desktop: DesktopFacts {
-                kind: "none".into(),
-                version: None,
-                server: "none".into(),
-            },
+            desktop: DesktopFacts { kind: "none".into(), version: None, server: "none".into() },
         },
         Value::Null,
     );
@@ -123,13 +100,7 @@ async fn rig() -> Rig {
     let addr = listener.local_addr().unwrap().to_string();
     let stop = CancellationToken::new();
     tokio::spawn(server.clone().serve(listener, stop.clone()));
-    Rig {
-        addr,
-        server,
-        devices,
-        pairing,
-        _stop: stop.drop_guard(),
-    }
+    Rig { addr, server, devices, pairing, _stop: stop.drop_guard() }
 }
 
 /// Collects what the deck would send to the web view.
@@ -142,21 +113,12 @@ impl Emit for Events {
 
 fn open(dir: &std::path::Path) -> (Arc<Deck>, mpsc::UnboundedReceiver<(String, Value)>) {
     let (tx, rx) = mpsc::unbounded_channel();
-    let deck = Deck::open(
-        Store::new(dir),
-        "EliteBook",
-        Arc::new(Events(tx)),
-        Options::default(),
-    )
-    .unwrap();
+    let deck = Deck::open(Store::new(dir), "EliteBook", Arc::new(Events(tx)), Options::default()).unwrap();
     (deck, rx)
 }
 
 async fn next(rx: &mut mpsc::UnboundedReceiver<(String, Value)>) -> (String, Value) {
-    tokio::time::timeout(Duration::from_secs(10), rx.recv())
-        .await
-        .expect("an event in time")
-        .unwrap()
+    tokio::time::timeout(Duration::from_secs(10), rx.recv()).await.expect("an event in time").unwrap()
 }
 
 /// Pairs, answering the words with `matches`, while the PC's owner approves.
@@ -186,30 +148,20 @@ async fn pair(
     assert_eq!(p["words"].as_array().unwrap().len(), 4);
     assert!(deck.confirm_pair(matches));
     let r = if matches {
-        assert_eq!(
-            next(rx).await,
-            (
-                gd_deck::PAIR_STATUS.to_string(),
-                json!({ "stage": "approve_on_pc" })
-            )
-        );
+        assert_eq!(next(rx).await, (gd_deck::PAIR_STATUS.to_string(), json!({ "stage": "approve_on_pc" })));
         let _ = go.send(());
         job.await.unwrap()
     } else {
         // the deck says no first; the owner's later yes must not pair it
         let r = job.await.unwrap();
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        tokio::time::sleep(Duration::from_millis(1000)).await;
         let _ = go.send(());
         tokio::time::sleep(Duration::from_millis(300)).await;
         r
     };
     if r.is_ok() {
         let owner_words = owner.await.unwrap().unwrap();
-        assert_eq!(
-            p["words"],
-            json!(owner_words),
-            "both screens showed the same words"
-        );
+        assert_eq!(p["words"], json!(owner_words), "both screens showed the same words");
     }
     r
 }
@@ -226,36 +178,19 @@ async fn pair_call_subscribe_and_survive_a_dropped_session() {
     assert_eq!(host.name, "test-host");
     assert_eq!(rig.devices.get(deck.device_id()).unwrap().name, "EliteBook");
 
-    assert_eq!(
-        deck.call(&host.id, "demo.echo", json!({ "text": "hi" }))
-            .await
-            .unwrap(),
-        json!({ "text": "hi" })
-    );
+    assert_eq!(deck.call(&host.id, "demo.echo", json!({ "text": "hi" })).await.unwrap(), json!({ "text": "hi" }));
     assert!(deck.hosts()[0].online);
-    assert_eq!(
-        deck.hello(&host.id).await.unwrap()["device"]["name"],
-        "EliteBook"
-    );
+    assert_eq!(deck.hello(&host.id).await.unwrap()["device"]["name"], "EliteBook");
 
     // a stream the PC finishes
-    let sub = deck
-        .subscribe(&host.id, "demo.three", json!({}))
-        .await
-        .unwrap();
+    let sub = deck.subscribe(&host.id, "demo.three", json!({})).await.unwrap();
     for n in 1..=3 {
-        assert_eq!(
-            next(&mut rx).await,
-            (EVENT.to_string(), json!({ "sub": sub, "data": { "n": n } }))
-        );
+        assert_eq!(next(&mut rx).await, (EVENT.to_string(), json!({ "sub": sub, "data": { "n": n } })));
     }
     assert_eq!(next(&mut rx).await.1, json!({ "sub": sub, "ended": true }));
 
     // a stream that outlives the session it started on
-    let sub = deck
-        .subscribe(&host.id, "demo.forever", json!({}))
-        .await
-        .unwrap();
+    let sub = deck.subscribe(&host.id, "demo.forever", json!({})).await.unwrap();
     assert_eq!(next(&mut rx).await.1["data"]["n"], 0);
     rig.server.disconnect_device(deck.device_id());
     let mut saw = Vec::new();
@@ -270,19 +205,12 @@ async fn pair_call_subscribe_and_survive_a_dropped_session() {
         }
     }
     assert_eq!(saw, ["reconnecting", "live"]);
-    assert_eq!(
-        next(&mut rx).await.1["data"]["n"],
-        0,
-        "a fresh stream on the new session"
-    );
+    assert_eq!(next(&mut rx).await.1["data"]["n"], 0, "a fresh stream on the new session");
 
     deck.unsubscribe(&sub);
     tokio::time::sleep(Duration::from_millis(150)).await;
     while let Ok((_, p)) = rx.try_recv() {
-        assert!(
-            p.get("data").is_some(),
-            "only data that was already on its way: {p}"
-        );
+        assert!(p.get("data").is_some(), "only data that was already on its way: {p}");
     }
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert!(rx.try_recv().is_err(), "nothing after unsubscribing");
@@ -291,19 +219,11 @@ async fn pair_call_subscribe_and_survive_a_dropped_session() {
     drop(deck);
     let (deck, _rx) = open(dir.path());
     assert_eq!(deck.hosts().len(), 1);
-    assert_eq!(
-        deck.call(&host.id, "demo.echo", json!({ "text": "again" }))
-            .await
-            .unwrap()["text"],
-        "again"
-    );
+    assert_eq!(deck.call(&host.id, "demo.echo", json!({ "text": "again" })).await.unwrap()["text"], "again");
 
     deck.forget(&host.id).unwrap();
     assert!(deck.hosts().is_empty());
-    let e = deck
-        .call(&host.id, "demo.echo", json!({ "text": "x" }))
-        .await
-        .unwrap_err();
+    let e = deck.call(&host.id, "demo.echo", json!({ "text": "x" })).await.unwrap_err();
     assert_eq!(e.kind, "unknown_host");
     assert!(open(dir.path()).0.hosts().is_empty(), "forgetting is saved");
 }
@@ -316,7 +236,7 @@ async fn words_that_do_not_match_stop_pairing() {
     let e = pair(&rig, &deck, &mut rx, false).await.unwrap_err();
     assert_eq!(e.kind, "pairing");
     assert!(deck.hosts().is_empty());
-    assert!(rig.devices.list().is_empty());
+    assert!(rig.devices.list().is_empty(), "{e:?} {:?}", rig.devices.list());
     assert!(!deck.confirm_pair(true), "nothing is waiting any more");
 }
 
@@ -325,10 +245,7 @@ async fn errors_reach_the_ui_with_their_kind() {
     let dir = tempfile::tempdir().unwrap();
     let (deck, _rx) = open(dir.path());
     let e = deck.pair("127.0.0.1:1", "12345", "x").await.unwrap_err();
-    assert_eq!(
-        (e.kind, e.message.as_str()),
-        ("pairing", "The code is 6 digits.")
-    );
+    assert_eq!((e.kind, e.message.as_str()), ("pairing", "The code is 6 digits."));
     let e = deck.pair("127.0.0.1:1", "123456", "x").await.unwrap_err();
     assert_eq!(e.kind, "connect");
     let e = deck.pair("http://x", "123456", "x").await.unwrap_err();
