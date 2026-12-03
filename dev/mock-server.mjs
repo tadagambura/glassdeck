@@ -180,9 +180,10 @@ http.createServer(async (req, res) => {
   }
   // the deck app's fake Tauri bridge: /ui/?mock=deck (dev/deck-mock.js says more)
   if (p === '/dev/deck-mock.js') return send(res, 200, fs.readFileSync(path.join(root, 'dev/deck-mock.js')), 'text/javascript');
+  if (p === '/dev/deck-mock-pages.js') return send(res, 200, fs.readFileSync(path.join(root, 'dev/deck-mock-pages.js')), 'text/javascript');
   if ((p === '/ui' || p === '/ui/index.html') && url.searchParams.get('mock') === 'deck') {
     const html = fs.readFileSync(path.join(root, 'ui/index.html'), 'utf8')
-      .replace('<script src="transport.js">', '<script src="/dev/deck-mock.js"></script>\n  <script src="transport.js">');
+      .replace('<script src="transport.js">', '<script src="/dev/deck-mock.js"></script>\n  <script src="/dev/deck-mock-pages.js"></script>\n  <script src="transport.js">');
     return send(res, 200, html, 'text/html');
   }
   if (p.startsWith('/ui')) {
