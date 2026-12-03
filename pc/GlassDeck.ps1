@@ -17,7 +17,7 @@ param(
 $ErrorActionPreference = 'Stop'
 # names start.cmd's window, so the Displays page's Close all leaves it open
 try { $Host.UI.RawUI.WindowTitle = 'GlassDeck' } catch { }
-$Version = '0.1.0'
+$Version = '0.2.0'
 
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
 Add-Type -Path (Join-Path $PSScriptRoot 'GlassDeck.Native.cs') -ReferencedAssemblies System.Drawing -IgnoreWarnings
@@ -30,6 +30,20 @@ function New-Pin {
     $bytes = New-Object byte[] 4
     [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
     '{0:D6}' -f ([BitConverter]::ToUInt32($bytes, 0) % 1000000)
+}
+
+function New-Secret([int]$bytes) {
+    $b = New-Object byte[] $bytes
+    [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b)
+    -join ($b | ForEach-Object { $_.ToString('x2') })
+}
+
+# The tablet asks "are you my PC?" with a random nonce before it sends the PIN.
+# Only this PC knows pairKey (the tablet gets it once, with the PIN, from /pair).
+function Get-Proof([string]$nonce) {
+    $mac = [System.Security.Cryptography.HMACSHA256]::new([Text.Encoding]::UTF8.GetBytes([string]$script:Config.pairKey))
+    try { -join ($mac.ComputeHash([Text.Encoding]::UTF8.GetBytes("glassdeck:$nonce")) | ForEach-Object { $_.ToString('x2') }) }
+    finally { $mac.Dispose() }
 }
 
 function Save-Config {
@@ -50,6 +64,13 @@ function Read-Config {
     if (-not $script:Config.pin) {
         $script:Config.pin = New-Pin
         Save-Config
+    }
+    # a permanent identity, so the tablet finds this PC again if its address changes
+    foreach ($k in 'pcId', 'pairKey') {
+        if (-not $script:Config.PSObject.Properties[$k] -or -not $script:Config.$k) {
+            $script:Config | Add-Member -NotePropertyName $k -NotePropertyValue (New-Secret $(if ($k -eq 'pcId') { 8 } else { 32 })) -Force
+            Save-Config
+        }
     }
 }
 
@@ -1342,7 +1363,10 @@ function Invoke-Request($ctx) {
     }
 
     if ($path -eq '/hello') {
-        Send-Json $ctx 200 ([ordered]@{ app = 'GlassDeck'; version = $Version; host = $env:COMPUTERNAME; mac = (Get-Mac) })
+        $hello = [ordered]@{ app = 'GlassDeck'; version = $Version; host = $env:COMPUTERNAME; mac = (Get-Mac); id = $script:Config.pcId }
+        $nonce = $req.QueryString['nonce']
+        if ($nonce -and $nonce.Length -le 64) { $hello.proof = Get-Proof $nonce }
+        Send-Json $ctx 200 $hello
         return
     }
 
@@ -1350,6 +1374,7 @@ function Invoke-Request($ctx) {
 
     switch -Regex ("$method $path") {
         '^GET /layout$'  { Send-Json $ctx 200 (Get-Layout); return }
+        '^GET /pair$'    { Send-Json $ctx 200 ([ordered]@{ id = $script:Config.pcId; key = $script:Config.pairKey }); return }
         '^GET /state$'   { Send-Json $ctx 200 (Get-State); return }
         '^GET /apps$'    { Send-Json $ctx 200 @(Get-InstalledApps); return }
         '^GET /monitors$' { Send-Json $ctx 200 @(Get-MonitorsPublic); return }
