@@ -96,6 +96,9 @@
       /** PCs announcing themselves on the LAN (DNS-SD), after listening ~2.5 s.
           -> [{ name, id, addrs: ['ip:port', ...] best first, paired }] */
       discover: (ms) => invoke('gd_discover', { ms: ms || null }),
+      /** Wake-on-LAN to a paired PC that's off. Works once the deck has
+          connected to it while it was on (hosts()[].can_wake). */
+      wake: (host) => invoke('gd_wake', { host }),
       /** The deck's own window: full screen, and keeping the screen on while in front. */
       app: {
         fullscreen: (on) => invoke('deck_fullscreen', { on: !!on }),
@@ -172,6 +175,7 @@
       async cancelPair() {},
       async forget() { throw unsupported('forgetting a PC here'); },
       async discover() { return []; }, // the tablet has its own Find my PC
+      async wake() { throw unsupported('Wake-on-LAN through this transport'); }, // app.js has its own
     };
   }
 

@@ -182,7 +182,13 @@ async fn pair_call_subscribe_and_survive_a_dropped_session() {
 
     assert_eq!(deck.call(&host.id, "demo.echo", json!({ "text": "hi" })).await.unwrap(), json!({ "text": "hi" }));
     assert!(deck.hosts()[0].online);
+    assert!(!deck.hosts()[0].can_wake, "no MAC known before a hello that has one");
+    assert!(deck.wake(&host.id).is_err());
+    rig.server.set_wake_macs(vec!["02:00:00:00:00:01".into(), "not-a-mac".into()]);
     assert_eq!(deck.hello(&host.id).await.unwrap()["device"]["name"], "EliteBook");
+    assert!(deck.hosts()[0].can_wake, "hello's host.macs are remembered");
+    let saved = gd_deck::Store::new(dir.path()).hosts().unwrap();
+    assert_eq!(saved[0].macs, ["02:00:00:00:00:01"], "kept on disk, bad ones dropped");
 
     // a stream the PC finishes
     let sub = deck.subscribe(&host.id, "demo.three", json!({})).await.unwrap();

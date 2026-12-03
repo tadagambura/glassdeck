@@ -84,6 +84,12 @@ fn gd_pair_confirm(app: S<'_>, matches: bool) -> Result<bool, DeckError> {
     Ok(app.deck()?.confirm_pair(matches))
 }
 
+/// Wake-on-LAN to a paired PC that's off, with the MACs from its last hello.
+#[tauri::command]
+fn gd_wake(app: S<'_>, host: String) -> Result<(), DeckError> {
+    app.deck()?.wake(&host)
+}
+
 /// PCs announcing themselves on the LAN, after listening for `ms` (default 2.5 s).
 #[tauri::command]
 async fn gd_discover(app: S<'_>, ms: Option<u64>) -> Result<Vec<Found>, DeckError> {
@@ -123,6 +129,7 @@ fn main() {
             gd_pair_confirm,
             gd_forget,
             gd_discover,
+            gd_wake,
             kiosk::deck_fullscreen,
             kiosk::deck_keep_awake,
         ])
