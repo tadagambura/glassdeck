@@ -10,7 +10,6 @@ use futures::StreamExt;
 use gd_core::*;
 use gd_mod_soundboard::{SCHEMAS, SoundboardModule, Sources, board, schema_id};
 use serde_json::{Value, json};
-use tokio_util::sync::CancellationToken;
 
 /// One second of 8 kHz mono 16-bit silence.
 fn wav(path: &Path) {
@@ -67,7 +66,7 @@ fn store() -> SchemaStore {
 }
 
 fn ctx() -> CallCtx {
-    CallCtx { device: DeviceId("test".into()), session: SessionId(1), cancel: CancellationToken::new() }
+    CallCtx::for_test()
 }
 
 fn host() -> Host {
