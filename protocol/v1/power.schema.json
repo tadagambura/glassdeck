@@ -1,0 +1,107 @@
+{
+  "title": "power: logind (lock: power.lock, Benign; the rest: power.shutdown, Destructive)",
+  "$comment": "A gd-core SchemaStore bundle; see gen_modules.py.",
+  "$defs": {
+    "LockParams": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:power:LockParams",
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false,
+      "description": "No parameters."
+    },
+    "SuspendParams": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:power:SuspendParams",
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false,
+      "description": "No parameters."
+    },
+    "RebootParams": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:power:RebootParams",
+      "type": "object",
+      "properties": {
+        "delay_s": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 3600,
+          "default": 0,
+          "description": "Seconds; cancel stops it until then."
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "ShutdownParams": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:power:ShutdownParams",
+      "type": "object",
+      "properties": {
+        "delay_s": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 3600,
+          "default": 0,
+          "description": "Seconds; cancel stops it until then."
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "CancelParams": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:power:CancelParams",
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false,
+      "description": "No parameters."
+    },
+    "ScheduledResult": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:power:ScheduledResult",
+      "type": "object",
+      "properties": {
+        "at": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        },
+        "action": {
+          "enum": [
+            "lock",
+            "suspend",
+            "reboot",
+            "shutdown"
+          ]
+        }
+      },
+      "required": [
+        "action",
+        "at"
+      ],
+      "additionalProperties": false
+    },
+    "CancelResult": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:power:CancelResult",
+      "type": "object",
+      "properties": {
+        "cancelled": {
+          "type": "boolean",
+          "description": "False when nothing was scheduled."
+        }
+      },
+      "required": [
+        "cancelled"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

@@ -297,6 +297,10 @@ jobs:
           for f in $(git ls-files '*.js' '*.mjs'); do node --check "$f"; done
           node -e 'const c=require("crypto"),{gdHmac}=require("./ui/hmac.js"); for (let i=0;i<300;i++){ const k=c.randomBytes(1+i%100).toString("hex"), m="glassdeck:"+c.randomBytes(i%70).toString("hex"); if (gdHmac(k,m)!==c.createHmac("sha256",Buffer.from(k)).update(m).digest("hex")) throw new Error("hmac.js is wrong at "+i); } console.log("hmac ok")'
           node dev/make-icons.mjs && git diff --exit-code ui/icons.js
+      - name: Module schemas and examples (protocol/v1)
+        run: |
+          python3 -m pip install --quiet jsonschema
+          python3 protocol/v1/check_modules.py
 
   agent:
     name: Agent (Rust)

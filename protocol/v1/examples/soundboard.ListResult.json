@@ -1,0 +1,3 @@
+{"volume_pct": 80, "folder": "~/Music/GlassDeck Sounds", "items": [
+ {"id": "airhorn.mp3", "name": "Airhorn", "volume_pct": 100, "color": "#ef4444", "bytes": 40960, "length_ms": 2100},
+ {"id": "vine boom.wav", "name": "Vine boom", "volume_pct": 90, "color": null, "bytes": 182044, "length_ms": null}]}

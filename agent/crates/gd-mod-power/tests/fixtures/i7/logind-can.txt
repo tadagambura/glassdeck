@@ -1,0 +1,4 @@
+CanSuspend {"type":"s","data":["yes"]}
+CanReboot {"type":"s","data":["yes"]}
+CanPowerOff {"type":"s","data":["yes"]}
+CanHibernate {"type":"s","data":["na"]}

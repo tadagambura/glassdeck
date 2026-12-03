@@ -1,0 +1,249 @@
+#!/usr/bin/env python3
+"""Writes protocol/v1/<module>.schema.json for the Phase 1 modules (owner: claude-s-breakroom-88).
+
+Run `python3 protocol/v1/gen_modules.py` after changing this file; CI checks the
+JSON files match. Conventions:
+- JSON Schema 2020-12. Each file is a gd-core SchemaStore bundle: no top-level
+  "$id"; every entry in "$defs" carries its own "$id", "urn:glassdeck:v1:<module>:<Type>",
+  and is complete on its own (shared types are inlined, no "$ref").
+- CamelCase type names: <Method>Params / <Method>Result / <Topic>Event, so
+  MethodSpec.params_schema = "urn:glassdeck:v1:audio:SetVolumeParams".
+- Objects are closed (additionalProperties: false). A reading the host can't
+  take is null, never 0 (PROTOCOL.md §3 rule 4).
+- Targets are ids the module itself listed (PROTOCOL.md §3 rule 2).
+"""
+import json
+import pathlib
+
+HERE = pathlib.Path(__file__).parent
+
+
+def obj(props, required=None, desc=None):
+    o = {"type": "object", "properties": props, "required": sorted(required if required is not None else props), "additionalProperties": False}
+    if desc:
+        o["description"] = desc
+    return o
+
+
+def nul(schema):
+    """The same schema, or null when the host can't tell."""
+    s = dict(schema)
+    t = s.get("type")
+    if isinstance(t, str):
+        s["type"] = [t, "null"]
+    elif "$ref" in s:
+        return {"anyOf": [s, {"type": "null"}]}
+    return s
+
+
+def ref(name):
+    return {"$ref": f"#/$defs/{name}"}
+
+
+def arr(items, **kw):
+    return {"type": "array", "items": items, **kw}
+
+
+STR = {"type": "string"}
+NAME = {"type": "string", "minLength": 1, "maxLength": 200}
+BOOL = {"type": "boolean"}
+U64 = {"type": "integer", "minimum": 0}
+PCT = {"type": "number", "minimum": 0, "maximum": 100}
+NUM = {"type": "number"}
+TIME = {"type": "string", "format": "date-time"}
+EMPTY = obj({}, desc="No parameters.")
+OK = obj({"ok": {"const": True}})
+INTERVAL = {"type": "integer", "minimum": 1000, "maximum": 60000, "default": 1000, "description": "How often to push, in ms."}
+TOKEN = obj({
+    "path": {"type": "string", "pattern": "^/v1/blob/[A-Za-z0-9_-]{16,}$", "description": "GET or PUT it on the same host within expires_s."},
+    "expires_s": {"type": "integer", "minimum": 1, "maximum": 60},
+}, desc="A single-use bulk transfer token (PROTOCOL.md §2, Bulk).")
+
+
+def _inline(node, defs, seen=()):
+    if isinstance(node, dict):
+        r = node.get("$ref")
+        if isinstance(r, str) and r.startswith("#/$defs/"):
+            name = r.split("/")[-1]
+            if name in seen:
+                raise ValueError(f"recursive type {name}")
+            target = {k: v for k, v in defs[name].items() if k not in ("$id", "$schema")}
+            return _inline(target, defs, seen + (name,))
+        return {k: _inline(v, defs, seen) for k, v in node.items()}
+    if isinstance(node, list):
+        return [_inline(x, defs, seen) for x in node]
+    return node
+
+
+def module(mid, title, defs):
+    out = {}
+    for name, d in defs.items():
+        d = _inline(d, defs)
+        out[name] = {"$schema": "https://json-schema.org/draft/2020-12/schema", "$id": f"urn:glassdeck:v1:{mid}:{name}", **d}
+    return {"title": title, "$comment": "A gd-core SchemaStore bundle; see gen_modules.py.", "$defs": out}
+
+
+# ------------------------------------------------------------------ system
+SENSOR_ID = {"type": "string", "description": "Stable per host, e.g. 'hwmon:nct6687:fan5'.", "minLength": 1}
+system = module("system", "system: host facts and live telemetry (scope monitor.read)", {
+    "InfoParams": EMPTY,
+    "InfoResult": obj({
+        "hostname": NAME,
+        "os": obj({"name": NAME, "version": STR, "kernel": STR}),
+        "desktop": nul(obj({"name": NAME, "session": {"enum": ["wayland", "x11", "tty", "other"]}})),
+        "cpu": obj({"model": NAME, "cores": U64, "threads": U64}),
+        "gpus": arr(obj({"name": NAME, "vendor": {"enum": ["nvidia", "amd", "intel", "other"]}, "driver": nul(STR)})),
+        "memory_total_bytes": U64,
+        "boot_time": TIME,
+    }),
+    "TelemetryParams": obj({"interval_ms": INTERVAL}, required=[]),
+    "TelemetryEvent": obj({
+        "cpu": obj({
+            "util_pct": PCT,
+            "per_core_pct": arr(PCT),
+            "temp_c": nul(NUM),
+            "freq_mhz": nul(NUM),
+            "load_avg": arr(NUM, minItems=3, maxItems=3),
+        }),
+        "gpus": arr(obj({
+            "name": NAME,
+            "util_pct": nul(PCT), "temp_c": nul(NUM), "fan_pct": nul(PCT), "power_w": nul(NUM),
+            "mem_used_bytes": nul(U64), "mem_total_bytes": nul(U64),
+        })),
+        "memory": obj({"used_bytes": U64, "total_bytes": U64, "swap_used_bytes": U64, "swap_total_bytes": U64}),
+        "disks": arr(obj({
+            "name": NAME, "mount": nul(STR),
+            "total_bytes": nul(U64), "free_bytes": nul(U64),
+            "read_bps": nul(NUM), "write_bps": nul(NUM), "temp_c": nul(NUM),
+        })),
+        "net": arr(obj({
+            "iface": NAME, "kind": {"enum": ["ethernet", "wifi", "virtual", "other"]}, "up": BOOL,
+            "rx_bps": nul(NUM), "tx_bps": nul(NUM),
+        })),
+        "temps": arr(obj({"id": SENSOR_ID, "chip": NAME, "label": NAME, "value_c": NUM})),
+        "fans": arr(obj({"id": SENSOR_ID, "chip": NAME, "label": NAME, "rpm": U64})),
+        "uptime_s": U64,
+    }, desc="First event after subscribing has null rates (no earlier sample yet)."),
+})
+
+# ----------------------------------------------------------------- process
+PROC = obj({
+    "pid": {"type": "integer", "minimum": 1},
+    "start_ticks": {"type": "integer", "minimum": 0, "description": "/proc/<pid>/stat field 22. Echoed back by end so a reused pid is never hit."},
+    "name": NAME,
+    "user": NAME,
+    "cpu_pct": {"type": "number", "minimum": 0},
+    "mem_bytes": U64,
+    "threads": U64,
+    "app_id": nul(STR),
+    "protected": {"type": "boolean", "description": "True for the session, desktop and system processes end refuses."},
+})
+process = module("process", "process: list and end processes (list: monitor.read; end: process.kill, Consequential)", {
+    "Process": PROC,
+    "ListParams": obj({
+        "sort": {"enum": ["cpu", "memory", "name"], "default": "cpu"},
+        "limit": {"type": "integer", "minimum": 1, "maximum": 500, "default": 100},
+    }, required=[]),
+    "ListResult": obj({"processes": arr(ref("Process")), "total": U64}),
+    "EndParams": obj({"pid": {"type": "integer", "minimum": 2}, "start_ticks": U64}),
+    "EndResult": obj({"how": {"enum": ["terminated", "killed"], "description": "SIGTERM was enough, or SIGKILL after 5 s."}}),
+    "ListTopicParams": obj({"interval_ms": INTERVAL, "sort": {"enum": ["cpu", "memory", "name"]}, "limit": {"type": "integer", "minimum": 1, "maximum": 500}}, required=[]),
+    "ListEvent": ref("ListResult"),
+})
+
+# ------------------------------------------------------------------- audio
+NODE = {"type": "integer", "minimum": 0, "description": "PipeWire node id, as listed by mixer."}
+VOL = {"type": "number", "minimum": 0, "maximum": 150, "description": "Percent; above 100 amplifies."}
+audio = module("audio", "audio: PipeWire mixer (scope audio, Benign)", {
+    "Device": obj({
+        "id": NODE, "name": NAME, "node_name": STR, "kind": {"enum": ["output", "input"]},
+        "default": BOOL, "volume_pct": VOL, "muted": BOOL,
+    }),
+    "AppStream": obj({
+        "app": {**NAME, "description": "application.name; app_volume targets this."},
+        "binary": nul(STR), "icon_name": nul(STR), "kind": {"enum": ["playback", "record"]},
+        "streams": U64, "volume_pct": VOL, "muted": BOOL, "active": BOOL,
+    }, desc="All of one app's streams of one kind, merged."),
+    "MixerParams": EMPTY,
+    "MixerResult": obj({"outputs": arr(ref("Device")), "inputs": arr(ref("Device")), "apps": arr(ref("AppStream"))}),
+    "SetVolumeParams": obj({"id": NODE, "volume_pct": VOL}),
+    "SetMuteParams": obj({"id": NODE, "muted": BOOL}),
+    "SetDefaultParams": obj({"id": NODE}),
+    "AppVolumeParams": obj({"app": NAME, "kind": {"enum": ["playback", "record"], "default": "playback"},
+                            "volume_pct": VOL, "muted": BOOL}, required=["app"]),
+    "Ok": OK,
+    "MixerTopicParams": obj({"interval_ms": {**INTERVAL, "default": 1500}}, required=[]),
+    "MixerEvent": ref("MixerResult"),
+})
+
+# -------------------------------------------------------------- soundboard
+SOUND = {"type": "string", "pattern": "^[A-Za-z0-9._ -]{1,120}$", "description": "File name in the sounds folder, as listed."}
+COLOR = {"type": ["string", "null"], "pattern": "^#[0-9A-Fa-f]{6}$"}
+soundboard = module("soundboard", "soundboard: pads that play on the host (scope audio; delete is Consequential)", {
+    "Sound": obj({"id": SOUND, "name": NAME, "volume_pct": PCT, "color": COLOR, "bytes": U64, "length_ms": nul(U64)}),
+    "ListParams": EMPTY,
+    "ListResult": obj({"volume_pct": PCT, "items": arr(ref("Sound")), "folder": STR}),
+    "PlayParams": obj({"id": SOUND}),
+    "PlayResult": obj({"playing": {"type": "boolean", "description": "Play toggles: false means it was playing and is now stopped."}}),
+    "StopParams": obj({"id": SOUND}, required=[], desc="Without id: stop everything."),
+    "UpdateParams": obj({"id": SOUND, "name": NAME, "volume_pct": PCT, "color": COLOR,
+                         "position": {"type": "integer", "minimum": 0}}, required=["id"]),
+    "SetVolumeParams": obj({"volume_pct": PCT}, desc="The board's master volume."),
+    "DeleteParams": obj({"id": SOUND}, desc="Moves the file to the trash, not a hard delete."),
+    "UploadTokenParams": obj({
+        "name": NAME,
+        "bytes": {"type": "integer", "minimum": 1, "maximum": 8388608},
+        "format": {"enum": ["mp3", "wav", "ogg", "flac", "m4a"]},
+    }),
+    "UploadTokenResult": TOKEN,
+    "Ok": OK,
+    "PlayingEvent": obj({"playing": arr(obj({"id": SOUND, "pos_ms": U64, "len_ms": nul(U64)}))}),
+})
+
+# ------------------------------------------------------------------- media
+PLAYER = {"type": "string", "pattern": "^[A-Za-z0-9_.-]{1,200}$", "description": "MPRIS bus name after org.mpris.MediaPlayer2."}
+media = module("media", "media: MPRIS players (scope media, Benign)", {
+    "Player": obj({
+        "id": PLAYER, "name": NAME, "status": {"enum": ["playing", "paused", "stopped"]},
+        "can_play_pause": BOOL, "can_next": BOOL, "can_prev": BOOL,
+        "title": nul(STR), "artist": nul(STR), "album": nul(STR),
+        "length_ms": nul(U64), "position_ms": nul(U64),
+        "art": nul(TOKEN),
+    }),
+    "PlayersParams": EMPTY,
+    "PlayersResult": obj({"players": arr(ref("Player")), "active": nul(PLAYER)}),
+    "ControlParams": obj({"player": PLAYER}, required=[], desc="Without player: the active one."),
+    "Ok": OK,
+    "NowPlayingEvent": obj({"player": nul(ref("Player"))}),
+})
+
+# -------------------------------------------------------------------- apps
+APP = {"type": "string", "pattern": "^[A-Za-z0-9._-]{1,200}\\.desktop$", "description": "XDG desktop file id, as listed."}
+apps = module("apps", "apps: installed applications (scope apps.launch, Benign)", {
+    "App": obj({"id": APP, "name": NAME, "comment": nul(STR), "categories": arr(STR), "running": BOOL}),
+    "ListParams": EMPTY,
+    "ListResult": obj({"apps": arr(ref("App"))}),
+    "LaunchParams": obj({"id": APP}),
+    "IconTokenParams": obj({"id": APP, "size": {"type": "integer", "minimum": 16, "maximum": 512, "default": 128}}, required=["id"]),
+    "IconTokenResult": TOKEN,
+    "Ok": OK,
+})
+
+# ------------------------------------------------------------------- power
+DELAY = {"type": "integer", "minimum": 0, "maximum": 3600, "default": 0, "description": "Seconds; cancel stops it until then."}
+power = module("power", "power: logind (lock: power.lock, Benign; the rest: power.shutdown, Destructive)", {
+    "LockParams": EMPTY,
+    "SuspendParams": EMPTY,
+    "RebootParams": obj({"delay_s": DELAY}, required=[]),
+    "ShutdownParams": obj({"delay_s": DELAY}, required=[]),
+    "CancelParams": EMPTY,
+    "ScheduledResult": obj({"at": nul(TIME), "action": {"enum": ["lock", "suspend", "reboot", "shutdown"]}}),
+    "CancelResult": obj({"cancelled": {"type": "boolean", "description": "False when nothing was scheduled."}}),
+})
+
+ALL = {"system": system, "process": process, "audio": audio, "soundboard": soundboard, "media": media, "apps": apps, "power": power}
+
+if __name__ == "__main__":
+    for mid, schema in ALL.items():
+        (HERE / f"{mid}.schema.json").write_text(json.dumps(schema, indent=2, ensure_ascii=False) + "\n")
+    print("wrote", ", ".join(f"{m}.schema.json" for m in ALL))

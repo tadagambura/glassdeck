@@ -1,0 +1,36 @@
+{
+ "outputs": [
+  {
+   "id": 135,
+   "name": "GA106 High Definition Audio Controller Digital Stereo (HDMI)",
+   "node_name": "alsa_output.pci-0000_01_00.1.hdmi-stereo",
+   "kind": "output",
+   "default": false,
+   "volume_pct": 94.0,
+   "muted": false
+  }
+ ],
+ "inputs": [],
+ "apps": [
+  {
+   "app": "linux-wallpaperengine",
+   "binary": "linux-wallpaperengine",
+   "icon_name": null,
+   "kind": "playback",
+   "streams": 2,
+   "volume_pct": 100.0,
+   "muted": false,
+   "active": true
+  },
+  {
+   "app": "wallpaperengine-audioprocessing",
+   "binary": "linux-wallpaperengine",
+   "icon_name": null,
+   "kind": "record",
+   "streams": 3,
+   "volume_pct": 100.0,
+   "muted": false,
+   "active": true
+  }
+ ]
+}

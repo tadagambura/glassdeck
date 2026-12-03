@@ -1,0 +1,29 @@
+{
+ "apps": [
+  {
+   "id": "firefox_firefox.desktop",
+   "name": "Firefox",
+   "comment": "Fast and private browser",
+   "categories": [
+    "GNOME",
+    "GTK",
+    "Network",
+    "WebBrowser"
+   ],
+   "running": false
+  },
+  {
+   "id": "org.gnome.Nautilus.desktop",
+   "name": "Files",
+   "comment": "Access and organize files",
+   "categories": [
+    "GNOME",
+    "GTK",
+    "Utility",
+    "Core",
+    "FileManager"
+   ],
+   "running": false
+  }
+ ]
+}
