@@ -81,7 +81,7 @@ The pairing, reconnect and PC-identity code from PR #16 moves into this adapter 
 
 ## 4. Order of work
 
-1. Write `ui/transport.js` with `legacy-http` only. Move every `api()` call in `ui/*.js` behind `T`. the MatePad deck must behave exactly as before; CI and the MatePad check prove it.
+1. Write `ui/transport.js` with `legacy-http` only. Move every `api()` call in `ui/*.js` behind `T`. The MatePad deck must behave exactly as before; CI and the MatePad check prove it.
 2. Write the module schemas and examples (done: `protocol/v1/*.schema.json`, `protocol/v1/examples/`). The UI's `legacy-http` reshaping is tested against those examples.
 3. Once `gd-core` compiles:
    - build the `gd-mod-*` crates against the fixtures in `agent/crates/gd-mod-*/tests/fixtures/i7/`;
