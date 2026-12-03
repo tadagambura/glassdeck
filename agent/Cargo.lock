@@ -633,8 +633,11 @@ dependencies = [
 name = "gd-mod-audio"
 version = "0.1.0"
 dependencies = [
+ "futures",
  "gd-core",
  "serde_json",
+ "tokio",
+ "tokio-util",
 ]
 
 [[package]]
