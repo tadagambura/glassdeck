@@ -93,6 +93,7 @@ async fn rig() -> Rig {
         Arc::new(router),
         devices.clone(),
         pairing.clone(),
+        Arc::new(gd_core::blob::MemoryBlobs::new()),
         Limits::default(),
     )
     .unwrap();

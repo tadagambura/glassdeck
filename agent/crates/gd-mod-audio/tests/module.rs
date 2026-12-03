@@ -11,7 +11,6 @@ use futures::StreamExt;
 use gd_core::*;
 use gd_mod_audio::{AudioModule, Backend, SCHEMAS, pw, schema_id};
 use serde_json::{Value, json};
-use tokio_util::sync::CancellationToken;
 
 fn dump() -> String {
     std::fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/i7/pw-dump.json")).unwrap()
@@ -41,7 +40,7 @@ fn store() -> SchemaStore {
 }
 
 fn ctx() -> CallCtx {
-    CallCtx { device: DeviceId("test".into()), session: SessionId(1), cancel: CancellationToken::new() }
+    CallCtx::for_test()
 }
 
 fn host() -> Host {
