@@ -740,7 +740,14 @@ function drawSpark(svg, data) {
   fill.setAttribute('d', `${d} L${W},${H} L0,${H} Z`);
 }
 
+// Older PC versions send a one-item list (one drive, one disk) as a lone object.
+function asList(x) { return Array.isArray(x) ? x : x ? [x] : []; }
+
 function noteHealth(h) {
+  if (h) {
+    ['disks', 'volumes', 'fans', 'warnings'].forEach((k) => { h[k] = asList(h[k]); });
+    if (h.perf) h.perf.disks = asList(h.perf.disks);
+  }
   S.health = h;
   S.netHist.push((h && h.net && h.net.downMbps) || 0);
   if (S.netHist.length > 48) S.netHist.shift();

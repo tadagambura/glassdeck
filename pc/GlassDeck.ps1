@@ -253,7 +253,7 @@ function Get-Windows {
             monitor = $mon.index
         }
     })
-    [ordered]@{ monitors = Get-MonitorsPublic; windows = $wins }
+    [ordered]@{ monitors = @(Get-MonitorsPublic); windows = $wins }
 }
 
 # zone: full, left, right, top, bottom, tl, tr, bl, br, move (fx/fy = where
@@ -857,6 +857,15 @@ function Get-NetRates {
         Get-NetAdapterStatistics -ErrorAction SilentlyContinue)
     $rx = [double]($stats | Measure-Object ReceivedBytes -Sum).Sum
     $tx = [double]($stats | Measure-Object SentBytes -Sum).Sum
+    if (-not $rx) {
+        # Some adapters give Get-NetAdapterStatistics nothing; .NET's own counters work everywhere
+        $rx = 0; $tx = 0
+        foreach ($n in [Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()) {
+            if ($n.OperationalStatus -ne 'Up' -or $n.NetworkInterfaceType -in 'Loopback', 'Tunnel') { continue }
+            if ($n.Description -match 'Virtual|Hyper-V|VMware|VirtualBox|Loopback|TAP-|WAN Miniport|Bluetooth') { continue }
+            try { $st = $n.GetIPStatistics(); $rx += $st.BytesReceived; $tx += $st.BytesSent } catch { }
+        }
+    }
     $down = $null; $up = $null
     if ($script:NetPrev) {
         $secs = ($now - $script:NetPrev.at).TotalSeconds
@@ -935,8 +944,9 @@ function Get-Health {
             memTotal = Pick '/gpu-[a-z]+/\d+/smalldata/' @('Memory Total')
         }
         ram     = [ordered]@{ usedGB = $ramUsed; totalGB = $ramTotal }
-        disks   = $disks
-        volumes = $volumes
+        # @() because PowerShell unwraps a one-item list (one drive) into a lone object
+        disks   = @($disks)
+        volumes = @($volumes)
         net     = Get-NetRates
         wifi    = $wifi
         pingMs  = $ping
@@ -1254,7 +1264,7 @@ function Get-Layout {
     [ordered]@{
         host     = $env:COMPUTERNAME
         pages    = $script:Config.pages
-        monitors = Get-MonitorsPublic
+        monitors = @(Get-MonitorsPublic)
         closable = @(foreach ($p in $script:Config.pages) { foreach ($t in $p.tiles) { if ($t -and -not $t.widget -and (Get-ProcessNames $t).Count) { $t.id } } })
         controls = [ordered]@{
             fanProfiles = @(@($c.fanProfiles) | ForEach-Object {
@@ -1327,7 +1337,7 @@ function Invoke-Request($ctx) {
         '^GET /layout$'  { Send-Json $ctx 200 (Get-Layout); return }
         '^GET /state$'   { Send-Json $ctx 200 (Get-State); return }
         '^GET /apps$'    { Send-Json $ctx 200 @(Get-InstalledApps); return }
-        '^GET /monitors$' { Send-Json $ctx 200 (Get-MonitorsPublic); return }
+        '^GET /monitors$' { Send-Json $ctx 200 @(Get-MonitorsPublic); return }
         '^GET /icon$' {
             $id = $req.QueryString['id']
             $tile = if ($id) { Find-Tile $id } else { $null }
