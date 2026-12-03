@@ -1,0 +1,327 @@
+/* The Windows deck app's own screens (GD.kind === 'tauri', docs/DECK.md §3).
+
+   - Adding a PC: its address and code, the four words, then approval on the PC.
+   - The list of paired PCs: switch between them, forget one.
+   - A first Home: what the PC offers (its capabilities, with honest notes)
+     and live readings from system.telemetry.
+
+   The Linux pages (Sound, Processes, Media, Apps, Power) are built on GD and
+   deckCall() here. app.js calls deckBoot() instead of boot() in the deck app.
+   Uses app.js's helpers ($, esc, toast, openSheet, ...), so it loads first
+   but runs only after app.js. */
+'use strict';
+
+const DECK = {
+  hosts: [],
+  host: null,   // { id, name, addr, online }
+  hello: null,  // session.hello: { host: { id, facts }, device, capabilities }
+  stop: null,   // stops the telemetry subscription
+  tele: null,   // the last system.telemetry reading
+};
+
+const CAP_STATUS = { available: ['ok', 'Available'], degraded: ['warn', 'Partly available'], needs_setup: ['warn', 'Needs setup'], unsupported: ['bad', 'Not on this PC'] };
+
+/** Calls a method on the current PC. A destructive one (code -32004) asks
+    first with `ask` = { title, text, ok }, then calls again with the token. */
+async function deckCall(method, params = {}, ask = null) {
+  if (!DECK.host) throw new GdError({ kind: 'unknown_host', message: 'No PC is paired yet.' });
+  try {
+    return await GD.call(DECK.host.id, method, params);
+  } catch (e) {
+    if (e.code !== GD.CODES.confirm_required || !e.data || !e.data.confirm_token) throw e;
+    const a = ask || { title: 'Are you sure?', text: e.message, ok: 'Do it' };
+    if (!(await confirmSheet(a.title, a.text, a.ok, true))) return null;
+    return GD.call(DECK.host.id, method, Object.assign({}, params, { $confirm: e.data.confirm_token }));
+  }
+}
+
+function deckCap(id) {
+  return ((DECK.hello && DECK.hello.capabilities) || []).find((c) => c.id === id) || null;
+}
+
+async function deckBoot() {
+  $('#ver').textContent = `v${VERSION.replace(/\.0$/, '')}`;
+  document.body.classList.add('deck-app');
+  wirePrefs(document);
+  applyPrefs();
+  tickClock();
+  setInterval(tickClock, 1000 * 15);
+
+  let scrimDown = false;
+  $('#scrim').addEventListener('pointerdown', () => { scrimDown = true; });
+  $('#scrim').addEventListener('click', () => {
+    if (!scrimDown) return;
+    scrimDown = false;
+    closeMenu();
+    if ($('#sheet').dataset.dismiss) closeSheet();
+  });
+  $('#status').addEventListener('click', deckHostsSheet);
+  $('#me').addEventListener('click', deckHostsSheet);
+  $('#retryBtn').addEventListener('click', () => deckConnect());
+  $('#wakeBtn').hidden = true;
+  attachPress($('#pcCta'), { scale: false, tap: deckCta });
+  $('#ambient').addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); hideAmbient(); });
+  document.addEventListener('pointerdown', poke, true);
+  poke();
+
+  deckNav();
+  deckShow('connecting');
+  try {
+    await deckLoadHosts();
+  } catch (e) {
+    deckShow('broken', e.message);
+    return;
+  }
+  if (DECK.host) deckConnect();
+  else { deckShow('none'); deckPairSheet(true); }
+}
+
+function deckNav() {
+  const nav = $('#tabs');
+  nav.innerHTML = `<button class="ni on" type="button" role="tab" aria-selected="true">${SVG.home}<span>Home</span></button>
+    <div class="sec">PCs</div>
+    <button class="ni" type="button" data-pcs>${SVG.monitor}<span>Paired PCs</span></button>
+    <button class="ni" type="button" data-add><span class="deck-plus">+</span><span>Add a PC</span></button>`;
+  nav.querySelector('[data-pcs]').addEventListener('click', deckHostsSheet);
+  nav.querySelector('[data-add]').addEventListener('click', () => deckPairSheet(false));
+  $('#pageTitle').textContent = 'Home';
+}
+
+async function deckLoadHosts() {
+  DECK.hosts = await GD.hosts();
+  const want = store.get('deckHost', '');
+  DECK.host = DECK.hosts.find((h) => h.id === want) || DECK.hosts[0] || null;
+}
+
+function deckUse(host) {
+  if (DECK.stop) { DECK.stop(); DECK.stop = null; }
+  DECK.host = host;
+  DECK.hello = null;
+  DECK.tele = null;
+  store.set('deckHost', host ? host.id : '');
+}
+
+/** Connects to the current PC: hello, then live telemetry if it has any. */
+async function deckConnect() {
+  const host = DECK.host;
+  if (!host) return;
+  deckShow('connecting');
+  try {
+    const hello = await GD.hello(host.id);
+    if (DECK.host !== host) return;
+    DECK.hello = hello;
+  } catch (e) {
+    if (DECK.host === host) deckShow('offline', e.message);
+    return;
+  }
+  deckShow('online');
+  deckRenderHome();
+  const tele = deckCap('system.telemetry');
+  if (!DECK.stop && (!tele || tele.status !== 'unsupported')) {
+    try {
+      DECK.stop = await GD.subscribe(host.id, 'system.telemetry', {}, (data) => {
+        DECK.tele = data;
+        deckRenderLive();
+      }, (status, err) => {
+        if (status === 'reconnecting') deckShow('offline', 'The connection dropped. Reconnecting…');
+        else if (status === 'live') deckShow('online');
+        else if (status === 'ended') { DECK.stop = null; if (err) toast(err.message, true); }
+      });
+    } catch (e) {
+      // the PC may not offer it, or this deck may lack the scope: Home says so
+      DECK.tele = { error: e.message };
+      deckRenderLive();
+    }
+  }
+}
+
+/** The sidebar card, the header and the offline bar for a connection state. */
+function deckShow(state, why = '') {
+  const h = DECK.host;
+  const name = h ? h.name : 'No PC yet';
+  const facts = DECK.hello && DECK.hello.host && DECK.hello.host.facts;
+  $('#eyebrowPc').textContent = h ? h.name : 'GlassDeck';
+  $('#meName').textContent = name;
+  $('#meHost').textContent = h ? h.addr : 'Tap to add a PC';
+  $('#pcTitle').textContent = name;
+  $('#status .label').textContent = name;
+  const online = state === 'online';
+  for (const el of [$('#status'), $('#me')]) {
+    el.classList.toggle('on', online);
+    el.classList.toggle('off', !online && !!h);
+  }
+  const sub = {
+    connecting: 'Connecting…',
+    online: facts ? [facts.os, facts.desktop && facts.desktop.kind !== 'none' ? facts.desktop.kind : ''].filter(Boolean).join(' · ') : 'Connected',
+    offline: why || "Can't reach the PC.",
+    none: 'Pair this deck with a PC.',
+    broken: why,
+  }[state];
+  $('#pcSub').textContent = sub || '';
+  const cta = $('#pcCta');
+  const lock = deckCap('power.lock');
+  cta.dataset.mode = state === 'online' ? (lock && lock.status === 'available' ? 'lock' : 'pcs')
+    : state === 'none' ? 'add' : state === 'broken' ? 'none' : 'retry';
+  cta.textContent = { lock: 'Lock PC', pcs: 'Paired PCs', add: 'Add a PC', retry: 'Retry', none: '' }[cta.dataset.mode];
+  cta.hidden = cta.dataset.mode === 'none';
+  $('#offline').hidden = state !== 'offline';
+  $('#offlineWhy').textContent = why;
+  if (state === 'broken' || state === 'none') deckRenderEmpty(state, why);
+}
+
+async function deckCta() {
+  const m = $('#pcCta').dataset.mode;
+  if (m === 'add') deckPairSheet(false);
+  else if (m === 'retry') deckConnect();
+  else if (m === 'pcs') deckHostsSheet();
+  else if (m === 'lock') {
+    try { await deckCall('power.lock'); toast('Locked'); } catch (e) { toast(e.message, true); }
+  }
+}
+
+// ------------------------------------------------------------------ Home
+function deckRenderEmpty(state, why) {
+  const pager = $('#pager');
+  pager.innerHTML = state === 'broken'
+    ? `<section class="page deck-home"><div class="card deck-card deck-wide"><b class="c-title">The deck couldn't start</b><p class="deck-p">${esc(why)}</p></div></section>`
+    : `<section class="page deck-home"><div class="card deck-card deck-wide"><b class="c-title">No PC yet</b>
+        <p class="deck-p">On the PC, run <code>glassdeck pair</code>. It shows its address and a 6-digit code to type here.</p>
+        <div class="row"><button class="btn" type="button" data-add>Add a PC</button></div></div></section>`;
+  const add = pager.querySelector('[data-add]');
+  if (add) add.addEventListener('click', () => deckPairSheet(false));
+}
+
+function deckRenderHome() {
+  const hello = DECK.hello;
+  const facts = (hello.host && hello.host.facts) || {};
+  const dev = hello.device || {};
+  const caps = (hello.capabilities || []).slice().sort((a, b) => a.id.localeCompare(b.id));
+  const desk = facts.desktop || {};
+  const row = (k, v) => (v ? `<div class="deck-kv"><span>${esc(k)}</span><b>${esc(v)}</b></div>` : '');
+  $('#pager').innerHTML = `<section class="page deck-home">
+    <div class="card deck-card"><b class="c-title">${esc(DECK.host.name)}</b><span class="c-sub">${esc(DECK.host.addr)}</span>
+      <div class="deck-kvs">${row('System', facts.os_version || facts.os)}
+        ${row('Desktop', desk.kind && desk.kind !== 'none' ? [desk.kind, desk.version, desk.server].filter(Boolean).join(' ') : '')}
+        ${row('This deck', dev.name)}${row('Allowed', (dev.scopes || []).join(', '))}</div></div>
+    <div class="card deck-card"><b class="c-title">Live</b><span class="c-sub">system.telemetry</span><div class="deck-live" data-live></div></div>
+    <div class="card deck-card deck-wide"><b class="c-title">What this PC offers</b>
+      <ul class="deck-caps">${caps.map((c) => {
+        const [lv, label] = CAP_STATUS[c.status] || ['', c.status];
+        return `<li><span class="status lv-${lv}"><i></i><em>${esc(label)}</em></span><b>${esc(c.id)}</b>${c.note ? `<span class="hint">${esc(c.note)}</span>` : ''}</li>`;
+      }).join('') || '<li><span class="hint">The PC lists no capabilities.</span></li>'}</ul></div>
+  </section>`;
+  deckRenderLive();
+}
+
+const fmtPct = (v) => (v == null ? 'unavailable' : `${Math.round(v)}%`);
+const fmtTemp = (v) => (v == null ? '' : ` · ${Math.round(v)}°C`);
+const fmtGB = (b) => (b == null ? '?' : `${(b / 1073741824).toFixed(1)} GB`);
+
+function deckRenderLive() {
+  const el = $('[data-live]');
+  if (!el) return;
+  const t = DECK.tele;
+  if (!t) { el.innerHTML = '<span class="hint">Waiting for the PC…</span>'; return; }
+  if (t.error) { el.innerHTML = `<span class="hint">${esc(t.error)}</span>`; return; }
+  const cpu = t.cpu || {};
+  const mem = t.memory || {};
+  const memPct = mem.used_bytes != null && mem.total_bytes ? (100 * mem.used_bytes) / mem.total_bytes : null;
+  const rows = [
+    ['Processor', fmtPct(cpu.util_pct) + fmtTemp(cpu.temp_c)],
+    ['Memory', memPct == null ? 'unavailable' : `${fmtPct(memPct)} · ${fmtGB(mem.used_bytes)} of ${fmtGB(mem.total_bytes)}`],
+    ...(t.gpus || []).map((g) => [g.name || 'Graphics', fmtPct(g.util_pct) + fmtTemp(g.temp_c)]),
+  ];
+  el.innerHTML = rows.map(([k, v]) => `<div class="deck-kv"><span>${esc(k)}</span><b>${esc(v)}</b></div>`).join('');
+}
+
+// ------------------------------------------------------------ PC list
+async function deckHostsSheet() {
+  try { DECK.hosts = await GD.hosts(); } catch (e) { toast(e.message, true); return; }
+  const s = openSheet(`<h2>Paired PCs</h2><p class="sub">This deck can control these PCs.</p>
+    <div class="deck-hosts">${DECK.hosts.map((h, i) => `<div class="deck-host${DECK.host && h.id === DECK.host.id ? ' cur' : ''}">
+      <span class="status lv-${h.online ? 'ok' : ''}"><i></i></span>
+      <div><b>${esc(h.name)}</b><span class="hint">${esc(h.addr)}</span></div>
+      ${DECK.host && h.id === DECK.host.id ? '<span class="hint">In use</span>' : `<button class="btn ghost" type="button" data-use="${i}">Use</button>`}
+      <button class="btn ghost" type="button" data-forget="${i}">Forget</button></div>`).join('') || '<p class="hint">None yet.</p>'}</div>
+    <div class="row"><button class="btn" type="button" data-add>Add a PC</button></div>`);
+  s.querySelector('[data-add]').addEventListener('click', () => deckPairSheet(false));
+  s.querySelectorAll('[data-use]').forEach((b) => b.addEventListener('click', () => {
+    deckUse(DECK.hosts[+b.dataset.use]);
+    closeSheet();
+    deckConnect();
+  }));
+  s.querySelectorAll('[data-forget]').forEach((b) => b.addEventListener('click', async () => {
+    const h = DECK.hosts[+b.dataset.forget];
+    const ok = await confirmSheet(`Forget ${h.name}?`,
+      'This deck stops connecting to it. The PC keeps its record of this deck until you run `glassdeck devices revoke` there.', 'Forget', true);
+    if (!ok) { deckHostsSheet(); return; }
+    try {
+      await GD.forget(h.id);
+      toast(`Forgot ${h.name}`);
+      if (DECK.host && DECK.host.id === h.id) deckUse(null);
+      await deckLoadHosts();
+      if (DECK.host) { deckUse(DECK.host); deckConnect(); } else { deckShow('none'); }
+    } catch (e) { toast(e.message, true); }
+  }));
+}
+
+// ------------------------------------------------------------- pairing
+async function deckPairSheet(firstRun) {
+  let name = '';
+  try { name = await GD.deviceName(); } catch (e) { /* the field stays empty */ }
+  let busy = false;
+  const form = (err = '', vals = {}) => {
+    const s = openSheet(`<h2>Add a PC</h2>
+      <p class="sub">On the PC, run <code>glassdeck pair</code>. It shows its address and a 6-digit code.</p>
+      <label>PC address</label><input type="text" data-addr placeholder="192.168.1.20" autocomplete="off" spellcheck="false" value="${esc(vals.addr || '')}">
+      <label>Code</label><input type="tel" data-code placeholder="6 digits" maxlength="6" inputmode="numeric" autocomplete="off" value="${esc(vals.code || '')}">
+      <label>This deck's name on the PC</label><input type="text" data-name maxlength="32" value="${esc(vals.name != null ? vals.name : name)}">
+      <p class="deck-err" data-err ${err ? '' : 'hidden'}>${esc(err)}</p>
+      <div class="row"><button class="btn" type="button" data-go>Pair</button>${firstRun ? '' : '<button class="btn ghost" type="button" data-close>Cancel</button>'}</div>`,
+    { dismiss: !firstRun, onClose: () => { if (busy) GD.cancelPair().catch(() => {}); } });
+    s.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', closeSheet));
+    const get = () => ({ addr: s.querySelector('[data-addr]').value.trim(), code: s.querySelector('[data-code]').value.trim(), name: s.querySelector('[data-name]').value.trim() });
+    const go = () => {
+      const v = get();
+      if (!v.addr) { s.querySelector('[data-addr]').focus(); return; }
+      if (!/^\d{6}$/.test(v.code)) { form('The code is the 6 digits the PC shows.', v); return; }
+      run(v);
+    };
+    s.querySelector('[data-go]').addEventListener('click', go);
+    s.querySelectorAll('input').forEach((i) => i.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); }));
+    setTimeout(() => { const f = s.querySelector(vals.addr ? '[data-code]' : '[data-addr]'); if (f) f.focus(); }, 250);
+  };
+  const step = (html) => openSheet(html, { dismiss: false, onClose: () => { if (busy) GD.cancelPair().catch(() => {}); } });
+
+  const run = async (v) => {
+    busy = true;
+    step('<h2>Add a PC</h2><p class="sub">Talking to the PC…</p><div class="deck-spin"></div>');
+    try {
+      const host = await GD.pair(v.addr, v.code, v.name, {
+        onWords: (words) => new Promise((resolve) => {
+          const s = step(`<h2>Do these words match?</h2>
+            <p class="sub">The PC shows four words too. Pair only if they're the same, in the same order.</p>
+            <div class="deck-words">${words.map((w) => `<span>${esc(w)}</span>`).join('')}</div>
+            <div class="row"><button class="btn" type="button" data-yes>They match</button><button class="btn ghost" type="button" data-no>They don't</button></div>`);
+          s.querySelector('[data-yes]').addEventListener('click', () => resolve(true));
+          s.querySelector('[data-no]').addEventListener('click', () => resolve(false));
+        }),
+        onStatus: (stage) => {
+          if (stage === 'approve_on_pc') {
+            step('<h2>Approve on the PC</h2><p class="sub">Type <b>y</b> where you ran <code>glassdeck pair</code>.</p><div class="deck-spin"></div>');
+          }
+        },
+      });
+      busy = false;
+      closeSheet();
+      toast(`Paired with ${host.name}`);
+      await deckLoadHosts();
+      deckUse(DECK.hosts.find((h) => h.id === host.id) || host);
+      deckConnect();
+    } catch (e) {
+      busy = false;
+      form(e.message, v);
+    }
+  };
+  form();
+}
