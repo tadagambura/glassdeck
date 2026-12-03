@@ -197,6 +197,20 @@ impl Deck {
         Ok(hello)
     }
 
+    /// Downloads a blob a method offered (`{"path": "/v1/blob/<token>"}`):
+    /// its content type and bytes. PROTOCOL §2 Bulk.
+    pub async fn get_blob(&self, host: &str, path: &str) -> Result<(String, Vec<u8>), DeckError> {
+        check_blob_path(path)?;
+        Ok(self.client(host).await?.get_blob(path).await?)
+    }
+
+    /// Uploads to a blob path a method handed out. A refusal (too big, wrong
+    /// kind of file) comes back as kind `refused` with the PC's reason.
+    pub async fn put_blob(&self, host: &str, path: &str, data: &[u8]) -> Result<(), DeckError> {
+        check_blob_path(path)?;
+        Ok(self.client(host).await?.put_blob(path, data).await?)
+    }
+
     /// Sends Wake-on-LAN to a paired PC, using the MACs from its last hello.
     pub fn wake(&self, host: &str) -> Result<(), DeckError> {
         let (macs, addr) = {
@@ -435,6 +449,18 @@ impl SubRun {
             }
         }
     }
+}
+
+/// The web view may only name a blob path, never another URL on the PC.
+fn check_blob_path(path: &str) -> Result<(), DeckError> {
+    let token = path.strip_prefix("/v1/blob/").unwrap_or("");
+    if token.is_empty()
+        || token.len() > 128
+        || !token.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return Err(DeckError::new("rpc", "That isn't a blob path from the PC."));
+    }
+    Ok(())
 }
 
 /// "host", "host:port", "[v6]", "[v6]:port" or a bare IPv6 address → "host:port".

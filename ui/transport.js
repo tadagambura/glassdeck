@@ -31,7 +31,7 @@
 
   // ------------------------------------------------------------------ tauri
   function tauriTransport(T) {
-    const invoke = (cmd, args) => T.core.invoke(cmd, args).catch((e) => {
+    const invoke = (cmd, args, opts) => T.core.invoke(cmd, args, opts).catch((e) => {
       throw new GdError(e && typeof e === 'object' ? e : { kind: 'app', message: String(e) });
     });
 
@@ -99,6 +99,16 @@
       /** Wake-on-LAN to a paired PC that's off. Works once the deck has
           connected to it while it was on (hosts()[].can_wake). */
       wake: (host) => invoke('gd_wake', { host }),
+      /** Downloads a blob a method offered ({ path: '/v1/blob/<token>' }, used
+          once, within 60 s). -> { mime, bytes: Uint8Array } */
+      async getBlob(host, path) {
+        const u = new Uint8Array(await invoke('gd_get_blob', { host, path }));
+        const n = u[0] || 0;
+        return { mime: new TextDecoder().decode(u.subarray(1, 1 + n)), bytes: u.subarray(1 + n) };
+      },
+      /** Uploads bytes (Uint8Array) to a blob path a method handed out. The PC's
+          refusal (too big, wrong kind of file) throws kind 'refused' with its reason. */
+      putBlob: (host, path, bytes) => invoke('gd_put_blob', bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes), { headers: { 'gd-host': host, 'gd-path': path } }).then(() => undefined),
       /** The deck's own window: full screen, and keeping the screen on while in front. */
       app: {
         fullscreen: (on) => invoke('deck_fullscreen', { on: !!on }),
