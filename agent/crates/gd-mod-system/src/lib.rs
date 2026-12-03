@@ -19,6 +19,11 @@ use parse::round1;
 /// This module's schema bundle, for `SchemaStore::add_bundle`.
 pub const SCHEMAS: &str = include_str!("../../../../protocol/v1/system.schema.json");
 
+/// The module as glassdeckd registers it: reads the live host.
+pub fn module() -> std::sync::Arc<dyn Module> {
+    std::sync::Arc::new(SystemModule::default())
+}
+
 /// Schema `$id` for one of this module's types, e.g. `schema_id("InfoResult")`.
 pub fn schema_id(name: &str) -> String {
     format!("urn:glassdeck:v1:system:{name}")
