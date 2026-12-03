@@ -108,3 +108,5 @@ To keep the address from changing at all, reserve one for the PC in the router (
 CI runs the server on a real Windows machine and tests every endpoint (including snapping a window and End task), and builds the APK.
 
 Brand icons from [Simple Icons](https://simpleicons.org) (CC0). Fonts: Wix Madefor Display, Instrument Sans and Source Code Pro, under the SIL Open Font License (`ui/fonts/OFL-*.txt`).
+
+Roadmap: [docs/AUDIT.md](docs/AUDIT.md) (where things stand), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (the cross-platform plan) and [docs/ROADMAP.md](docs/ROADMAP.md) (phases and status).
