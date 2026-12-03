@@ -1,0 +1,25 @@
+# GlassDeck agent, as a systemd user service.
+# Install:  install -Dm755 target/release/glassdeck ~/.local/bin/glassdeck
+#           install -Dm644 packaging/glassdeck.service ~/.config/systemd/user/glassdeck.service
+#           systemctl --user daemon-reload && systemctl --user enable --now glassdeck
+# Logs:     journalctl --user -u glassdeck -f
+[Unit]
+Description=GlassDeck agent (control this PC from a paired deck)
+Documentation=https://github.com/tadagambura/glassdeck/blob/main/docs/PROTOCOL.md
+After=graphical-session.target network-online.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/glassdeck run
+Restart=on-failure
+RestartSec=3
+UMask=0077
+NoNewPrivileges=yes
+LockPersonality=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=default.target

@@ -466,11 +466,31 @@ impl Server {
             let _ = send_pair(ws, &PairMsg::Fail { reason: "The pairing window on the PC closed.".into() }).await;
             return Outcome::Abandoned;
         }
-        let approved = tokio::select! {
-            d = tokio::time::timeout(self.limits.pair_approval_timeout, decision) => matches!(d, Ok(Ok(true))),
-            _ = wait_closed(ws) => return Outcome::Abandoned,
+        // Both must say yes: the owner on the host, and the person at the deck
+        // (WordsMatch). Anything else from the deck (Fail, a close) ends it.
+        let owner_ok = {
+            let deck_says =
+                async { matches!(recv_pair(ws, self.limits.pair_approval_timeout).await, Some(PairMsg::WordsMatch)) };
+            let owner_says = async {
+                matches!(tokio::time::timeout(self.limits.pair_approval_timeout, decision).await, Ok(Ok(true)))
+            };
+            tokio::pin!(deck_says, owner_says);
+            let (mut deck_ok, mut owner_ok) = (None, None);
+            while deck_ok.is_none() || owner_ok.is_none() {
+                tokio::select! {
+                    d = &mut deck_says, if deck_ok.is_none() => {
+                        if !d { return Outcome::Abandoned; }
+                        deck_ok = Some(true);
+                    }
+                    o = &mut owner_says, if owner_ok.is_none() => {
+                        owner_ok = Some(o);
+                        if !o { break; }
+                    }
+                }
+            }
+            owner_ok
         };
-        if !approved {
+        if owner_ok != Some(true) {
             let _ = send_pair(ws, &PairMsg::Fail { reason: "Not approved on the PC.".into() }).await;
             return Outcome::Abandoned;
         }
@@ -574,16 +594,6 @@ async fn recv_pair(ws: &mut Ws, wait: Duration) -> Option<PairMsg> {
             Ok(Some(Ok(Message::Text(t)))) => return serde_json::from_str(t.as_str()).ok(),
             Ok(Some(Ok(Message::Ping(_) | Message::Pong(_)))) => continue,
             _ => return None,
-        }
-    }
-}
-
-/// Resolves when the deck closes the pairing connection.
-async fn wait_closed(ws: &mut Ws) {
-    loop {
-        match ws.next().await {
-            None | Some(Err(_)) | Some(Ok(Message::Close(_))) => return,
-            Some(Ok(_)) => {}
         }
     }
 }

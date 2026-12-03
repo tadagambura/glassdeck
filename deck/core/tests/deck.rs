@@ -146,16 +146,17 @@ async fn pair(
     let (ev, p) = next(rx).await;
     assert_eq!(ev, PAIR_WORDS);
     assert_eq!(p["words"].as_array().unwrap().len(), 4);
-    assert!(deck.confirm_pair(matches));
     let r = if matches {
+        assert!(deck.confirm_pair(true));
         assert_eq!(next(rx).await, (gd_deck::PAIR_STATUS.to_string(), json!({ "stage": "approve_on_pc" })));
         let _ = go.send(());
         job.await.unwrap()
     } else {
-        // the deck says no first; the owner's later yes must not pair it
-        let r = job.await.unwrap();
-        tokio::time::sleep(Duration::from_millis(1000)).await;
+        // the owner says yes first; the deck's no must still stop it
         let _ = go.send(());
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(deck.confirm_pair(false));
+        let r = job.await.unwrap();
         tokio::time::sleep(Duration::from_millis(300)).await;
         r
     };
