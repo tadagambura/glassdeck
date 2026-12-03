@@ -554,7 +554,12 @@ name = "gd-mod-power"
 version = "0.1.0"
 dependencies = [
  "gd-core",
+ "serde",
  "serde_json",
+ "time",
+ "tokio",
+ "tokio-util",
+ "zbus",
 ]
 
 [[package]]
