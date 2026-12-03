@@ -1973,5 +1973,6 @@ function boot() {
 }
 
 // The Windows deck app (deck/app) talks protocol v1 to Linux PCs: ui/deck.js.
-if (GD.kind === 'tauri') deckBoot();
+// deck.js and its pages load after this file, so start it once they have.
+if (GD.kind === 'tauri') document.addEventListener('DOMContentLoaded', () => deckBoot());
 else boot();
