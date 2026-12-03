@@ -14,7 +14,7 @@ pub mod types;
 
 pub use async_trait::async_trait;
 pub use audit::{AuditLog, AuditRecord};
-pub use blob::{BlobSink, BlobToken, Blobs};
+pub use blob::{BlobSink, BlobToken, Blobs, StreamConn, StreamHandler};
 pub use error::RpcError;
 pub use module::Module;
 pub use router::Router;
