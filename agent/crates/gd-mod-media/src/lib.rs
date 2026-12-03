@@ -5,7 +5,8 @@
 //! - topic `media.now_playing`: the active player, pushed when it changes.
 //!
 //! Album art (`art`) is a one-time download of a local image file the player
-//! names; anything else (https:// art, a file that isn't an image) is null.
+//! names (anything else, such as a file that isn't an image, is null), and
+//! `art_url` passes https:// artwork on for the deck to fetch itself.
 //! Schemas: `protocol/v1/media.schema.json`.
 
 use std::collections::HashMap;
@@ -270,6 +271,8 @@ pub fn player_json(id: &str, st: &PlayerState, art: Value) -> Value {
         "length_ms": ms(st.length_us),
         "position_ms": ms(st.position_us),
         "art": art,
+        // web artwork is passed on for the deck to fetch if it likes; the agent has no HTTP client
+        "art_url": st.art_url.as_deref().filter(|u| u.starts_with("https://") && u.len() <= 2048),
     })
 }
 

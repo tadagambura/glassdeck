@@ -124,6 +124,8 @@ async fn art_is_served_only_when_it_is_a_local_image() {
     for i in 1..4 {
         assert_eq!(art(i), Value::Null, "{}", v["players"][i]["id"]);
     }
+    assert_eq!(v["players"][2]["art_url"], "https://example.com/a.jpg", "web art is passed on");
+    assert_eq!(v["players"][0]["art_url"], Value::Null, "file:// never is");
     let token = art(0)["path"].as_str().unwrap().strip_prefix(gd_core::blob::PATH_PREFIX).unwrap().to_string();
     match blobs.take(&token, &c.device).unwrap() {
         gd_core::blob::Pending::Offer { mime, data } => {

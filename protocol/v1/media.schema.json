@@ -88,11 +88,21 @@
           ],
           "additionalProperties": false,
           "description": "A single-use bulk transfer token (PROTOCOL.md §2, Bulk)."
+        },
+        "art_url": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^https://",
+          "maxLength": 2048,
+          "description": "Artwork on the web, for the deck to fetch itself if it wants; the agent doesn't."
         }
       },
       "required": [
         "album",
         "art",
+        "art_url",
         "artist",
         "can_next",
         "can_play_pause",
@@ -206,11 +216,21 @@
                 ],
                 "additionalProperties": false,
                 "description": "A single-use bulk transfer token (PROTOCOL.md §2, Bulk)."
+              },
+              "art_url": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "pattern": "^https://",
+                "maxLength": 2048,
+                "description": "Artwork on the web, for the deck to fetch itself if it wants; the agent doesn't."
               }
             },
             "required": [
               "album",
               "art",
+              "art_url",
               "artist",
               "can_next",
               "can_play_pause",
@@ -360,11 +380,21 @@
                   ],
                   "additionalProperties": false,
                   "description": "A single-use bulk transfer token (PROTOCOL.md §2, Bulk)."
+                },
+                "art_url": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "pattern": "^https://",
+                  "maxLength": 2048,
+                  "description": "Artwork on the web, for the deck to fetch itself if it wants; the agent doesn't."
                 }
               },
               "required": [
                 "album",
                 "art",
+                "art_url",
                 "artist",
                 "can_next",
                 "can_play_pause",
