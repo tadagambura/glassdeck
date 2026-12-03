@@ -13,6 +13,7 @@ futures.workspace = true
 hex.workspace = true
 hkdf.workspace = true
 hmac.workspace = true
+httparse.workspace = true
 rand.workspace = true
 rcgen.workspace = true
 rustls.workspace = true

@@ -12,7 +12,6 @@ use futures::StreamExt;
 use gd_core::*;
 use gd_mod_media::{Backend, MediaModule, Mpris, PlayerState, SCHEMAS, schema_id};
 use serde_json::{Value, json};
-use tokio_util::sync::CancellationToken;
 
 fn store() -> SchemaStore {
     let mut s = SchemaStore::new();
@@ -21,7 +20,7 @@ fn store() -> SchemaStore {
 }
 
 fn ctx() -> CallCtx {
-    CallCtx { device: DeviceId("test".into()), session: SessionId(1), cancel: CancellationToken::new() }
+    CallCtx::for_test()
 }
 
 fn host() -> Host {

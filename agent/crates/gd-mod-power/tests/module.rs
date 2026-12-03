@@ -8,7 +8,6 @@ use std::sync::{Arc, Mutex};
 use gd_core::*;
 use gd_mod_power::{Backend, Kind, PowerModule, SCHEMAS, schema_id};
 use serde_json::{Value, json};
-use tokio_util::sync::CancellationToken;
 
 #[derive(Default)]
 struct Fake {
@@ -55,7 +54,7 @@ fn store() -> SchemaStore {
 }
 
 fn ctx() -> CallCtx {
-    CallCtx { device: DeviceId("test".into()), session: SessionId(1), cancel: CancellationToken::new() }
+    CallCtx::for_test()
 }
 
 fn host() -> Host {

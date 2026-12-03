@@ -12,7 +12,6 @@ use gd_core::*;
 use gd_mod_system::parse;
 use gd_mod_system::{SCHEMAS, Sources, SystemModule, schema_id, testing};
 use serde_json::{Value, json};
-use tokio_util::sync::CancellationToken;
 
 fn fixture() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/i7")
@@ -37,7 +36,7 @@ fn store() -> SchemaStore {
 }
 
 fn ctx() -> CallCtx {
-    CallCtx { device: DeviceId("test".into()), session: SessionId(1), cancel: CancellationToken::new() }
+    CallCtx::for_test()
 }
 
 fn host() -> Host {
