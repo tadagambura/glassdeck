@@ -93,6 +93,11 @@
       /** Stops a pairing that's waiting for the words or the answer. */
       cancelPair: () => invoke('gd_pair_confirm', { matches: false }),
       forget: (host) => invoke('gd_forget', { host }),
+      /** The deck's own window: full screen, and keeping the screen on while in front. */
+      app: {
+        fullscreen: (on) => invoke('deck_fullscreen', { on: !!on }),
+        keepAwake: (on) => invoke('deck_keep_awake', { on: !!on }),
+      },
     };
   }
 

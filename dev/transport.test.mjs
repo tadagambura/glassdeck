@@ -102,6 +102,13 @@ test('tauri: commands, and errors from the deck as GdError', async () => {
   same(invoked[1], ['gd_call', { host: 'h1', method: 'power.shutdown', params: {} }]);
 });
 
+test('tauri: the deck window controls', async () => {
+  const { GD, invoked } = tauri({ deck_fullscreen: (a) => a.on, deck_keep_awake: () => null });
+  assert.equal(await GD.app.fullscreen(1), true);
+  await GD.app.keepAwake(false);
+  same(invoked, [['deck_fullscreen', { on: true }], ['deck_keep_awake', { on: false }]]);
+});
+
 test('tauri: subscription events, including ones that beat the subscribe reply', async () => {
   const { GD, invoked, emit } = tauri({
     gd_subscribe: (args, emit) => {
