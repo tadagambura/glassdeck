@@ -7,7 +7,8 @@
 //! - `soundboard.list`, `play` (toggles), `stop`, `update`, `set_volume`.
 //! - `soundboard.delete` moves the file to the desktop's trash (`gio trash`).
 //! - topic `soundboard.playing`: what's playing and how far in.
-//! - `soundboard.upload_token`: needs the agent's blob store; `unsupported` until then.
+//! - `soundboard.upload_token {name, bytes, format}`: a one-time PUT; the body
+//!   must really be that audio format, then it becomes a pad named `name`.
 //!
 //! Playback is `pw-play` (libsndfile: wav, flac, ogg, mp3) or `ffplay` for m4a,
 //! as fixed argument lists. Schemas: `protocol/v1/soundboard.schema.json`.
@@ -38,6 +39,9 @@ pub fn schema_id(name: &str) -> String {
 pub fn module() -> Arc<dyn Module> {
     Arc::new(SoundboardModule::new(Sources::default()))
 }
+
+/// The schema's limit for one upload.
+const MAX_UPLOAD: u64 = 8 * 1024 * 1024;
 
 const fn spec(name: &'static str, risk: Risk, params: &'static str, result: &'static str) -> MethodSpec {
     MethodSpec { name, scope: "audio", risk, params_schema: params, result_schema: result }
@@ -276,6 +280,48 @@ impl SoundboardModule {
         json!({ "playing": rows.into_iter().map(|(id, pos, len)| json!({"id": id, "pos_ms": len.map_or(pos, |l| pos.min(l)), "len_ms": len})).collect::<Vec<_>>() })
     }
 
+    /// Hands out a PUT token; the body becomes a new pad once it checks out as audio.
+    fn upload_token(
+        &self,
+        blobs: &dyn gd_core::blob::Blobs,
+        device: &gd_core::DeviceId,
+        p: &Value,
+    ) -> Result<Value, RpcError> {
+        let name = p.get("name").and_then(Value::as_str).unwrap_or("").to_string();
+        let format = p.get("format").and_then(Value::as_str).unwrap_or("").to_string();
+        if !board::AUDIO.contains(&format.as_str()) {
+            return Err(RpcError::invalid_params("/format", "That isn't a sound format the board plays."));
+        }
+        let bytes = p
+            .get("bytes")
+            .and_then(Value::as_u64)
+            .filter(|b| (1..=MAX_UPLOAD).contains(b))
+            .ok_or_else(|| RpcError::invalid_params("/bytes", "A sound can be at most 8 MB."))?;
+        let dir = self.src.dir.clone();
+        let done: gd_core::blob::BlobSink = Box::new(move |data: Vec<u8>| {
+            Box::pin(async move {
+                if !board::sniff(&format, &data) {
+                    return Err(format!("That file isn't a real {format} file."));
+                }
+                std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+                let file = board::upload_name(&dir, &name, &format);
+                let tmp = dir.join(format!(".upload-{file}.part"));
+                std::fs::write(&tmp, &data).map_err(|e| e.to_string())?;
+                std::fs::rename(&tmp, dir.join(&file)).map_err(|e| e.to_string())?;
+                let mut b = board::Board::load(&dir).map_err(|e| e.to_string())?;
+                if let Some(it) = b.items.iter_mut().find(|i| i.id == file) {
+                    it.name = name.trim().chars().take(200).collect::<String>();
+                    if it.name.is_empty() {
+                        it.name = board::default_name(&file);
+                    }
+                }
+                b.save(&dir).map_err(|e| e.to_string())
+            })
+        });
+        let t = blobs.accept(device, bytes, done)?;
+        Ok(json!({ "path": t.path, "expires_s": t.expires_s }))
+    }
+
     async fn call_inner(&self, method: &str, p: &Value) -> Result<Value, RpcError> {
         let ok = json!({ "ok": true });
         match method {
@@ -317,10 +363,7 @@ impl SoundboardModule {
                 self.save(&b)?;
                 Ok(ok)
             }
-            "upload_token" => Err(RpcError::unsupported(
-                "soundboard.upload",
-                "Uploading sounds needs the agent's file transfer, which isn't built yet. Copy files into the sounds folder for now.",
-            )),
+            "upload_token" => Err(RpcError::unsupported("soundboard.upload", "This agent has no file transfer.")),
             _ => Err(RpcError::method_not_found()),
         }
     }
@@ -342,13 +385,7 @@ impl Module for SoundboardModule {
             ),
             Err(e) => Capability::available("soundboard", 1, &[]).with_status(CapStatus::Unsupported, e.message),
         };
-        vec![
-            board,
-            Capability::available("soundboard.upload", 1, &[]).with_status(
-                CapStatus::Unsupported,
-                format!("Uploads need the agent's file transfer. Copy files into {} for now.", self.src.dir.display()),
-            ),
-        ]
+        vec![board, Capability::available("soundboard.upload", 1, &["upload_token"])]
     }
 
     fn methods(&self) -> &'static [MethodSpec] {
@@ -359,7 +396,12 @@ impl Module for SoundboardModule {
         TOPICS
     }
 
-    async fn call(&self, _ctx: &CallCtx, method: &str, params: Value) -> Result<Value, RpcError> {
+    async fn call(&self, ctx: &CallCtx, method: &str, params: Value) -> Result<Value, RpcError> {
+        if method == "upload_token"
+            && let Some(blobs) = &ctx.blobs
+        {
+            return self.upload_token(blobs.as_ref(), &ctx.device, &params);
+        }
         self.call_inner(method, &params).await
     }
 
