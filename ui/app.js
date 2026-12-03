@@ -585,7 +585,7 @@ async function refreshAll() {
   haptic(8);
   const started = Date.now();
   try {
-    if (!S.online) S.fails = 0;
+    if (!S.online) { S.fails = 0; S.verified = false; HUNT.at = 0; } // check it's our PC, and look for it if it moved
     await refreshState();
     if (S.online) {
       const [layout, health] = await Promise.all([api('/layout', { timeout: 8000 }).catch(() => null), api('/health', { timeout: 8000 }).catch(() => null)]);
