@@ -302,6 +302,30 @@ jobs:
           python3 -m pip install --quiet jsonschema
           python3 protocol/v1/check_modules.py
 
+  agent:
+    name: Agent (Rust)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: agent
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain
+        run: rustup toolchain install stable --profile minimal --component clippy,rustfmt && rustup default stable
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            agent/target
+          key: agent-${{ runner.os }}-${{ hashFiles('agent/Cargo.lock') }}
+      - name: Format
+        run: cargo fmt --check
+      - name: Lint
+        run: cargo clippy --all-targets --locked -- -D warnings
+      - name: Test
+        run: cargo test --locked
+
   android:
     name: Android app
     runs-on: ubuntu-latest
