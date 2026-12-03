@@ -379,6 +379,11 @@ body.nospin .fan svg { animation: none; }
 .btn:active { transform: scale(.96); filter: brightness(.92); }
 .btn.ghost { background: var(--raise); border: 1px solid var(--line-2); color: var(--ink); }
 .btn.danger { background: var(--red); }
+.btn.busy { display: inline-flex; align-items: center; justify-content: center; gap: 10px; pointer-events: none; filter: brightness(.9); }
+.btn.busy::before { content: ""; width: 16px; height: 16px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent;
+  animation: spin .7s linear infinite; flex: none; }
+.sheet .why { margin: 10px 0 0; color: var(--red); font-size: 14px; line-height: 1.4; }
+.found button em { font-style: normal; font-size: 11.5px; font-weight: 700; color: var(--green, #22c55e); margin-left: 8px; letter-spacing: .02em; }
 .found { display: grid; gap: 8px; margin-top: 12px; }
 .found button { display: flex; justify-content: space-between; align-items: center; padding: 14px 16px; border-radius: 12px; font-size: 15.5px; font-weight: 700;
   background: var(--raise); border: 1px solid var(--line); }

@@ -25,6 +25,17 @@ jobs:
           }
           if ($bad) { exit 1 }
 
+      - name: install.cmd and start.cmd explain when run from inside the ZIP
+        run: |
+          # Explorer runs a .cmd from a ZIP by copying just that file to Temp
+          $tmp = Join-Path $env:RUNNER_TEMP 'fromzip'
+          New-Item -ItemType Directory -Force $tmp | Out-Null
+          foreach ($f in 'install.cmd', 'start.cmd') {
+            Copy-Item "pc\$f" $tmp
+            $out = (cmd /c "echo.| `"$tmp\$f`"" 2>&1) -join "`n"
+            if ($out -notmatch 'still inside the ZIP' -or $out -match 'does not exist') { throw "$f from a ZIP said: $out" }
+          }
+
       - name: Self-test (compiles native helpers, reads layout and state)
         run: powershell -NoProfile -ExecutionPolicy Bypass -File pc/GlassDeck.ps1 -SelfTest
 
@@ -45,6 +56,17 @@ jobs:
           catch { if ($_.Exception.Response.StatusCode.value__ -ne 401) { throw } }
 
           $layout = Invoke-RestMethod http://localhost:8787/layout -Headers $h
+          # identity: /hello proves which PC it is without the PIN; /pair hands the key over only with it
+          try { Invoke-RestMethod http://localhost:8787/pair; throw '/pair answered without the PIN' }
+          catch { if ($_.Exception.Response.StatusCode.value__ -ne 401) { throw } }
+          $pair = Invoke-RestMethod http://localhost:8787/pair -Headers $h
+          $hello = Invoke-RestMethod 'http://localhost:8787/hello?nonce=0123abcd'
+          if (-not $hello.id -or $hello.id -ne $pair.id -or $pair.key.Length -ne 64) { throw "Bad identity: $($hello | ConvertTo-Json -Compress)" }
+          $hm = [Security.Cryptography.HMACSHA256]::new([Text.Encoding]::UTF8.GetBytes($pair.key))
+          $want = -join ($hm.ComputeHash([Text.Encoding]::UTF8.GetBytes('glassdeck:0123abcd')) | ForEach-Object { $_.ToString('x2') })
+          if ($hello.proof -ne $want) { throw 'The /hello proof is wrong' }
+          if ((Invoke-RestMethod http://localhost:8787/hello).proof) { throw 'Proof without a nonce' }
+          if ((ConvertTo-Json (Invoke-RestMethod http://localhost:8787/layout -Headers $h) -Depth 20) -match $pair.key) { throw 'The pairing key leaked into /layout' }
           if (@($layout.pages).Count -ne 5) { throw 'Expected 5 pages' }
           $state = Invoke-RestMethod http://localhost:8787/state -Headers $h
           $health = Invoke-RestMethod http://localhost:8787/health -Headers $h
@@ -263,6 +285,7 @@ jobs:
         run: |
           node -e 'const c=require("./pc/config.default.json"); for (const p of c.pages.filter(p=>!["displays","sound"].includes(p.kind))) { const cells=p.tiles.reduce((n,t)=>n+((t&&t.span)||1),0); if (cells!==12) throw new Error(p.id+" has "+cells+" cells, needs 12"); } console.log("layout ok")'
           for f in $(git ls-files '*.js' '*.mjs'); do node --check "$f"; done
+          node -e 'const c=require("crypto"),{gdHmac}=require("./ui/hmac.js"); for (let i=0;i<300;i++){ const k=c.randomBytes(1+i%100).toString("hex"), m="glassdeck:"+c.randomBytes(i%70).toString("hex"); if (gdHmac(k,m)!==c.createHmac("sha256",Buffer.from(k)).update(m).digest("hex")) throw new Error("hmac.js is wrong at "+i); } console.log("hmac ok")'
           node dev/make-icons.mjs && git diff --exit-code ui/icons.js
 
   android:
