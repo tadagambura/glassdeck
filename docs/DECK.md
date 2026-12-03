@@ -104,6 +104,20 @@ The pairing, reconnect and PC-identity code from PR #16 moves into this adapter 
   - `open on this tablet` → `shell.open`.
 - **Install:** an MSI from CI (`tauri build`), signed later. Updates use Tauri's updater with a signed manifest, or plain MSI upgrades to start with.
 
+### Extra Display (docs/DISPLAY.md §4)
+
+- **Page:** `ui/deck-display.js` registers the **Extra display** page (`display.virtual`). **Start** calls `display.start` with this screen's size in physical pixels (`screen` × `devicePixelRatio`, made even, capped at 3840×2160) and `scale`, then opens the stream full screen.
+- **Stream:** `GD.openStream(host, path, onData, onEnd)` → `{ send(obj), close() }`. In the app, `gd_stream_open` passes the binary messages to a Tauri `Channel` as raw ArrayBuffers. Input goes back with `gd_stream_send` as JSON text, and `gd_stream_close` ends it. The deck opens the wss itself, because the web view holds no key.
+- **Decoding:** `DeckDisplay` feeds each message to WebCodecs `VideoDecoder` (Annex-B, `optimizeForLatency`). It asks `isConfigSupported` for `prefer-hardware` and falls back to software.
+  - It drops deltas until a key frame arrives. When the decode queue grows past 3, it skips deltas and asks for a `keyframe`.
+  - On a decoder error it resets and asks for a key frame. After 3 errors it ends, saying why. A `0x05` goodbye ends it with the PC's reason.
+- **Pointer:** the deck draws the PC's pointer itself, as an `<img>` scaled onto the letterboxed picture (`0x04`).
+- **Input:** touch → `touch` (per pointer id). Mouse and pen → `pointer` with `buttons`, moves sent once per animation frame. Wheel → `wheel` in pixels. Keys → `key` with evdev codes.
+- **Ending it:** hold the corner button for 1 s, or hold Esc for 2 s. A short Esc goes to the PC. Switching PCs also ends the display.
+- **Tests:**
+  - `dev/display.test.mjs` runs `DeckDisplay` with a stub decoder.
+  - `/ui/?mock=deck` runs it for real: the mock encodes a fake desktop with the browser's `VideoEncoder` and echoes input back as the pointer and touch spots.
+
 ## 4. Order of work
 
 1. Write `ui/transport.js` with `legacy-http` only. Move every `api()` call in `ui/*.js` behind `T`. The MatePad deck must behave exactly as before; CI and the MatePad check prove it.

@@ -195,6 +195,7 @@ async function deckLoadHosts() {
 }
 
 function deckUse(host) {
+  if (typeof endDeckDisplay === 'function') endDeckDisplay(); // a display belongs to one PC
   deckLeave();
   if (DECK.stop) { DECK.stop(); DECK.stop = null; }
   DECK.host = host;

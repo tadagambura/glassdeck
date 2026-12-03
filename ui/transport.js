@@ -99,6 +99,24 @@
       /** Wake-on-LAN to a paired PC that's off. Works once the deck has
           connected to it while it was on (hosts()[].can_wake). */
       wake: (host) => invoke('gd_wake', { host }),
+      /** Opens a stream a method handed out ({ path: '/v1/stream/<token>' },
+          e.g. display.start). onData(ArrayBuffer) gets each binary message;
+          onEnd(err) once, when the PC or the network ends it (err null if
+          cleanly). -> { send(obj) (JSON text to the PC), close() } */
+      async openStream(host, path, onData, onEnd = () => {}) {
+        const ch = new T.core.Channel();
+        let ended = false;
+        ch.onmessage = (m) => {
+          if (m instanceof ArrayBuffer) onData(m);
+          else if (ArrayBuffer.isView(m)) onData(m.buffer.slice(m.byteOffset, m.byteOffset + m.byteLength));
+          else if (m && m.ended && !ended) { ended = true; onEnd(m.error ? new GdError(m.error) : null); }
+        };
+        const stream = await invoke('gd_stream_open', { host, path, onEvent: ch });
+        return {
+          send: (msg) => invoke('gd_stream_send', { stream, text: JSON.stringify(msg) }),
+          close: () => { ended = true; invoke('gd_stream_close', { stream }).catch(() => {}); },
+        };
+      },
       /** Downloads a blob a method offered ({ path: '/v1/blob/<token>' }, used
           once, within 60 s). -> { mime, bytes: Uint8Array } */
       async getBlob(host, path) {
