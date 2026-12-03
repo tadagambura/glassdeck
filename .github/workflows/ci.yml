@@ -57,6 +57,13 @@ jobs:
           Write-Host "processes: $(@($procs).Count), top: $(@($procs)[0].name)"
           if (@($procs).Count -lt 5) { throw 'Process list too short' }
           if (-not ($health.perf.cpuUtil -ge 0)) { throw 'No CPU utilisation' }
+          # Lists must stay lists even with one item (one drive, one monitor): the tablet calls .filter on them
+          $raw = (Invoke-WebRequest http://localhost:8787/health -Headers $h -UseBasicParsing).Content
+          foreach ($k in 'disks', 'volumes', 'fans', 'warnings') { if ($raw -notmatch "`"$k`":\[") { throw "/health $k is not a list: $raw" } }
+          $raw = (Invoke-WebRequest http://localhost:8787/layout -Headers $h -UseBasicParsing).Content
+          if ($raw -notmatch '"monitors":\[') { throw '/layout monitors is not a list' }
+          $raw = (Invoke-WebRequest http://localhost:8787/monitors -Headers $h -UseBasicParsing).Content
+          if ($raw -notmatch '^\s*\[') { throw '/monitors is not a list' }
 
           $body = @{ name = 'lsass' } | ConvertTo-Json
           try { Invoke-RestMethod http://localhost:8787/endtask -Method Post -Headers $h -Body $body -ContentType 'application/json'; throw 'A Windows process could be ended' }
