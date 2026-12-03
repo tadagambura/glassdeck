@@ -29,7 +29,8 @@ You need: the PC and the tablet on the **same Wi-Fi / home network**.
 ### 1. On the PC (once, about 5 minutes)
 
 1. **Download GlassDeck**: on the [repo page](https://github.com/tadagambura/glassdeck) click **Code → Download ZIP**.
-   Unzip it somewhere it can stay, e.g. `C:\GlassDeck`.
+   **Extract** it somewhere it can stay (right-click the ZIP → *Extract All…* → `C:\GlassDeck`).
+   Running files from inside the ZIP doesn't work.
 2. Open the `pc` folder and **double-click `install.cmd`**. Say **Yes** to the admin prompt.
    It opens port 8787 to the home network only, makes GlassDeck start at every log-on, and sets up two free helpers
    that start with Windows and only listen to this PC:
@@ -51,6 +52,13 @@ You need: the PC and the tablet on the **same Wi-Fi / home network**.
 2. Open **GlassDeck** → **Find my PC** → tap the PC → type the **PIN** → **Connect**.
    *Name on the tablet* sets what the tablet calls the PC.
 3. The pill top-right turns green with the PC's name. Done.
+
+**Staying connected.** Pairing gives the tablet the PC's own key, so it knows that PC by more than its address:
+- If the PC goes quiet (asleep, restarted), the tablet keeps trying.
+- If the router gives the PC a new address, the tablet finds it on the Wi-Fi again by itself and says so.
+- Before it sends the PIN anywhere, it asks the machine at that address to prove it's the paired PC. Another PC running GlassDeck on the same network never gets it, and the tablet never switches to it on its own.
+
+To keep the address from changing at all, reserve one for the PC in the router (*DHCP reservation*).
 
 ### Optional extras
 
@@ -79,7 +87,8 @@ You need: the PC and the tablet on the **same Wi-Fi / home network**.
 
 ### If it won't connect
 
-- **"Can't reach the PC"**: is GlassDeck running? Task Scheduler should show a *GlassDeck* task; or double-click `pc\start.cmd` to run it in a window and see errors.
+- **"Can't reach the PC"**: is GlassDeck running? Task Scheduler should show a *GlassDeck* task. If not, run `install.cmd` again.
+  `pc\start.cmd` runs GlassDeck in a window to see errors, but only while that window stays open.
 - **Find my PC finds nothing**: type the PC's address by hand (shown by `install.cmd`, or run `ipconfig` and use the *IPv4 Address*).
 - **Wrong PIN**: use the PIN in `pc\config.json`. Delete the `pin` value and restart GlassDeck to get a new one.
 - **Different network**: the PC's firewall rule only allows devices on the same local network.
