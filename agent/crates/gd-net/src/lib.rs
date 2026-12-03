@@ -3,6 +3,7 @@
 
 pub mod devices;
 pub mod fsutil;
+pub mod http;
 pub mod identity;
 pub mod pairing;
 pub mod server;

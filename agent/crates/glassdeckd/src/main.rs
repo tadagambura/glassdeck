@@ -132,7 +132,8 @@ async fn run(paths: Paths) -> Result<(), String> {
     host.facts = facts::detect(&cfg.name, host.session_bus.as_ref()).await;
     let name = host.facts.hostname.clone();
 
-    let mut router = Router::new(schema_store()?, AuditLog::new(paths.audit()));
+    let blobs = Arc::new(gd_core::blob::MemoryBlobs::new());
+    let mut router = Router::new(schema_store()?, AuditLog::new(paths.audit())).with_blobs(blobs.clone());
     let mods = modules();
     let mut ids: Vec<String> = mods.iter().map(|m| m.id().to_string()).collect();
     ids.insert(0, "agent".into());
@@ -142,9 +143,16 @@ async fn run(paths: Paths) -> Result<(), String> {
     }
 
     let system_bus = host.system_bus.clone();
-    let server =
-        Server::new(identity, Arc::new(host), Arc::new(router), devices.clone(), pairing.clone(), Limits::default())
-            .map_err(|e| e.to_string())?;
+    let server = Server::new(
+        identity,
+        Arc::new(host),
+        Arc::new(router),
+        devices.clone(),
+        pairing.clone(),
+        blobs,
+        Limits::default(),
+    )
+    .map_err(|e| e.to_string())?;
     let stop = CancellationToken::new();
 
     let mut listening = Vec::new();

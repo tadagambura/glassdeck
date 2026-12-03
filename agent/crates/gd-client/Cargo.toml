@@ -10,6 +10,7 @@ rust-version.workspace = true
 gd-core.workspace = true
 gd-net.workspace = true
 futures.workspace = true
+httparse.workspace = true
 rustls.workspace = true
 rustls-pki-types.workspace = true
 serde.workspace = true

@@ -37,6 +37,7 @@ pub struct Router {
     audit: AuditLog,
     confirms: Mutex<HashMap<String, PendingConfirm>>,
     timeout: Duration,
+    blobs: Option<Arc<dyn crate::blob::Blobs>>,
 }
 
 fn valid_name(s: &str) -> bool {
@@ -45,7 +46,20 @@ fn valid_name(s: &str) -> bool {
 
 impl Router {
     pub fn new(schemas: SchemaStore, audit: AuditLog) -> Self {
-        Self { modules: HashMap::new(), schemas, audit, confirms: Mutex::new(HashMap::new()), timeout: DEFAULT_TIMEOUT }
+        Self {
+            modules: HashMap::new(),
+            schemas,
+            audit,
+            confirms: Mutex::new(HashMap::new()),
+            timeout: DEFAULT_TIMEOUT,
+            blobs: None,
+        }
+    }
+
+    /// Lets modules hand out blob tokens (the transport provides the store).
+    pub fn with_blobs(mut self, blobs: Arc<dyn crate::blob::Blobs>) -> Self {
+        self.blobs = Some(blobs);
+        self
     }
 
     pub fn with_timeout(mut self, timeout: Duration) -> Self {
@@ -155,7 +169,12 @@ impl Router {
             }
         }
 
-        let ctx = CallCtx { device: caller.device.clone(), session: caller.session, cancel: cancel.child_token() };
+        let ctx = CallCtx {
+            device: caller.device.clone(),
+            session: caller.session,
+            cancel: cancel.child_token(),
+            blobs: self.blobs.clone(),
+        };
         let name = method.split_once('.').map(|(_, n)| n).unwrap_or(method);
         // biased: a disconnect or timeout wins over a module that reacts to
         // the same cancellation in the same poll
@@ -200,7 +219,7 @@ impl Router {
         if !caller.may(spec.scope) {
             return Err(RpcError::forbidden(spec.scope));
         }
-        let ctx = CallCtx { device: caller.device.clone(), session: caller.session, cancel };
+        let ctx = CallCtx { device: caller.device.clone(), session: caller.session, cancel, blobs: self.blobs.clone() };
         let name = topic.split_once('.').map(|(_, n)| n).unwrap_or(topic);
         module.subscribe(&ctx, name, params).await
     }

@@ -55,8 +55,12 @@ Each owner works in their own worktree. A change to the other's files goes throu
   - module calls run concurrently, so one slow call never blocks the session
   - the device record is re-read on every call, so a revoke or a new grant applies at once; revoking also closes the device's open sessions
 
-- **Bulk:** `GET`/`PUT https://host:8788/v1/blob/<token>`. Tokens come from a module method, are single-use, expire after 60 s and are bound to the device.
-- **Pairing endpoint** (before the device is trusted): `wss://host:8788/v1/pair`. Server certificate as above; no client certificate required on this path only. See §4.
+- **Bulk:** `GET`/`PUT https://host:8788/v1/blob/<token>` on a fresh mutual-TLS connection (`Connection: close`). A module method returns `{"path": "/v1/blob/<token>", "expires_s": 60}`. Tokens are random (192 bits), single-use, expire after 60 s, and only the device the call came from can use them. A paired device may hold at most 64 unused tokens.
+  - **Download** (an icon, album art): `GET` → `200` with the module's `Content-Type`. Offers are capped at 16 MiB.
+  - **Upload** (a soundboard clip): `PUT` with `Content-Length` (no chunked encoding) → `204`. A body over the module's limit (at most 32 MiB) gets `413`. If the module rejects the content, the reply is `422` with its reason as plain text.
+  - Errors are plain text: `401` without a client certificate, `403` if the device isn't paired, `404` if the token expired or was already used, `405` for the wrong method.
+  - Modules reach the store through `ctx.blobs` (`Blobs::offer` / `Blobs::accept`), and decks through `Client::get_blob` / `put_blob`.
+- **Pairing endpoint** (before the device is trusted): `wss://host:8788/v1/pair`. Server certificate as above. The deck presents its own (not yet trusted) certificate, so the pairing proofs can bind both keys. See §4.
 
 ### Error codes
 

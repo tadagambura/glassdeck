@@ -29,6 +29,7 @@ tempfile = "3"
 base64 = "0.22"
 hkdf = "0.12"
 hmac = "0.12"
+httparse = "1"
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring", "pem"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "logging"] }
 rustls-pki-types = "1"

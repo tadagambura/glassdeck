@@ -5,6 +5,7 @@
 //! WebSocket JSON-RPC) and pairing are added on top of [`Router`].
 
 pub mod audit;
+pub mod blob;
 pub mod error;
 pub mod module;
 pub mod router;
@@ -13,6 +14,7 @@ pub mod types;
 
 pub use async_trait::async_trait;
 pub use audit::{AuditLog, AuditRecord};
+pub use blob::{BlobSink, BlobToken, Blobs};
 pub use error::RpcError;
 pub use module::Module;
 pub use router::Router;
