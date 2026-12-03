@@ -395,11 +395,14 @@ jobs:
       - name: Format
         if: runner.os == 'Linux'
         run: cargo fmt --check
+      # no --locked in the deck jobs: deck/ builds the agent's gd-* crates from
+      # their path, so a dependency change there must not break the deck. Cargo
+      # still keeps every version in deck/Cargo.lock and only adds new ones.
       - name: Lint
-        run: cargo clippy -p gd-deck --all-targets --locked -- -D warnings
+        run: cargo clippy -p gd-deck --all-targets -- -D warnings
       # on Windows this seals and opens the key with the runner's real DPAPI
       - name: Test
-        run: cargo test -p gd-deck --locked
+        run: cargo test -p gd-deck
 
   deck-app:
     name: Deck app installer (Windows)
@@ -422,10 +425,10 @@ jobs:
             deck/target
           key: deck-app-${{ runner.os }}-${{ hashFiles('deck/Cargo.lock', 'agent/Cargo.lock') }}
       - name: Lint
-        run: cargo clippy -p glassdeck-deck --locked -- -D warnings
+        run: cargo clippy -p glassdeck-deck -- -D warnings
       - name: Build the installers
         working-directory: deck/app
-        run: npx --yes @tauri-apps/cli@2 build --ci -- --locked
+        run: npx --yes @tauri-apps/cli@2 build --ci
       - name: Check what was built
         shell: pwsh
         run: |
