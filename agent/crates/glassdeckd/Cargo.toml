@@ -1,0 +1,39 @@
+[package]
+name = "glassdeckd"
+description = "The GlassDeck agent: serves paired decks, and the `glassdeck` command to pair and manage them"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "glassdeck"
+path = "src/main.rs"
+
+[dependencies]
+gd-core.workspace = true
+gd-net.workspace = true
+async-trait.workspace = true
+clap.workspace = true
+futures.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+time.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+zbus.workspace = true
+gd-mod-apps = { path = "../gd-mod-apps" }
+gd-mod-audio = { path = "../gd-mod-audio" }
+gd-mod-media = { path = "../gd-mod-media" }
+gd-mod-power = { path = "../gd-mod-power" }
+gd-mod-process = { path = "../gd-mod-process" }
+gd-mod-soundboard = { path = "../gd-mod-soundboard" }
+gd-mod-system = { path = "../gd-mod-system" }
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

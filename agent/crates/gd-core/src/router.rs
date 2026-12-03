@@ -74,8 +74,10 @@ impl Router {
                 }
             }
         }
+        // topics are their own namespace: `process.list` may be both a call and a topic
+        let mut seen_topics = std::collections::HashSet::new();
         for t in module.topics() {
-            if !valid_name(t.name) || !seen.insert(t.name) {
+            if !valid_name(t.name) || !seen_topics.insert(t.name) {
                 return Err(format!("{id}.{}: bad or duplicate topic name", t.name));
             }
             if !self.schemas.contains(t.schema) {

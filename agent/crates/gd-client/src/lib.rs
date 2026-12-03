@@ -160,6 +160,7 @@ pub async fn pair(
         let _ = send(&mut ws, &PairMsg::Fail { reason: "The words didn't match on the deck.".into() }).await;
         return Err(ClientError::Pairing("Stopped: the words didn't match.".into()));
     }
+    send(&mut ws, &PairMsg::WordsMatch).await?;
     let PairMsg::Done { host_id: said, host_name } = recv(&mut ws, Duration::from_secs(150)).await? else {
         return Err(ClientError::Pairing("Unexpected reply from the PC.".into()));
     };
