@@ -277,15 +277,15 @@ async fn registration_rejects_bad_modules() {
 async fn capabilities_are_collected_with_their_status() {
     let dir = tempfile::tempdir().unwrap();
     let (r, _) = setup(&dir);
-    let host = Host {
-        facts: HostFacts {
+    let host = Host::without_buses(
+        HostFacts {
             os: "linux".into(),
             os_version: None,
             hostname: "test".into(),
             desktop: DesktopFacts { kind: "gnome".into(), version: Some("50.1".into()), server: "wayland".into() },
         },
-        config: Value::Null,
-    };
+        Value::Null,
+    );
     let caps = r.capabilities(&host).await;
     assert_eq!(caps.len(), 2);
     assert_eq!(caps[1].status, CapStatus::Degraded);
