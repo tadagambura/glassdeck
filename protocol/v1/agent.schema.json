@@ -1,0 +1,27 @@
+{
+  "title": "agent: the GlassDeck agent itself (info: monitor.read, Read)",
+  "$comment": "A gd-core SchemaStore bundle. Hand-written; owned by the core session.",
+  "$defs": {
+    "InfoParams": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:agent:InfoParams",
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false,
+      "description": "No parameters."
+    },
+    "InfoResult": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:agent:InfoResult",
+      "type": "object",
+      "required": ["version", "started_at", "uptime_s", "modules"],
+      "properties": {
+        "version": { "type": "string", "description": "Agent version, e.g. 0.1.0." },
+        "started_at": { "type": "string", "format": "date-time" },
+        "uptime_s": { "type": "integer", "minimum": 0, "description": "Seconds since the agent started (not the machine)." },
+        "modules": { "type": "array", "items": { "type": "string" }, "description": "Module ids this agent serves." }
+      },
+      "additionalProperties": false
+    }
+  }
+}
