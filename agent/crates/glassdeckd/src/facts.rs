@@ -58,6 +58,35 @@ pub async fn detect(name: &str, session_bus: Option<&zbus::Connection>) -> HostF
     }
 }
 
+/// MAC addresses of the physical Ethernet and Wi-Fi interfaces, wired first,
+/// for Wake-on-LAN. Virtual interfaces (docker, bridges, VPNs) are skipped.
+pub fn wake_macs() -> Vec<String> {
+    let Ok(dir) = std::fs::read_dir("/sys/class/net") else { return Vec::new() };
+    let mut out: Vec<(bool, String)> = Vec::new();
+    for e in dir.flatten() {
+        let p = e.path();
+        let read = |f: &str| std::fs::read_to_string(p.join(f)).map(|s| s.trim().to_string()).unwrap_or_default();
+        // ARPHRD_ETHER, and backed by real hardware
+        if read("type") != "1" || !p.join("device").exists() {
+            continue;
+        }
+        let mac = read("address").to_ascii_lowercase();
+        if valid_mac(&mac) {
+            out.push((p.join("wireless").exists(), mac));
+        }
+    }
+    out.sort();
+    out.dedup();
+    out.into_iter().map(|(_, m)| m).collect()
+}
+
+fn valid_mac(m: &str) -> bool {
+    m.len() == 17
+        && m.split(':').count() == 6
+        && m.split(':').all(|b| b.len() == 2 && u8::from_str_radix(b, 16).is_ok())
+        && m != "00:00:00:00:00:00"
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -69,5 +98,13 @@ mod tests {
         assert_eq!(desktop_kind("sway", true), "sway");
         assert_eq!(desktop_kind("XFCE", true), "other");
         assert_eq!(desktop_kind("", false), "none");
+    }
+
+    #[test]
+    fn macs() {
+        assert!(valid_mac("a8:a1:59:12:34:56"));
+        assert!(!valid_mac("00:00:00:00:00:00"));
+        assert!(!valid_mac("a8:a1:59:12:34"));
+        assert!(!valid_mac("zz:a1:59:12:34:56"));
     }
 }

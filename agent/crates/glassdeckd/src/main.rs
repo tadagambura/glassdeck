@@ -149,6 +149,14 @@ async fn run(paths: Paths) -> Result<(), String> {
     for m in mods {
         router.register(m).map_err(|e| e.to_string())?;
     }
+    // Probe once now: modules set up from the Host here (buses, desktop facts),
+    // so calls work even before a deck's first hello. Hello probes again.
+    for c in router.capabilities(&host).await {
+        match c.note.as_deref() {
+            Some(note) => tracing::info!(capability = %c.id, status = ?c.status, %note, "probe"),
+            None => tracing::info!(capability = %c.id, status = ?c.status, "probe"),
+        }
+    }
 
     let system_bus = host.system_bus.clone();
     let server = Server::new(
@@ -161,6 +169,7 @@ async fn run(paths: Paths) -> Result<(), String> {
         Limits::default(),
     )
     .map_err(|e| e.to_string())?;
+    server.set_wake_macs(facts::wake_macs());
     let stop = CancellationToken::new();
 
     let mut listening = Vec::new();
