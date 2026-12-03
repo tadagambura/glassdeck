@@ -16,6 +16,8 @@ pub enum IdentityError {
     Generate(String),
     #[error("couldn't read the identity in {path}: {why}")]
     Load { path: String, why: String },
+    #[error("the identity isn't valid: {0}")]
+    Parse(String),
     #[error("couldn't save the identity: {0}")]
     Save(#[from] std::io::Error),
 }
@@ -83,11 +85,30 @@ impl Identity {
     }
 
     pub fn load(path: &Path) -> Result<Self, IdentityError> {
-        let err = |why: String| IdentityError::Load { path: path.display().to_string(), why };
-        let text = std::fs::read_to_string(path).map_err(|e| err(e.to_string()))?;
+        let text = std::fs::read_to_string(path)
+            .map_err(|e| IdentityError::Load { path: path.display().to_string(), why: e.to_string() })?;
+        Self::from_pem(&text).map_err(|e| match e {
+            IdentityError::Parse(why) => IdentityError::Load { path: path.display().to_string(), why },
+            other => other,
+        })
+    }
+
+    pub fn save(&self, path: &Path) -> Result<(), IdentityError> {
+        crate::fsutil::write_private(path, self.to_pem().as_bytes())?;
+        Ok(())
+    }
+
+    /// The certificate and private key as PEM. This is secret: store it
+    /// encrypted (DPAPI on Windows) or in a file only the owner can read.
+    pub fn to_pem(&self) -> String {
+        format!("{}{}", pem("CERTIFICATE", &self.cert), pem("PRIVATE KEY", &self.key_pkcs8))
+    }
+
+    /// Reads what [`Identity::to_pem`] wrote.
+    pub fn from_pem(text: &str) -> Result<Self, IdentityError> {
         let mut cert = None;
         let mut key = None;
-        for p in pem_blocks(&text) {
+        for p in pem_blocks(text) {
             match p.0.as_str() {
                 "CERTIFICATE" => cert = Some(p.1),
                 "PRIVATE KEY" => key = Some(p.1),
@@ -95,15 +116,9 @@ impl Identity {
             }
         }
         let (Some(cert), Some(key)) = (cert, key) else {
-            return Err(err("it needs a CERTIFICATE and a PRIVATE KEY block".into()));
+            return Err(IdentityError::Parse("it needs a CERTIFICATE and a PRIVATE KEY block".into()));
         };
-        Self::from_parts(cert, key).map_err(err)
-    }
-
-    pub fn save(&self, path: &Path) -> Result<(), IdentityError> {
-        let text = format!("{}{}", pem("CERTIFICATE", &self.cert), pem("PRIVATE KEY", &self.key_pkcs8));
-        crate::fsutil::write_private(path, text.as_bytes())?;
-        Ok(())
+        Self::from_parts(cert, key).map_err(IdentityError::Parse)
     }
 }
 
@@ -146,6 +161,15 @@ fn pem_blocks(text: &str) -> Vec<(String, Vec<u8>)> {
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
+
+    #[test]
+    fn pem_round_trip() {
+        let a = Identity::generate("x").unwrap();
+        let b = Identity::from_pem(&a.to_pem()).unwrap();
+        assert_eq!(a.id(), b.id());
+        assert_eq!(a.key_pkcs8, b.key_pkcs8);
+        assert!(matches!(Identity::from_pem("nope"), Err(IdentityError::Parse(_))));
+    }
 
     #[test]
     fn saves_and_loads_the_same_identity() {
