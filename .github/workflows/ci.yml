@@ -298,6 +298,30 @@ jobs:
           node -e 'const c=require("crypto"),{gdHmac}=require("./ui/hmac.js"); for (let i=0;i<300;i++){ const k=c.randomBytes(1+i%100).toString("hex"), m="glassdeck:"+c.randomBytes(i%70).toString("hex"); if (gdHmac(k,m)!==c.createHmac("sha256",Buffer.from(k)).update(m).digest("hex")) throw new Error("hmac.js is wrong at "+i); } console.log("hmac ok")'
           node dev/make-icons.mjs && git diff --exit-code ui/icons.js
 
+  agent:
+    name: Agent (Rust)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: agent
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain
+        run: rustup toolchain install stable --profile minimal --component clippy,rustfmt && rustup default stable
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            agent/target
+          key: agent-${{ runner.os }}-${{ hashFiles('agent/Cargo.lock') }}
+      - name: Format
+        run: cargo fmt --check
+      - name: Lint
+        run: cargo clippy --all-targets --locked -- -D warnings
+      - name: Test
+        run: cargo test --locked
+
   android:
     name: Android app
     runs-on: ubuntu-latest
