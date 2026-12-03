@@ -2,14 +2,14 @@
    Each page is a .deck-page grid (deck.css) and sets its own columns here. */
 
 /* ---------------------------------------------------------------- shared */
-.deck-letter { width: 100%; height: 100%; display: grid; place-items: center; border-radius: inherit; font-weight: 700;
+.dk-letter { width: 100%; height: 100%; display: grid; place-items: center; border-radius: inherit; font-weight: 700;
   background: hsl(var(--h, 220) 30% 24%); color: hsl(var(--h, 220) 70% 82%); font-family: var(--display); }
-.deck-letter.big { font-size: 26px; }
-.deck-spark { width: 100%; height: 46px; margin: 10px 0 6px; display: block; overflow: visible; }
-.deck-spark .line { fill: none; stroke: var(--green); stroke-width: 1.6; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
-.deck-spark .fill { fill: rgba(34, 197, 94, .12); stroke: none; }
-.deck-spark.mem .line { stroke: var(--blue); } .deck-spark.mem .fill { fill: rgba(92, 184, 242, .12); }
-.deck-spark.gpu .line { stroke: var(--purple); } .deck-spark.gpu .fill { fill: rgba(157, 108, 245, .12); }
+.dk-letter.big { font-size: 26px; }
+.dk-spark { width: 100%; height: 46px; margin: 10px 0 6px; display: block; overflow: visible; }
+.dk-spark .line { fill: none; stroke: var(--green); stroke-width: 1.6; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
+.dk-spark .fill { fill: rgba(34, 197, 94, .12); stroke: none; }
+.dk-spark.mem .line { stroke: var(--blue); } .dk-spark.mem .fill { fill: rgba(92, 184, 242, .12); }
+.dk-spark.gpu .line { stroke: var(--purple); } .dk-spark.gpu .fill { fill: rgba(157, 108, 245, .12); }
 .deck-app .warn { color: var(--amber); }
 .deck-app .bad { color: var(--red-ink); }
 .deck-app .hint em { font-style: normal; }
@@ -28,7 +28,8 @@
 .hl-meter-top { display: flex; justify-content: space-between; gap: 10px; font-size: 13.5px; }
 .hl-meter-top span { color: var(--ink-3); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hl-meter-top b { font-variant-numeric: tabular-nums; }
-.hl-bar { height: 6px; border-radius: 3px; background: rgba(255, 255, 255, .08); overflow: hidden; flex: 1; }
+.hl-bar { height: 6px; border-radius: 3px; background: rgba(255, 255, 255, .08); overflow: hidden; }
+.md-time .hl-bar { flex: 1; }
 .hl-bar i { display: block; height: 100%; border-radius: inherit; background: var(--green); transition: width .4s var(--ease); }
 .hl-meter.warn .hl-bar i { background: var(--amber); }
 .hl-meter.bad .hl-bar i { background: var(--red); }
@@ -54,7 +55,9 @@
 .pr-row .num.hot { color: var(--amber); }
 
 /* ----------------------------------------------------------------- sound */
-.deck-sound { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+/* sound.css's mixer and pads read these; the legacy page sets them on .page[data-kind="sound"] */
+.deck-sound { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  --s-accent: var(--blue); --s-ink: var(--ink); --s-ink2: var(--ink-2); --s-ink3: var(--ink-3); --s-line: var(--line); --s-well: var(--card-2); }
 .deck-sound .snd { padding: 14px 16px 12px; }
 .deck-sound .mix-rows { overflow: visible; }
 .deck-sound .pads { overflow: visible; }

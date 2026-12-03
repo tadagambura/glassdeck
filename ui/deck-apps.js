@@ -31,7 +31,7 @@ function deckRenderApps(sec) {
   function tile(a) {
     const url = DECK_APP_ICONS.get(iconKey(a.id));
     return `<button type="button" class="ap-app${a.running ? ' run' : ''}" data-id="${esc(a.id)}" title="${esc(a.comment || a.name)}">
-      <span class="ap-icon">${url ? `<img alt="" src="${url}">` : deckLetter(a.name, 'deck-letter big')}</span>
+      <span class="ap-icon">${url ? `<img alt="" src="${url}">` : deckLetter(a.name, 'dk-letter big')}</span>
       <b>${esc(a.name)}</b></button>`;
   }
 

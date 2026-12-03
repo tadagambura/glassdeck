@@ -1,0 +1,167 @@
+/* Canned answers for the deck's PC pages (ui/deck-<page>.js) on the deck mock
+   (dev/deck-mock.js): processes, the mixer, the soundboard, media, apps and
+   power, shaped like protocol/v1. Loaded right after deck-mock.js. */
+(() => {
+  'use strict';
+  const M = window.GD_MOCK;
+  if (!M) return;
+  const svg = (bg, fg, glyph) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="${bg}"/>`
+    + `<text x="32" y="43" font-family="sans-serif" font-size="30" font-weight="700" text-anchor="middle" fill="${fg}">${glyph}</text></svg>`;
+  let blobN = 0;
+  const offer = (mime, body) => { const path = `/v1/blob/mock${String(++blobN).padStart(14, '0')}`; M.blob(path, mime, body); return { path, expires_s: 60 }; };
+
+  // ---------------------------------------------------------- processes
+  const names = ['firefox', 'gnome-shell', 'Xwayland', 'pipewire', 'wireplumber', 'code', 'glassdeck', 'spotify', 'nautilus', 'systemd',
+    'kworker/2:1', 'gnome-terminal-server', 'bash', 'cargo', 'rust-analyzer', 'tracker-miner-fs-3', 'evolution-data-server', 'snapd',
+    'NetworkManager', 'dbus-daemon', 'gsd-color', 'ibus-daemon', 'discord', 'obs', 'steam'];
+  const procs = names.map((name, i) => ({
+    pid: name === 'systemd' ? 1 : 1200 + i * 137, start_ticks: 1000 + i, name,
+    user: ['systemd', 'snapd', 'NetworkManager', 'dbus-daemon', 'kworker/2:1'].includes(name) ? 'root' : 'user',
+    cpu_pct: 0, mem_bytes: (40 + ((i * 7919) % 900)) * 1048576, threads: 1 + (i * 3) % 40,
+    app_id: ['firefox', 'code', 'spotify', 'nautilus', 'discord', 'obs', 'steam'].includes(name) ? name : null,
+    protected: ['systemd', 'gnome-shell', 'Xwayland', 'glassdeck', 'dbus-daemon', 'kworker/2:1'].includes(name),
+  }));
+  const ended = new Set();
+  const procList = ({ sort = 'cpu', limit = 80 } = {}) => {
+    const t = Date.now() / 1000;
+    const live = procs.filter((p) => !ended.has(p.pid)).map((p, i) => Object.assign({}, p, { cpu_pct: Math.max(0, Math.round((Math.sin(t / 3 + i) * 6 + (i % 5 === 0 ? 14 : 1.5)) * 10) / 10) }));
+    live.sort(sort === 'name' ? (a, b) => a.name.localeCompare(b.name) : sort === 'memory' ? (a, b) => b.mem_bytes - a.mem_bytes : (a, b) => b.cpu_pct - a.cpu_pct);
+    return { processes: live.slice(0, limit), total: live.length + 312 };
+  };
+  M.on('process.list', procList);
+  M.topic('process.list', (emit, params) => { const t = setInterval(() => emit(procList(params)), 2000); emit(procList(params)); return () => clearInterval(t); });
+  M.on('process.end', (p) => {
+    const proc = procs.find((x) => x.pid === p.pid);
+    if (!proc) throw Object.assign(new Error('That process has already ended.'), { kind: 'rpc', code: -32011 });
+    ended.add(p.pid);
+    return { how: proc.name === 'steam' ? 'killed' : 'terminated' };
+  });
+
+  // ---------------------------------------------------------------- mixer
+  const mixer = {
+    outputs: [
+      { id: 52, name: 'Speakers (Navi 21 HDMI)', node_name: 'alsa_output.hdmi', kind: 'output', default: false, volume_pct: 64, muted: false },
+      { id: 61, name: 'GAMING SOUNDBAR', node_name: 'bluez_output.soundbar', kind: 'output', default: true, volume_pct: 38, muted: false },
+    ],
+    inputs: [{ id: 70, name: 'USB Microphone', node_name: 'alsa_input.usb', kind: 'input', default: true, volume_pct: 80, muted: true }],
+    apps: [
+      { app: 'Firefox', binary: 'firefox', icon_name: 'firefox', kind: 'playback', streams: 2, volume_pct: 100, muted: false, active: true },
+      { app: 'Spotify', binary: 'spotify', icon_name: 'spotify', kind: 'playback', streams: 1, volume_pct: 72, muted: false, active: false },
+      { app: 'OBS Studio', binary: 'obs', icon_name: null, kind: 'record', streams: 1, volume_pct: 100, muted: false, active: true },
+    ],
+  };
+  const findDev = (id) => [...mixer.outputs, ...mixer.inputs].find((d) => d.id === id);
+  M.on('audio.mixer', () => mixer);
+  M.on('audio.set_volume', ({ id, volume_pct }) => { findDev(id).volume_pct = volume_pct; return { ok: true }; });
+  M.on('audio.set_mute', ({ id, muted }) => { findDev(id).muted = muted; return { ok: true }; });
+  M.on('audio.set_default', ({ id }) => { const d = findDev(id); mixer[d.kind === 'input' ? 'inputs' : 'outputs'].forEach((x) => { x.default = x === d; }); return { ok: true }; });
+  M.on('audio.app_volume', ({ app, kind, volume_pct, muted }) => {
+    const a = mixer.apps.find((x) => x.app === app && x.kind === (kind || 'playback'));
+    if (volume_pct != null) a.volume_pct = volume_pct;
+    if (muted != null) a.muted = muted;
+    return { ok: true };
+  });
+  M.topic('audio.mixer', (emit) => { const t = setInterval(() => emit(JSON.parse(JSON.stringify(mixer))), 1000); emit(JSON.parse(JSON.stringify(mixer))); return () => clearInterval(t); });
+
+  // ----------------------------------------------------------- soundboard
+  const board = {
+    volume_pct: 80, folder: '/home/user/.local/share/glassdeck/sounds',
+    items: [
+      ['airhorn.mp3', 'Air horn', '#ef4444', 2400], ['applause.wav', 'Applause', '#22c55e', 6100], ['drumroll.ogg', 'Drum roll', null, 4200],
+      ['sad trombone.mp3', 'Sad trombone', '#9d6cf5', 3900], ['ding.flac', 'Ding', '#5cb8f2', 900], ['crickets.m4a', 'Crickets', null, 8000],
+    ].map(([id, name, color, len]) => ({ id, name, volume_pct: 100, color, bytes: len * 24, length_ms: len })),
+  };
+  const playing = new Map(); // id -> started
+  M.on('soundboard.list', () => board);
+  M.on('soundboard.play', ({ id }) => { if (playing.has(id)) playing.delete(id); else playing.set(id, Date.now()); return { playing: playing.has(id) }; });
+  M.on('soundboard.stop', ({ id }) => { if (id) playing.delete(id); else playing.clear(); return { ok: true }; });
+  M.on('soundboard.set_volume', ({ volume_pct }) => { board.volume_pct = volume_pct; return { ok: true }; });
+  M.on('soundboard.update', (p) => {
+    const it = board.items.find((x) => x.id === p.id);
+    if (p.name) it.name = p.name;
+    if (p.volume_pct != null) it.volume_pct = p.volume_pct;
+    if ('color' in p) it.color = p.color;
+    return { ok: true };
+  });
+  M.on('soundboard.delete', ({ id }) => { board.items = board.items.filter((x) => x.id !== id); return { ok: true }; });
+  M.on('soundboard.upload_token', ({ name, bytes, format }) => {
+    const t = offer('application/octet-stream', '');
+    board.items.push({ id: `${name}.${format}`, name, volume_pct: 100, color: null, bytes, length_ms: null });
+    return t;
+  });
+  M.topic('soundboard.playing', (emit) => {
+    const t = setInterval(() => {
+      const now = Date.now();
+      for (const [id, at] of playing) { const it = board.items.find((x) => x.id === id); if (!it || now - at > (it.length_ms || 3000)) playing.delete(id); }
+      emit({ playing: [...playing].map(([id, at]) => ({ id, pos_ms: now - at, len_ms: (board.items.find((x) => x.id === id) || {}).length_ms || null })) });
+    }, 250);
+    return () => clearInterval(t);
+  });
+
+  // ---------------------------------------------------------------- media
+  const art = svg('#1d4ed8', '#fde68a', '♪');
+  const players = [
+    { id: 'spotify', name: 'Spotify', status: 'playing', can_play_pause: true, can_next: true, can_prev: true, title: 'Night Drive',
+      artist: 'Example Artist', album: 'Long Roads', length_ms: 241000, position_ms: 61000, art: null, art_url: null },
+    { id: 'firefox.instance_1_23', name: 'Firefox', status: 'paused', can_play_pause: true, can_next: false, can_prev: false,
+      title: 'A video', artist: null, album: null, length_ms: null, position_ms: null, art: null, art_url: null },
+  ];
+  let since = Date.now();
+  const snap = (p) => Object.assign({}, p, { position_ms: p.position_ms == null ? null : p.position_ms + (p.status === 'playing' ? Date.now() - since : 0) });
+  const active = () => players.find((p) => p.status === 'playing') || players.find((p) => p.status === 'paused') || players[0] || null;
+  M.on('media.players', () => ({ players: players.map((p) => Object.assign(snap(p), { art: p.id === 'spotify' ? offer('image/svg+xml', art) : null })), active: (active() || {}).id || null }));
+  const control = (fn) => ({ player }) => { const p = players.find((x) => x.id === player) || active(); fn(p); since = Date.now(); return { ok: true }; };
+  M.on('media.play_pause', control((p) => {
+    p.position_ms = snap(p).position_ms;
+    p.status = p.status === 'playing' ? 'paused' : 'playing';
+    if (p.status === 'playing') players.forEach((x) => { if (x !== p && x.status === 'playing') { x.position_ms = snap(x).position_ms; x.status = 'paused'; } });
+  }));
+  M.on('media.next', control((p) => { p.title = `${p.title} (next)`; p.position_ms = 0; }));
+  M.on('media.prev', control((p) => { p.position_ms = 0; }));
+  M.topic('media.now_playing', (emit) => {
+    let token = null, last = '';
+    const push = () => {
+      const a = active();
+      if (!a) { emit({ player: null }); return; }
+      if (a.id === 'spotify' && !token) token = offer('image/svg+xml', art);
+      const ev = { player: Object.assign(snap(a), { art: a.id === 'spotify' ? token : null }) };
+      const key = JSON.stringify(Object.assign({}, ev.player, { position_ms: a.status === 'playing' ? Date.now() : ev.player.position_ms }));
+      if (key !== last) { last = key; emit(ev); }
+    };
+    const t = setInterval(push, 1000); push();
+    return () => clearInterval(t);
+  });
+
+  // ----------------------------------------------------------------- apps
+  const appList = [
+    ['firefox_firefox.desktop', 'Firefox', 'Browse the web', ['Network', 'WebBrowser'], true, '#ff7139'],
+    ['org.gnome.Nautilus.desktop', 'Files', 'Access and organize files', ['Utility', 'FileManager'], true, '#5cb8f2'],
+    ['code.desktop', 'Visual Studio Code', 'Code editing', ['Development'], true, '#2f80ed'],
+    ['spotify.desktop', 'Spotify', 'Music for everyone', ['Audio', 'Music'], true, '#1db954'],
+    ['discord.desktop', 'Discord', 'Chat', ['Network', 'Chat'], false, '#5865f2'],
+    ['com.obsproject.Studio.desktop', 'OBS Studio', 'Record and stream', ['AudioVideo', 'Recorder'], false, '#302e31'],
+    ['steam.desktop', 'Steam', 'Games', ['Game'], false, '#1b2838'],
+    ['org.gnome.Terminal.desktop', 'Terminal', 'Use the command line', ['System', 'TerminalEmulator'], false, '#2d2d2d'],
+    ['org.gnome.Settings.desktop', 'Settings', 'Change system settings', ['Settings'], false, '#6e6e77'],
+    ['org.gnome.Calculator.desktop', 'Calculator', 'Perform calculations', ['Utility'], false, '#f5a524'],
+    ['gimp.desktop', 'GNU Image Manipulation Program', 'Edit images', ['Graphics'], false, '#7c6f57'],
+    ['libreoffice-writer.desktop', 'LibreOffice Writer', 'Write documents', ['Office'], false, '#1565c0'],
+  ];
+  const apps = appList.map(([id, name, comment, categories, running]) => ({ id, name, comment, categories, running }));
+  M.on('apps.list', () => ({ apps }));
+  M.on('apps.launch', ({ id }) => { const a = apps.find((x) => x.id === id); setTimeout(() => { a.running = true; }, 1500); return { ok: true }; });
+  M.on('apps.icon_token', ({ id }) => {
+    const row = appList.find((x) => x[0] === id);
+    if (!row || id.startsWith('libreoffice')) throw Object.assign(new Error('It has no icon file.'), { kind: 'rpc', code: -32011 }); // one falls back to a letter
+    return offer('image/svg+xml', svg(row[5], '#fff', row[1][0]));
+  });
+
+  // ---------------------------------------------------------------- power
+  const scheduled = (action) => ({ delay_s: d = 0 } = {}) => ({ at: d ? new Date(Date.now() + d * 1000).toISOString() : null, action });
+  M.on('power.suspend', M.confirm(() => ({ at: null, action: 'suspend' })));
+  M.on('power.reboot', M.confirm(scheduled('reboot')));
+  M.on('power.shutdown', M.confirm(scheduled('shutdown')));
+  M.on('power.cancel', () => ({ cancelled: true }));
+  M.on('system.info', () => ({ hostname: 'i7', os: { name: 'Ubuntu', version: '26.04', kernel: '7.0.0' }, desktop: { name: 'GNOME', session: 'wayland' },
+    cpu: { model: '13th Gen Intel(R) Core(TM) i7-13700KF', cores: 16, threads: 24 }, gpus: [], memory_total_bytes: 34359738368, boot_time: '2026-12-01T09:00:00Z' }));
+})();

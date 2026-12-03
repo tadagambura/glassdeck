@@ -85,7 +85,7 @@ async function deckBlobUrl(token) {
 }
 
 /** A letter tile for something without an icon. */
-function deckLetter(name, cls = 'deck-letter') {
+function deckLetter(name, cls = 'dk-letter') {
   const ch = (String(name || '?').match(/[A-Za-z0-9]/) || ['?'])[0].toUpperCase();
   let h = 0;
   for (const c of String(name || '')) h = (h * 31 + c.charCodeAt(0)) % 360;
@@ -94,10 +94,10 @@ function deckLetter(name, cls = 'deck-letter') {
 
 /** A small line chart of 0–100 values. */
 function deckSpark(values, cls = '') {
-  if (!values.length) return `<svg class="deck-spark ${cls}" viewBox="0 0 100 30" preserveAspectRatio="none"></svg>`;
+  if (!values.length) return `<svg class="dk-spark ${cls}" viewBox="0 0 100 30" preserveAspectRatio="none"></svg>`;
   const n = Math.max(values.length - 1, 1);
   const pts = values.map((v, i) => `${((i / n) * 100).toFixed(2)},${(30 - (Math.max(0, Math.min(100, v || 0)) * 0.28) - 1).toFixed(2)}`);
-  return `<svg class="deck-spark ${cls}" viewBox="0 0 100 30" preserveAspectRatio="none">
+  return `<svg class="dk-spark ${cls}" viewBox="0 0 100 30" preserveAspectRatio="none">
     <polyline points="0,30 ${pts.join(' ')} 100,30" class="fill"/><polyline points="${pts.join(' ')}" class="line"/></svg>`;
 }
 
