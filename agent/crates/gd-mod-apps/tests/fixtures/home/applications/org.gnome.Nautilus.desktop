@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Files (mine)
+Comment=A user override wins
+Exec=nautilus
+Categories=Utility;

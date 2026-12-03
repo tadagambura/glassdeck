@@ -1,0 +1,113 @@
+//! GlassDeck for the EliteBook (docs/DECK.md §3): the shared `ui/` in a
+//! Tauri window. Every command is a thin call into `gd-deck`. The web view
+//! never holds the device key, a PC's address it could dial, or a socket.
+
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+use std::sync::Arc;
+
+use gd_deck::{Deck, DeckError, Emit, HostView, Options, Store};
+use serde_json::Value;
+use tauri::{AppHandle, Emitter, Manager, State};
+
+/// Sends the deck's events (subscriptions, pairing words) to the web view.
+struct ToWebview(AppHandle);
+
+impl Emit for ToWebview {
+    fn emit(&self, event: &str, payload: Value) {
+        let _ = self.0.emit(event, payload);
+    }
+}
+
+/// The deck, or why it couldn't open (e.g. DPAPI refused the key). In the
+/// second case every command returns that reason, so the UI can show it
+/// instead of the app vanishing at start-up.
+struct App(Result<Arc<Deck>, DeckError>);
+
+impl App {
+    fn deck(&self) -> Result<&Arc<Deck>, DeckError> {
+        self.0.as_ref().map_err(Clone::clone)
+    }
+}
+
+type S<'a> = State<'a, App>;
+
+/// This computer's name, offered as the deck's name when pairing.
+fn computer_name() -> String {
+    ["COMPUTERNAME", "HOSTNAME"]
+        .iter()
+        .find_map(|k| std::env::var(k).ok().filter(|v| !v.trim().is_empty()))
+        .unwrap_or_else(|| "GlassDeck".into())
+}
+
+#[tauri::command]
+fn gd_device_name() -> String {
+    computer_name()
+}
+
+#[tauri::command]
+fn gd_hosts(app: S<'_>) -> Result<Vec<HostView>, DeckError> {
+    Ok(app.deck()?.hosts())
+}
+
+#[tauri::command]
+async fn gd_hello(app: S<'_>, host: String) -> Result<Value, DeckError> {
+    app.deck()?.hello(&host).await
+}
+
+#[tauri::command]
+async fn gd_call(app: S<'_>, host: String, method: String, params: Option<Value>) -> Result<Value, DeckError> {
+    app.deck()?.call(&host, &method, params.unwrap_or_else(|| serde_json::json!({}))).await
+}
+
+#[tauri::command]
+async fn gd_subscribe(app: S<'_>, host: String, topic: String, params: Option<Value>) -> Result<String, DeckError> {
+    app.deck()?.subscribe(&host, &topic, params.unwrap_or_else(|| serde_json::json!({}))).await
+}
+
+#[tauri::command]
+fn gd_unsubscribe(app: S<'_>, sub: String) -> Result<(), DeckError> {
+    app.deck()?.unsubscribe(&sub);
+    Ok(())
+}
+
+#[tauri::command]
+async fn gd_pair(app: S<'_>, addr: String, code: String, name: Option<String>) -> Result<HostView, DeckError> {
+    let name = name.filter(|n| !n.trim().is_empty()).unwrap_or_else(computer_name);
+    app.deck()?.pair(&addr, &code, &name).await
+}
+
+#[tauri::command]
+fn gd_pair_confirm(app: S<'_>, matches: bool) -> Result<bool, DeckError> {
+    Ok(app.deck()?.confirm_pair(matches))
+}
+
+#[tauri::command]
+fn gd_forget(app: S<'_>, host: String) -> Result<(), DeckError> {
+    app.deck()?.forget(&host)
+}
+
+fn main() {
+    tauri::Builder::default()
+        .setup(|app| {
+            let emit = Arc::new(ToWebview(app.handle().clone()));
+            let deck = Store::default_dir()
+                .map_err(DeckError::from)
+                .and_then(|dir| Deck::open(Store::new(dir), &computer_name(), emit, Options::default()));
+            app.manage(App(deck));
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            gd_device_name,
+            gd_hosts,
+            gd_hello,
+            gd_call,
+            gd_subscribe,
+            gd_unsubscribe,
+            gd_pair,
+            gd_pair_confirm,
+            gd_forget,
+        ])
+        .run(tauri::generate_context!())
+        .expect("GlassDeck couldn't start");
+}

@@ -368,3 +368,73 @@ jobs:
         run: cargo clippy -p gd-core -p gd-net -p gd-client --all-targets --locked -- -D warnings
       - name: Test
         run: cargo test -p gd-core -p gd-net -p gd-client --locked
+
+  deck:
+    name: Deck core (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: deck
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain
+        run: rustup toolchain install stable --profile minimal --component clippy,rustfmt && rustup default stable
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            deck/target
+          key: deck-core-${{ runner.os }}-${{ hashFiles('deck/Cargo.lock', 'agent/Cargo.lock') }}
+      - name: Format
+        if: runner.os == 'Linux'
+        run: cargo fmt --check
+      - name: Lint
+        run: cargo clippy -p gd-deck --all-targets --locked -- -D warnings
+      # on Windows this seals and opens the key with the runner's real DPAPI
+      - name: Test
+        run: cargo test -p gd-deck --locked
+
+  deck-app:
+    name: Deck app installer (Windows)
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: deck
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain
+        run: rustup toolchain install stable --profile minimal --component clippy && rustup default stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            deck/target
+          key: deck-app-${{ runner.os }}-${{ hashFiles('deck/Cargo.lock', 'agent/Cargo.lock') }}
+      - name: Lint
+        run: cargo clippy -p glassdeck-deck --locked -- -D warnings
+      - name: Build the installers
+        working-directory: deck/app
+        run: npx --yes @tauri-apps/cli@2 build --ci -- --locked
+      - name: Check what was built
+        shell: pwsh
+        run: |
+          $msi = @(Get-ChildItem target/release/bundle/msi/*.msi)
+          $exe = @(Get-ChildItem target/release/bundle/nsis/*-setup.exe)
+          if ($msi.Count -ne 1 -or $exe.Count -ne 1) { throw "Expected one MSI and one setup.exe" }
+          $msi + $exe | ForEach-Object { Write-Host "$($_.Name): $([math]::Round($_.Length / 1MB, 1)) MB" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GlassDeck-deck-windows
+          path: |
+            deck/target/release/bundle/msi/*.msi
+            deck/target/release/bundle/nsis/*-setup.exe
+          if-no-files-found: error

@@ -110,7 +110,14 @@ fn schema_store() -> Result<SchemaStore, String> {
 
 /// The modules this build serves. Others join as their implementations land.
 fn modules() -> Vec<Arc<dyn Module>> {
-    vec![gd_mod_system::module(), gd_mod_process::module(), gd_mod_power::module()]
+    vec![
+        gd_mod_system::module(),
+        gd_mod_process::module(),
+        gd_mod_power::module(),
+        gd_mod_media::module(),
+        gd_mod_audio::module(),
+        gd_mod_apps::module(),
+    ]
 }
 
 fn init_logging() {

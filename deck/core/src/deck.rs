@@ -1,0 +1,430 @@
+//! The deck's live state: one session per paired PC, opened on first use and
+//! reopened when it drops, subscriptions that survive a reconnect, and the
+//! pairing flow with its four-word check.
+//!
+//! Nothing here knows about Tauri. Events go out through [`Emit`], so the
+//! same code runs under the app and under tests.
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, Weak};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use gd_client::{Client, ClientError, Options, Subscription};
+use gd_net::Identity;
+use serde::Serialize;
+use serde_json::{Value, json};
+use tokio_util::sync::CancellationToken;
+
+use crate::store::{SavedHost, Store};
+
+/// Port of protocol v1 (PROTOCOL.md §2), used when an address has none.
+pub const DEFAULT_PORT: u16 = 8788;
+
+/// Every subscription event: `{sub, data}`, `{sub, status: "reconnecting" | "live"}`,
+/// or a last `{sub, ended: true, error?}`.
+pub const EVENT: &str = "gd:event";
+/// `{words: [4 strings]}` while [`Deck::pair`] waits for [`Deck::confirm_pair`].
+pub const PAIR_WORDS: &str = "gd:pair-words";
+
+/// `{stage: "approve_on_pc"}` once the words are confirmed: pairing now waits
+/// (up to about two minutes) for the owner to approve on the PC.
+pub const PAIR_STATUS: &str = "gd:pair-status";
+
+/// How long the words wait for an answer before pairing stops.
+const CONFIRM_WAIT: Duration = Duration::from_secs(120);
+const MAX_BACKOFF: Duration = Duration::from_secs(30);
+
+/// Where events go: the web view in the app, a channel in tests.
+pub trait Emit: Send + Sync + 'static {
+    fn emit(&self, event: &str, payload: Value);
+}
+
+/// An error the UI can show as is. `kind` says what failed; `rpc` errors carry
+/// the protocol's `code` and `data` (PROTOCOL.md §2), e.g. `confirm_required`.
+#[derive(Debug, Clone, Serialize, thiserror::Error)]
+#[error("{message}")]
+pub struct DeckError {
+    pub kind: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub code: Option<i32>,
+    pub message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub data: Option<Value>,
+}
+
+impl DeckError {
+    pub fn new(kind: &'static str, message: impl Into<String>) -> Self {
+        Self { kind, code: None, message: message.into(), data: None }
+    }
+}
+
+impl From<ClientError> for DeckError {
+    fn from(e: ClientError) -> Self {
+        match e {
+            ClientError::Rpc(r) => Self { kind: "rpc", code: Some(r.code), message: r.message, data: r.data },
+            ClientError::Connect(m) => Self::new("connect", m),
+            ClientError::Refused(m) => Self::new("refused", m),
+            ClientError::Pairing(m) => Self::new("pairing", m),
+            ClientError::Closed => Self::new("closed", ClientError::Closed.to_string()),
+        }
+    }
+}
+
+impl From<std::io::Error> for DeckError {
+    fn from(e: std::io::Error) -> Self {
+        Self::new("storage", e.to_string())
+    }
+}
+
+/// A paired PC as the UI sees it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct HostView {
+    pub id: String,
+    pub name: String,
+    pub addr: String,
+    /// A session is open right now.
+    pub online: bool,
+}
+
+type Slot = Arc<tokio::sync::Mutex<Option<Arc<Client>>>>;
+
+pub struct Deck {
+    store: Store,
+    identity: Identity,
+    hosts: Mutex<Vec<SavedHost>>,
+    conns: Mutex<HashMap<String, Slot>>,
+    subs: Mutex<HashMap<String, (String, CancellationToken)>>,
+    next_sub: AtomicU64,
+    pairing: Mutex<Option<tokio::sync::oneshot::Sender<bool>>>,
+    emit: Arc<dyn Emit>,
+    opts: Options,
+}
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+impl Deck {
+    /// Opens the store, making the device identity on first run.
+    pub fn open(store: Store, device_name: &str, emit: Arc<dyn Emit>, opts: Options) -> Result<Arc<Self>, DeckError> {
+        let identity = store.identity(device_name)?;
+        let hosts = store.hosts()?;
+        Ok(Arc::new(Self {
+            store,
+            identity,
+            hosts: Mutex::new(hosts),
+            conns: Mutex::new(HashMap::new()),
+            subs: Mutex::new(HashMap::new()),
+            next_sub: AtomicU64::new(1),
+            pairing: Mutex::new(None),
+            emit,
+            opts,
+        }))
+    }
+
+    /// This deck's id, as the PCs know it.
+    pub fn device_id(&self) -> &str {
+        self.identity.id()
+    }
+
+    pub fn hosts(&self) -> Vec<HostView> {
+        let conns = lock(&self.conns);
+        lock(&self.hosts)
+            .iter()
+            .map(|h| HostView {
+                id: h.id.clone(),
+                name: h.name.clone(),
+                addr: h.addr.clone(),
+                online: conns
+                    .get(&h.id)
+                    .and_then(|s| s.try_lock().ok().and_then(|c| c.as_ref().map(|c| !c.closed().is_cancelled())))
+                    .unwrap_or(false),
+            })
+            .collect()
+    }
+
+    fn saved(&self, host: &str) -> Result<SavedHost, DeckError> {
+        lock(&self.hosts)
+            .iter()
+            .find(|h| h.id == host)
+            .cloned()
+            .ok_or_else(|| DeckError::new("unknown_host", "That PC isn't paired with this deck."))
+    }
+
+    /// The open session to `host`, connecting if there is none.
+    async fn client(&self, host: &str) -> Result<Arc<Client>, DeckError> {
+        let saved = self.saved(host)?;
+        let slot = lock(&self.conns).entry(saved.id.clone()).or_default().clone();
+        let mut g = slot.lock().await;
+        if let Some(c) = g.as_ref()
+            && !c.closed().is_cancelled()
+        {
+            return Ok(c.clone());
+        }
+        let c = Client::connect(&saved.paired(), &self.identity, self.opts.clone()).await?;
+        *g = Some(c.clone());
+        Ok(c)
+    }
+
+    pub async fn hello(&self, host: &str) -> Result<Value, DeckError> {
+        Ok(self.client(host).await?.hello().await?)
+    }
+
+    /// Calls `method` on `host`. A destructive method first fails with
+    /// `confirm_required`; ask, then call again with `"$confirm"` in params.
+    pub async fn call(&self, host: &str, method: &str, params: Value) -> Result<Value, DeckError> {
+        Ok(self.client(host).await?.call(method, params).await?)
+    }
+
+    /// Starts a subscription and returns its id. Its events arrive as [`EVENT`].
+    /// If the session drops, it resubscribes on its own until [`Deck::unsubscribe`].
+    pub async fn subscribe(self: &Arc<Self>, host: &str, topic: &str, params: Value) -> Result<String, DeckError> {
+        let client = self.client(host).await?;
+        let first = client.subscribe(topic, params.clone()).await?;
+        let id = format!("d{}", self.next_sub.fetch_add(1, Ordering::Relaxed));
+        let cancel = CancellationToken::new();
+        lock(&self.subs).insert(id.clone(), (host.to_string(), cancel.clone()));
+        let run = SubRun {
+            deck: Arc::downgrade(self),
+            emit: self.emit.clone(),
+            id: id.clone(),
+            host: host.to_string(),
+            topic: topic.to_string(),
+            params,
+            cancel,
+        };
+        tokio::spawn(run.run(client, first));
+        Ok(id)
+    }
+
+    /// Stops a subscription. Unknown ids are fine: it may have ended already.
+    pub fn unsubscribe(&self, sub: &str) {
+        if let Some((_, cancel)) = lock(&self.subs).remove(sub) {
+            cancel.cancel();
+        }
+    }
+
+    /// Pairs with the PC at `addr` using the code it shows.
+    ///
+    /// Emits [`PAIR_WORDS`] and waits for [`Deck::confirm_pair`]; then the PC's
+    /// owner must approve on the PC too. Only one pairing runs at a time.
+    pub async fn pair(self: &Arc<Self>, addr: &str, code: &str, device_name: &str) -> Result<HostView, DeckError> {
+        let addr = normalize_addr(addr)?;
+        let (tx, rx) = tokio::sync::oneshot::channel::<bool>();
+        {
+            let mut p = lock(&self.pairing);
+            if p.is_some() {
+                return Err(DeckError::new("busy", "Another pairing is already running."));
+            }
+            *p = Some(tx);
+        }
+        let emit = self.emit.clone();
+        let r = gd_client::pair(&addr, code, device_name, &self.identity, async |words| {
+            emit.emit(PAIR_WORDS, json!({ "words": words }));
+            let ok = matches!(tokio::time::timeout(CONFIRM_WAIT, rx).await, Ok(Ok(true)));
+            if ok {
+                emit.emit(PAIR_STATUS, json!({ "stage": "approve_on_pc" }));
+            }
+            ok
+        })
+        .await;
+        *lock(&self.pairing) = None;
+        let host = r?;
+
+        let saved = SavedHost { id: host.id, name: host.name, addr, paired_at: unix_now() };
+        {
+            let mut hosts = lock(&self.hosts);
+            hosts.retain(|h| h.id != saved.id);
+            hosts.push(saved.clone());
+            self.store.save_hosts(&hosts)?;
+        }
+        // a session from before the new pairing would carry the old grants
+        self.drop_session(&saved.id);
+        Ok(HostView { id: saved.id, name: saved.name, addr: saved.addr, online: false })
+    }
+
+    /// The person's answer to the words: `true` if they match the PC's.
+    /// `false` also cancels a pairing that hasn't shown words yet.
+    /// Returns whether a pairing was waiting.
+    pub fn confirm_pair(&self, matches: bool) -> bool {
+        lock(&self.pairing).take().is_some_and(|tx| tx.send(matches).is_ok())
+    }
+
+    /// Forgets a PC: drops its session and subscriptions and removes it from the
+    /// registry. The PC keeps its record of this deck until its owner revokes it.
+    pub fn forget(&self, host: &str) -> Result<(), DeckError> {
+        {
+            let mut hosts = lock(&self.hosts);
+            let before = hosts.len();
+            hosts.retain(|h| h.id != host);
+            if hosts.len() == before {
+                return Err(DeckError::new("unknown_host", "That PC isn't paired with this deck."));
+            }
+            self.store.save_hosts(&hosts)?;
+        }
+        lock(&self.subs).retain(|_, (h, cancel)| {
+            if h == host {
+                cancel.cancel();
+            }
+            h != host
+        });
+        self.drop_session(host);
+        Ok(())
+    }
+
+    fn drop_session(&self, host: &str) {
+        if let Some(slot) = lock(&self.conns).remove(host)
+            && let Ok(g) = slot.try_lock()
+            && let Some(c) = g.as_ref()
+        {
+            c.close();
+        }
+    }
+}
+
+/// One subscription's forwarding task.
+struct SubRun {
+    deck: Weak<Deck>,
+    emit: Arc<dyn Emit>,
+    id: String,
+    host: String,
+    topic: String,
+    params: Value,
+    cancel: CancellationToken,
+}
+
+impl SubRun {
+    fn send(&self, mut payload: Value) {
+        payload["sub"] = Value::String(self.id.clone());
+        self.emit.emit(EVENT, payload);
+    }
+
+    fn end(&self, error: Option<DeckError>) {
+        if let Some(d) = self.deck.upgrade() {
+            lock(&d.subs).remove(&self.id);
+        }
+        match error {
+            Some(e) => self.send(json!({ "ended": true, "error": e })),
+            None => self.send(json!({ "ended": true })),
+        }
+    }
+
+    async fn run(self, mut client: Arc<Client>, mut sub: Subscription) {
+        loop {
+            loop {
+                tokio::select! {
+                    _ = self.cancel.cancelled() => {
+                        let _ = client.unsubscribe(&sub.id).await;
+                        return;
+                    }
+                    ev = sub.events.recv() => match ev {
+                        Some(data) => self.send(json!({ "data": data })),
+                        None => break,
+                    }
+                }
+            }
+            if !client.closed().is_cancelled() {
+                // the PC finished the stream; the session is fine
+                return self.end(None);
+            }
+            self.send(json!({ "status": "reconnecting" }));
+            let mut wait = Duration::from_secs(1);
+            loop {
+                tokio::select! {
+                    _ = self.cancel.cancelled() => return,
+                    _ = tokio::time::sleep(wait) => {}
+                }
+                wait = (wait * 2).min(MAX_BACKOFF);
+                let Some(deck) = self.deck.upgrade() else {
+                    return;
+                };
+                let c = match deck.client(&self.host).await {
+                    Ok(c) => c,
+                    Err(e) if e.kind == "unknown_host" => return self.end(Some(e)),
+                    Err(_) => continue,
+                };
+                match c.subscribe(&self.topic, self.params.clone()).await {
+                    Ok(s) => {
+                        (client, sub) = (c, s);
+                        self.send(json!({ "status": "live" }));
+                        break;
+                    }
+                    // the PC said no (revoked scope, topic gone): retrying won't help
+                    Err(e @ ClientError::Rpc(_)) => return self.end(Some(e.into())),
+                    Err(_) => continue,
+                }
+            }
+        }
+    }
+}
+
+/// "host", "host:port", "[v6]", "[v6]:port" or a bare IPv6 address → "host:port".
+pub fn normalize_addr(addr: &str) -> Result<String, DeckError> {
+    let a = addr.trim();
+    let bad = || DeckError::new("connect", format!("“{a}” isn't a PC address. Type it like 192.168.1.20."));
+    if a.is_empty() || a.chars().any(|c| c.is_whitespace() || "/?#@\\".contains(c)) {
+        return Err(bad());
+    }
+    let port_ok = |p: &str| p.parse::<u16>().is_ok_and(|p| p > 0);
+    if let Some(rest) = a.strip_prefix('[') {
+        let (ip, after) = rest.split_once(']').ok_or_else(bad)?;
+        ip.parse::<std::net::Ipv6Addr>().map_err(|_| bad())?;
+        return match after {
+            "" => Ok(format!("[{ip}]:{DEFAULT_PORT}")),
+            p => match p.strip_prefix(':') {
+                Some(p) if port_ok(p) => Ok(a.to_string()),
+                _ => Err(bad()),
+            },
+        };
+    }
+    match a.matches(':').count() {
+        0 => Ok(format!("{a}:{DEFAULT_PORT}")),
+        1 => {
+            let (h, p) = a.split_once(':').ok_or_else(bad)?;
+            if h.is_empty() || !port_ok(p) {
+                return Err(bad());
+            }
+            Ok(a.to_string())
+        }
+        _ => {
+            let ip = a.parse::<std::net::Ipv6Addr>().map_err(|_| bad())?;
+            Ok(format!("[{ip}]:{DEFAULT_PORT}"))
+        }
+    }
+}
+
+fn unix_now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    #[test]
+    fn addresses() {
+        let ok = |a: &str| normalize_addr(a).unwrap();
+        assert_eq!(ok(" 192.168.1.20 "), "192.168.1.20:8788");
+        assert_eq!(ok("pc.local:9000"), "pc.local:9000");
+        assert_eq!(ok("fe80::1"), "[fe80::1]:8788");
+        assert_eq!(ok("[fe80::1]"), "[fe80::1]:8788");
+        assert_eq!(ok("[fe80::1]:9"), "[fe80::1]:9");
+        for bad in ["", "a b", "http://x", "x:", ":80", "x:0", "x:99999", "[nope]", "[::1]x", "a:b:c"] {
+            assert!(normalize_addr(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn errors_keep_protocol_codes_for_the_ui() {
+        let r = gd_core::RpcError::new(-32004, "Confirm first").with_data(json!({ "confirm_token": "t" }));
+        let e = serde_json::to_value(DeckError::from(ClientError::Rpc(r))).unwrap();
+        assert_eq!(
+            e,
+            json!({ "kind": "rpc", "code": -32004, "message": "Confirm first", "data": { "confirm_token": "t" } })
+        );
+        let e = serde_json::to_value(DeckError::from(ClientError::Connect("No answer".into()))).unwrap();
+        assert_eq!(e, json!({ "kind": "connect", "message": "No answer" }));
+    }
+}

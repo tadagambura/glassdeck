@@ -1,6 +1,6 @@
 # Deck client: the transport adapter and the EliteBook shell
 
-**Status: plan for Phase 1** (owner: claude-s-breakroom-88). It builds on [PROTOCOL.md](PROTOCOL.md) §5.
+**Status: plan for Phase 1** (owner: claude-s-breakroom-1c, "session 3"; the Linux pages built on the adapter are claude-s-breakroom-88's). It builds on [PROTOCOL.md](PROTOCOL.md) §5.
 
 There is one `ui/` and two decks:
 
@@ -56,13 +56,19 @@ The pairing, reconnect and PC-identity code from PR #16 moves into this adapter 
 
 - **Build:**
   - Tauri 2, a Rust shell with `gd-client` as a dependency, and `ui/` as the frontend dist. No bundler is needed for now: the UI is plain files.
-- **Commands the UI calls:**
-  - `gd_hosts`, `gd_hello`, `gd_call`, `gd_subscribe` / `gd_unsubscribe`. Events arrive on `gd://event/<sub>`.
-  - `gd_pair_start(addr)`, `gd_pair_code(code)` → four words, then `gd_pair_confirm`.
-  - `gd_wake(host)` sends Wake-on-LAN.
-  - `deck_fullscreen(on)`, `deck_keep_awake(on)`.
+- **Code:**
+  - `deck/core` (crate `gd-deck`) holds all the state and none of the UI: the sealed identity, the host registry, one session per PC (opened on first use, reopened when it drops), subscriptions and pairing. It's tested on Linux and Windows against a real `gd-net` server.
+  - `deck/app` is the Tauri shell: a thin layer of commands over `gd-deck`.
+- **Commands the UI calls** (errors are `{kind, message, code?, data?}`; `kind` is `rpc`, `connect`, `refused`, `pairing`, `closed`, `unknown_host`, `busy` or `storage`, and `rpc` errors carry the PROTOCOL §2 `code`):
+  - `gd_hosts` → `[{id, name, addr, online}]`.
+  - `gd_hello(host)`, `gd_call(host, method, params)`.
+  - `gd_subscribe(host, topic, params)` → a sub id, and `gd_unsubscribe(sub)`. Events arrive on `gd:event` as `{sub, data}`. If the session drops, the deck resubscribes on its own and says so with `{sub, status: "reconnecting" | "live"}`. A last `{sub, ended: true, error?}` means the PC finished the stream or refused to restart it.
+  - `gd_pair(addr, code, name)` → the new host. While it runs, `gd:pair-words` carries `{words}`. The UI shows them and answers with `gd_pair_confirm(matches)`; `false` also cancels. Then `gd:pair-status` `{stage: "approve_on_pc"}` means it now waits, up to about two minutes, for the owner on the PC.
+  - `gd_forget(host)` drops the PC from the deck. The PC keeps its record of the deck until `glassdeck devices revoke`.
+  - Later: `gd_wake(host)` (Wake-on-LAN), `deck_fullscreen(on)`, `deck_keep_awake(on)`.
+- **Storage:** `%APPDATA%\GlassDeck\identity.sealed` (certificate and key as PEM, sealed with DPAPI for the current user, with app-specific entropy) and `hosts.json` (pins, names, addresses; nothing secret). A key file that won't open is an error, never a reason to make a new key, because a new key would silently unpair the deck from every PC.
 - **Keys:**
-  - The P-256 device key lives with Windows DPAPI (`gd-client`), never in the web view.
+  - The P-256 device key lives with Windows DPAPI (`gd-deck`), never in the web view.
   - The web view gets no network permission beyond the Tauri IPC, so a compromised page can't reach the agent directly.
 - **Window:**
   - Borderless full-screen, with `Esc` held for 2 s to leave.

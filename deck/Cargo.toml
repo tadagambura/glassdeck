@@ -1,0 +1,14 @@
+# The EliteBook deck (docs/DECK.md §3). Its own workspace: the Tauri app pulls
+# in a large dependency tree that the agent doesn't need.
+[workspace]
+resolver = "3"
+members = ["core", "app"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "UNLICENSED"
+rust-version = "1.90"
+
+[workspace.lints.clippy]
+unwrap_used = "warn"
