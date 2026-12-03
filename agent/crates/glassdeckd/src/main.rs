@@ -117,6 +117,7 @@ fn modules() -> Vec<Arc<dyn Module>> {
         gd_mod_media::module(),
         gd_mod_audio::module(),
         gd_mod_apps::module(),
+        gd_mod_soundboard::module(),
     ]
 }
 
