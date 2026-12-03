@@ -8,7 +8,7 @@ Status key: ☐ not started · ◐ in progress · ☑ done (verified on hardware
 
 ## Phase 0: stabilise and harden what exists (Windows + tablet), no protocol change
 
-No decision blocks this phase. It can start as soon as it's approved.
+**On hold** (owner, 2026-12-03): Tao's side stays as it is for now. Tada's deck (Phase 1) comes first.
 
 | | Work | Fixes |
 |---|---|---|
@@ -27,9 +27,13 @@ No decision blocks this phase. It can start as soon as it's approved.
 
 ---
 
-## Phase 1: foundations — protocol v1, Linux agent, secure pairing, multi-host tablet
+## Phase 1: Tada's deck — protocol v1, Linux agent on the i7, EliteBook deck app
 
-Depends on D1, D2, D3 and D6.
+**Current phase.** D1 Rust, D2 Tauri deck on Windows 11, D3 code + words. Interfaces are in [PROTOCOL.md](PROTOCOL.md).
+
+Work is split between two sessions:
+- **Core:** `protocol/`, `gd-core`, pairing, `gd-client`.
+- **Modules:** the `gd-mod-*` crates, their UI pages, and the Tauri shell.
 
 | | Work |
 |---|---|
@@ -37,8 +41,9 @@ Depends on D1, D2, D3 and D6.
 | ☐ | Agent core: mutual TLS, WebSocket JSON-RPC, capability documents, scopes, audit log, structured logging, config with schema and migrations |
 | ☐ | **Linux agent on the i7:** telemetry (procfs, hwmon including `nct6687`, NVML), processes, systemd services (read), power (logind), apps (XDG), audio (PipeWire), MPRIS |
 | ☐ | Linux packaging: `.deb` with systemd units (system service + user service + socket-activated helper), polkit rules, a `glassdeck` user |
-| ☐ | Pairing by QR code and fingerprint words. Revoke, rotate, renew. |
-| ☐ | Android: Gradle/Kotlin, `WebViewAssetLoader`, native transport with pinned mutual TLS, Keystore identity, host registry and **host switching**, DNS-SD discovery, legacy client kept for 0.2.x PCs |
+| ☐ | Pairing by one-time code + four matching words. Revoke, rotate, renew. |
+| ☐ | **Deck app (EliteBook, Windows 11):** Tauri shell around the web UI. `gd-client` (Rust) does pinned mutual TLS, DPAPI-stored identity, host registry, DNS-SD discovery and Wake-on-LAN. Built and signed in CI on `windows-latest`. |
+| ☐ | Android tablet client (later, when the tablet is bought): Gradle/Kotlin, `WebViewAssetLoader`, Keystore identity, legacy client kept for 0.2.x PCs |
 | ☐ | UI: TypeScript/Vite/Preact scaffold. Home and Health running on capability-driven data from **either** OS. |
 | ☐ | **Spike X1 (GNOME virtual monitor):** open a portal VIRTUAL stream on this i7 and record resolution, arrangement, window recovery and latency. *This briefly adds a monitor to the desktop, so it runs only with a go-ahead.* |
 | ☐ | **Spike X2 (Windows IddCx):** check the signing status, licence and control interface of existing signed IddCx drivers on the Windows test PC |
