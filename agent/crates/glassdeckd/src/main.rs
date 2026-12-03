@@ -117,8 +117,8 @@ fn init_logging() {
     let filter = tracing_subscriber::EnvFilter::try_from_env("GLASSDECK_LOG")
         .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
     let b = tracing_subscriber::fmt().with_env_filter(filter).with_target(false);
-    // journald stamps lines itself
-    if std::env::var_os("JOURNAL_STREAM").is_some() { b.without_time().init() } else { b.init() }
+    // journald stamps lines itself and shows escape codes raw
+    if std::env::var_os("JOURNAL_STREAM").is_some() { b.without_time().with_ansi(false).init() } else { b.init() }
 }
 
 async fn run(paths: Paths) -> Result<(), String> {
