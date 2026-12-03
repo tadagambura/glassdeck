@@ -118,6 +118,14 @@ jobs:
           if (Get-Process -Id $np.Id -ErrorAction SilentlyContinue) { throw 'End task did not end notepad' }
           Write-Host "endtask: $($r.message)"
 
+          # Close all: closes an unsaved-free notepad politely (limited to notepad: the runner's own terminal is a window too)
+          $np = Start-Process notepad -PassThru
+          Start-Sleep 1.5
+          $r = Invoke-RestMethod http://localhost:8787/windows/closeall -Method Post -Headers $h -Body '{"only":["notepad"]}' -ContentType 'application/json'
+          Write-Host "close all: $($r.message)"
+          Start-Sleep 1.5
+          if ($r.closed -lt 1 -or (Get-Process -Id $np.Id -ErrorAction SilentlyContinue)) { throw 'Close all did not close notepad' }
+
           $body = @{ id = 'spotify'; name = 'Tunes' } | ConvertTo-Json
           $l2 = Invoke-RestMethod http://localhost:8787/rename -Method Post -Headers $h -Body $body -ContentType 'application/json'
           $sp = $l2.pages[0].tiles | Where-Object { $_.id -eq 'spotify' }
