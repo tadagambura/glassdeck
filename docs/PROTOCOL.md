@@ -42,7 +42,7 @@ Each owner works in their own worktree. A change to the other's files goes throu
 
   | Method | Does |
   |---|---|
-  | `session.hello` | Returns the protocol version, host id and facts, this device's record and the capability list (ARCHITECTURE §4.2) |
+  | `session.hello` | Returns the protocol version, `host` (`id`, `facts`, and `macs`: the MAC addresses of the PC's physical Ethernet and Wi-Fi interfaces, wired first, for Wake-on-LAN), this device's record and the capability list (ARCHITECTURE §4.2). The agent also probes every module once at startup, so calls work before the first hello |
   | `session.subscribe` | `{topic, params}` → `{sub}`. The reply always arrives before the first event. Events look like `{"method":"event","params":{"sub","topic","data","ts"}}`; a final event with `"ended": true` means the stream finished. |
   | `session.unsubscribe` | `{sub}` |
   | `session.ping` | Heartbeat. The deck sends one every 5 s; the host closes a session that is quiet for 15 s. |
