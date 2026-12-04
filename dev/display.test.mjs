@@ -136,3 +136,16 @@ test('an available PC can start', () => {
   assert.doesNotMatch(html, /deck-err/);
   assert.doesNotMatch(html, /data-start disabled/);
 });
+
+test('stats carry decode backlog and arrival jitter for adaptive bitrate', () => {
+  const { d } = load();
+  assert.equal(d.constructor.jitter([0, 16, 33]), 0.5);
+  assert.equal(d.constructor.jitter([0, 16, 32, 48, 64]), 0, 'even frames: no jitter');
+  assert.ok(d.constructor.jitter([0, 5, 60, 65, 120]) > 20, 'bursty arrivals');
+  d.arrivals = [100, 116, 132, 3000];
+  const r = d.report(3100);
+  assert.equal(r.t, 'stats');
+  assert.equal(r.backlog, 0);
+  assert.equal(r.jitter_ms, 0, 'only the last 2 s counts');
+  assert.deepEqual(d.arrivals, [3000]);
+});

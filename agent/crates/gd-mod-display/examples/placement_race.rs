@@ -18,7 +18,7 @@ async fn main() {
     let dc = layout::DisplayConfig::new(&bus).await.unwrap();
     let prev = layout::current_layout(&dc.state().await.unwrap());
     let vm = mutter::VirtualMonitor::start(&bus).await.unwrap();
-    let mut enc = encoder::Encoder::spawn(encoder::Kind::Nvenc, vm.node, 1920, 1080, 60).unwrap();
+    let mut enc = encoder::Encoder::spawn(encoder::Kind::Nvenc, vm.node, 1920, 1080, 60, 8_000).unwrap();
     let t0 = Instant::now();
     let (mut bytes, mut last, mut placed) = (0usize, Duration::ZERO, false);
     let mut buf = vec![0u8; 256 * 1024];
