@@ -2,7 +2,7 @@
    fans, from the shared system.telemetry subscription (deckOnTele). */
 'use strict';
 
-deckPage({ id: 'health', label: 'Health', icon: SVG.heart, cap: 'system.telemetry', order: 10, render: deckRenderHealth });
+deckPage({ id: 'health', label: 'Health', parent: 'home', icon: SVG.heart, cap: 'system.telemetry', order: 10, render: deckRenderHealth });
 
 function deckRenderHealth(sec) {
   const hist = { cpu: [], mem: [], gpu: {} };

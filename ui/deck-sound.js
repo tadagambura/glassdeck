@@ -3,7 +3,7 @@
    under a finger isn't redrawn. Pads play on tap and edit on long-press. */
 'use strict';
 
-deckPage({ id: 'sound', label: 'Sound', icon: SVG.volup, cap: 'audio.mixer', order: 30, render: deckRenderSound });
+deckPage({ id: 'sound', label: 'Sound', parent: 'media', icon: SVG.volup, cap: 'audio.mixer', order: 30, render: deckRenderSound });
 
 const SB_COLORS = ['', '#5cb8f2', '#22c55e', '#f5a524', '#ef4444', '#9d6cf5', '#ec4899', '#14b8a6'];
 const SB_FORMATS = ['mp3', 'wav', 'ogg', 'flac', 'm4a'];

@@ -1,0 +1,203 @@
+{
+  "title": "services: systemd units (list: monitor.read; start, stop, restart: services.control, Consequential; enable, disable: services.manage, Destructive)",
+  "$comment": "A gd-core SchemaStore bundle; see gen_modules.py.",
+  "$defs": {
+    "Unit": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:services:Unit",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9:_.@\\\\-]{1,240}\\.service$",
+          "description": "A systemd service unit, as listed (not a template)."
+        },
+        "bus": {
+          "enum": [
+            "system",
+            "user"
+          ],
+          "description": "The system manager, or the desktop user's own (systemctl --user)."
+        },
+        "description": {
+          "type": "string"
+        },
+        "load": {
+          "type": "string",
+          "description": "loaded, not-found, masked, ... (systemd's LoadState)."
+        },
+        "active": {
+          "type": "string",
+          "description": "active, inactive, failed, activating, deactivating, ..."
+        },
+        "sub": {
+          "type": "string",
+          "description": "running, exited, dead, ..."
+        },
+        "enabled": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "enabled, disabled, static, masked, ... null if it has no unit file."
+        },
+        "protected": {
+          "type": "boolean",
+          "description": "True for units the deck won't stop or disable (the desktop, D-Bus, networking, GlassDeck)."
+        }
+      },
+      "required": [
+        "active",
+        "bus",
+        "description",
+        "enabled",
+        "load",
+        "name",
+        "protected",
+        "sub"
+      ],
+      "additionalProperties": false
+    },
+    "ListParams": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:services:ListParams",
+      "type": "object",
+      "properties": {
+        "bus": {
+          "enum": [
+            "system",
+            "user",
+            "all"
+          ],
+          "default": "all"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "ListResult": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:services:ListResult",
+      "type": "object",
+      "properties": {
+        "units": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9:_.@\\\\-]{1,240}\\.service$",
+                "description": "A systemd service unit, as listed (not a template)."
+              },
+              "bus": {
+                "enum": [
+                  "system",
+                  "user"
+                ],
+                "description": "The system manager, or the desktop user's own (systemctl --user)."
+              },
+              "description": {
+                "type": "string"
+              },
+              "load": {
+                "type": "string",
+                "description": "loaded, not-found, masked, ... (systemd's LoadState)."
+              },
+              "active": {
+                "type": "string",
+                "description": "active, inactive, failed, activating, deactivating, ..."
+              },
+              "sub": {
+                "type": "string",
+                "description": "running, exited, dead, ..."
+              },
+              "enabled": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "enabled, disabled, static, masked, ... null if it has no unit file."
+              },
+              "protected": {
+                "type": "boolean",
+                "description": "True for units the deck won't stop or disable (the desktop, D-Bus, networking, GlassDeck)."
+              }
+            },
+            "required": [
+              "active",
+              "bus",
+              "description",
+              "enabled",
+              "load",
+              "name",
+              "protected",
+              "sub"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "buses": {
+          "type": "object",
+          "properties": {
+            "system": {
+              "type": "boolean"
+            },
+            "user": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "system",
+            "user"
+          ],
+          "additionalProperties": false,
+          "description": "Which managers answered."
+        }
+      },
+      "required": [
+        "buses",
+        "units"
+      ],
+      "additionalProperties": false
+    },
+    "ActParams": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:services:ActParams",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9:_.@\\\\-]{1,240}\\.service$",
+          "description": "A systemd service unit, as listed (not a template)."
+        },
+        "bus": {
+          "enum": [
+            "system",
+            "user"
+          ],
+          "description": "The system manager, or the desktop user's own (systemctl --user)."
+        }
+      },
+      "required": [
+        "bus",
+        "name"
+      ],
+      "additionalProperties": false
+    },
+    "Ok": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:services:Ok",
+      "type": "object",
+      "properties": {
+        "ok": {
+          "const": true
+        }
+      },
+      "required": [
+        "ok"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

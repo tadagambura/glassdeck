@@ -740,6 +740,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "gd-mod-services"
+version = "0.1.0"
+dependencies = [
+ "gd-core",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-util",
+ "zbus",
+]
+
+[[package]]
 name = "gd-mod-soundboard"
 version = "0.1.0"
 dependencies = [
@@ -856,6 +868,7 @@ dependencies = [
  "gd-mod-media",
  "gd-mod-power",
  "gd-mod-process",
+ "gd-mod-services",
  "gd-mod-soundboard",
  "gd-mod-system",
  "gd-net",

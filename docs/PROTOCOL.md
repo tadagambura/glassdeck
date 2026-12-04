@@ -167,6 +167,7 @@ pub struct Capability {
 | `media` | 88 | `players`, `play_pause`, `next`, `prev` (MPRIS) | `media.now_playing` | `media` / Benign |
 | `apps` | 88 | `list`, `launch`, `icon_token` | n/a | `apps.launch` / Benign |
 | `power` | 88 | `lock`, `suspend`, `reboot`, `shutdown`, `cancel` (logind) | n/a | `power.lock` Benign; the rest `power.shutdown` / Destructive |
+| `services` | 52 | `list` (system and user units), `start`, `stop`, `restart`, `enable`, `disable` (systemd over D-Bus; protected units can't be stopped) | n/a | `list` `monitor.read` / Read; start, stop, restart `services.control` / Consequential; enable, disable `services.manage` / Destructive. Never asks polkit interactively: a refusal is a plain error |
 | `windows` | later | GNOME Shell extension needed | n/a | n/a |
 
 The default grant at pairing is `monitor.read`, `audio`, `media`, `apps.launch` and `power.lock`. Tada can grant more on the i7: `glassdeck devices grant <name> power.shutdown process.kill`.
