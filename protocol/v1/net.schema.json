@@ -1251,6 +1251,34 @@
         "taken_at": {
           "type": "string",
           "format": "date-time"
+        },
+        "known": {
+          "type": "array",
+          "maxItems": 32,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "host",
+              "ip",
+              "source"
+            ],
+            "properties": {
+              "host": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "ip": {
+                "type": "string",
+                "maxLength": 15
+              },
+              "source": {
+                "type": "string",
+                "maxLength": 100
+              }
+            }
+          }
         }
       },
       "required": [

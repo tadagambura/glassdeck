@@ -290,3 +290,44 @@ async fn live_connections() {
     eprintln!("{} sockets, {} unowned", v["total"], v["unowned"]);
     assert!(v["total"].as_u64().unwrap() > 0);
 }
+
+#[test]
+fn known_hosts_take_only_private_ipv4() {
+    let cfg = json!({ "known_hosts": [
+        { "host": "archie-n95", "ip": "192.168.1.65" },
+        { "host": "public", "ip": "8.8.8.8" },
+        { "host": "junk", "ip": "192.168.1.65; rm -rf /" },
+        { "host": "", "ip": "10.0.0.2" },
+        { "ip": "10.0.0.3" }
+    ]});
+    let k = known_hosts(Some(&cfg));
+    assert_eq!(k, vec![Known { host: "archie-n95".into(), ip: "192.168.1.65".parse().unwrap() }]);
+    assert!(known_hosts(None).is_empty());
+}
+
+#[tokio::test]
+async fn known_hosts_are_pinged_at_most_once_a_minute_and_reported() {
+    use std::sync::Mutex;
+    struct Pinged(Mutex<Vec<std::net::Ipv4Addr>>);
+    #[async_trait]
+    impl Source for Pinged {
+        async fn run(&self, argv: &'static [&'static str]) -> Result<String, String> {
+            Fixed { tailscale: true }.run(argv).await
+        }
+        async fn docker(&self, path: &'static str) -> Result<String, String> {
+            Fixed { tailscale: true }.docker(path).await
+        }
+        async fn ping(&self, ip: std::net::Ipv4Addr) -> Result<(), String> {
+            self.0.lock().unwrap().push(ip);
+            Ok(())
+        }
+    }
+    let src = Arc::new(Pinged(Mutex::new(vec![])));
+    let k = known_hosts(Some(&json!({ "known_hosts": [{ "host": "archie-n95", "ip": "192.168.1.65" }] })));
+    let m = NetModule::new(src.clone()).with_known(k);
+    let v = m.call(&CallCtx::for_test(), "snapshot", json!({})).await.unwrap();
+    store().check(&schema_id("SnapshotResult"), &v).unwrap();
+    assert_eq!(v["known"], json!([{ "host": "archie-n95", "ip": "192.168.1.65", "source": "agent config" }]));
+    m.call(&CallCtx::for_test(), "snapshot", json!({})).await.unwrap();
+    assert_eq!(src.0.lock().unwrap().len(), 1, "rate-limited");
+}

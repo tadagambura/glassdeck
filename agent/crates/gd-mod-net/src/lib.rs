@@ -170,7 +170,41 @@ pub trait Source: Send + Sync {
     async fn run(&self, argv: &'static [&'static str]) -> Result<String, String>;
     /// GET `path` from the Docker Engine API; the body on 200.
     async fn docker(&self, path: &'static str) -> Result<String, String>;
+    /// Sends one ping to a known host of Tada's, so it lands in the neighbour
+    /// table. Only ever called with an address from the agent's own config.
+    async fn ping(&self, _ip: std::net::Ipv4Addr) -> Result<(), String> {
+        Err("no pinger".into())
+    }
 }
+
+/// A machine of Tada's the agent pings so the neighbour table has it:
+/// `modules.net.known_hosts` = [{ "host": "archie-n95", "ip": "192.168.1.65" }].
+/// Only private IPv4 addresses are accepted; nothing else is ever probed.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Known {
+    pub host: String,
+    pub ip: std::net::Ipv4Addr,
+}
+
+/// Reads `known_hosts` from the module's config. Bad or public entries are skipped.
+pub fn known_hosts(cfg: Option<&Value>) -> Vec<Known> {
+    cfg.and_then(|c| c.get("known_hosts"))
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(|k| {
+                    let host = s(k, "host").filter(|h| !h.is_empty() && h.len() <= 200)?;
+                    let ip: std::net::Ipv4Addr = s(k, "ip")?.parse().ok()?;
+                    ip.is_private().then_some(Known { host, ip })
+                })
+                .take(32)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// At most one round of known-host pings a minute.
+pub const PROBE_EVERY: Duration = Duration::from_secs(60);
 
 pub const DOCKER_NETWORKS: &str = "/networks";
 pub const DOCKER_CONTAINERS: &str = "/containers/json?all=1";
@@ -238,16 +272,42 @@ impl Source for Commands {
     async fn docker(&self, _path: &'static str) -> Result<String, String> {
         Err("reading Docker isn't built for this OS yet".into())
     }
+
+    async fn ping(&self, ip: std::net::Ipv4Addr) -> Result<(), String> {
+        let a = ip.to_string();
+        #[cfg(unix)]
+        let args = ["-c", "1", "-W", "1", a.as_str()];
+        #[cfg(not(unix))]
+        let args = ["-n", "1", "-w", "1000", a.as_str()];
+        let st = tokio::process::Command::new("ping")
+            .args(args)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
+        match tokio::time::timeout(Duration::from_secs(3), st).await {
+            Ok(Ok(s)) if s.success() => Ok(()),
+            Ok(Ok(_)) => Err(format!("{ip} didn't answer")),
+            Ok(Err(e)) => Err(e.to_string()),
+            Err(_) => Err(format!("{ip} timed out")),
+        }
+    }
 }
 
 pub fn module() -> Arc<dyn Module> {
-    Arc::new(NetModule::new(Arc::new(Commands)).with_sockets(Arc::new(Proc)))
+    module_with(None)
+}
+
+/// The module with its `modules.net` config section (known hosts to ping).
+pub fn module_with(cfg: Option<&Value>) -> Arc<dyn Module> {
+    Arc::new(NetModule::new(Arc::new(Commands)).with_sockets(Arc::new(Proc)).with_known(known_hosts(cfg)))
 }
 
 pub struct NetModule {
     src: Arc<dyn Source>,
     socks: Arc<dyn Sockets>,
     wan: Arc<dyn wan::Prober>,
+    known: Vec<Known>,
+    last_probe: std::sync::Mutex<Option<std::time::Instant>>,
 }
 
 fn kind(name: &str, link_type: &str) -> &'static str {
@@ -432,12 +492,33 @@ impl NetModule {
                 Default::default()
             }
         }
-        Self { src, socks: Arc::new(None_), wan: Arc::new(wan::System) }
+        Self { src, socks: Arc::new(None_), wan: Arc::new(wan::System), known: vec![], last_probe: Default::default() }
     }
 
     pub fn with_sockets(mut self, socks: Arc<dyn Sockets>) -> Self {
         self.socks = socks;
         self
+    }
+
+    pub fn with_known(mut self, k: Vec<Known>) -> Self {
+        self.known = k;
+        self
+    }
+
+    /// Pings each known host once, at most once per PROBE_EVERY, so the
+    /// neighbour table read after it has them. Answers aren't needed.
+    async fn probe_known(&self) {
+        if self.known.is_empty() {
+            return;
+        }
+        {
+            let mut last = self.last_probe.lock().unwrap_or_else(|e| e.into_inner());
+            if last.is_some_and(|t| t.elapsed() < PROBE_EVERY) {
+                return;
+            }
+            *last = Some(std::time::Instant::now());
+        }
+        futures::future::join_all(self.known.iter().map(|k| self.src.ping(k.ip))).await;
     }
 
     pub fn with_prober(mut self, p: Arc<dyn wan::Prober>) -> Self {
@@ -495,6 +576,7 @@ impl NetModule {
             notes.push(format!("No routes: {e}"));
             vec![]
         });
+        self.probe_known().await;
         let nbs = self.src.run(IP_NEIGH).await.and_then(|t| neighbours(&t)).unwrap_or_else(|e| {
             notes.push(format!("No neighbours: {e}"));
             vec![]
@@ -526,7 +608,8 @@ impl NetModule {
             .format(&time::format_description::well_known::Rfc3339)
             .map_err(|e| RpcError::backend(e.to_string()))?;
         Ok(
-            json!({ "interfaces": ifs, "routes": rts, "neighbours": nbs, "tailscale": ts, "docker": dk, "notes": notes, "taken_at": at }),
+            json!({ "interfaces": ifs, "routes": rts, "neighbours": nbs, "tailscale": ts, "docker": dk, "notes": notes, "taken_at": at,
+                "known": self.known.iter().map(|k| json!({ "host": k.host, "ip": k.ip.to_string(), "source": "agent config" })).collect::<Vec<_>>() }),
         )
     }
 }
