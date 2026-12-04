@@ -8,6 +8,7 @@ mod control;
 mod facts;
 mod paths;
 mod recorder;
+mod uplink;
 
 use std::io::Write as _;
 use std::process::ExitCode;
@@ -47,6 +48,19 @@ enum Cmd {
     },
     /// Show whether the agent is running and who is connected.
     Status,
+    /// This agent's link to the registry controller (docs/REGISTRY.md).
+    Controller {
+        #[command(subcommand)]
+        cmd: CtlCmd,
+    },
+}
+
+#[derive(Subcommand)]
+enum CtlCmd {
+    /// Pair this agent with the controller ("ip:port"), once. Run `glassdeck pair` on the controller first.
+    Pair { addr: String },
+    /// Forget the controller: no more check-ins.
+    Forget,
 }
 
 #[derive(Subcommand)]
@@ -77,6 +91,17 @@ fn main() -> ExitCode {
             Cmd::Pair { minutes } => pair(&paths, minutes).await,
             Cmd::Devices { cmd } => devices(&paths, cmd.unwrap_or(DevCmd::List)).await,
             Cmd::Status => status(&paths).await,
+            Cmd::Controller { cmd: CtlCmd::Pair { addr } } => {
+                uplink::pair(&paths.state, &paths.host_key(), &addr, &facts::hostname()).await
+            }
+            Cmd::Controller { cmd: CtlCmd::Forget } => match std::fs::remove_file(uplink::file(&paths.state)) {
+                Ok(()) => {
+                    println!("Forgot the controller. Restart the agent to stop checking in.");
+                    Ok(())
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                Err(e) => Err(e.to_string()),
+            },
         }
     });
     match r {
@@ -217,6 +242,7 @@ async fn run(paths: Paths) -> Result<(), String> {
     #[cfg(not(unix))]
     let system_bus: Option<zbus::Connection> = None; // DNS-SD goes through Avahi on Linux only
     let router = Arc::new(router);
+    let my_key = identity.clone();
     let server = Server::new(
         identity,
         Arc::new(host),
@@ -229,6 +255,8 @@ async fn run(paths: Paths) -> Result<(), String> {
     .map_err(|e| e.to_string())?;
     server.set_wake_macs(facts::wake_macs());
     let stop = CancellationToken::new();
+    // never blocks: it connects and checks in from its own task (docs/REGISTRY.md §3)
+    let _uplink = uplink::start(&paths.state, my_key, router.clone(), stop.clone());
     if hub.enabled() {
         // history is keyed by host id (the fingerprint decks pin), like reporting agents
         tokio::spawn(recorder::run(router.clone(), hub.clone(), server.host_id().to_string(), stop.clone()));
