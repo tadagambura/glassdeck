@@ -120,7 +120,13 @@ async fn no_tailscale_is_a_note_not_a_failure() {
     store().check(&schema_id("SnapshotResult"), &v).unwrap();
     assert_eq!(v["tailscale"], Value::Null);
     assert!(v["notes"][0].as_str().unwrap().contains("isn't installed"));
-    assert_eq!(m.probe(&host()).await[0].status, CapStatus::Degraded);
+    let caps = m.probe(&host()).await;
+    assert_eq!(caps.iter().find(|c| c.id == "net.snapshot").unwrap().status, CapStatus::Degraded);
+    assert_eq!(
+        caps.iter().find(|c| c.id == "net.connections").unwrap().status,
+        CapStatus::Unsupported,
+        "no socket source given"
+    );
 }
 
 #[test]
@@ -187,4 +193,100 @@ async fn live_snapshot() {
         v["docker"]["containers"].as_array().map_or(0, Vec::len),
         v["notes"]
     );
+}
+
+// Lines in the kernel's exact format. Addresses are documentation ranges, not captured traffic.
+const TCP: &str = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode
+   0: 0100007F:1F90 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 111 1 0000000000000000 100 0 0 10 0
+   1: DB01A8C0:D6A2 076433C6:01BB 01 00000000:00000000 00:00000000 00000000  1000        0 222 1 0000000000000000 20 4 30 10 -1
+   2: DB01A8C0:D6A4 076433C6:01BB 06 00000000:00000000 00:00000000 00000000     0        0 0 1 0000000000000000 20 4 30 10 -1
+   3: DB01A8C0:0016 E001A8C0:C350 01 00000000:00000000 00:00000000 00000000     0        0 333 1 0000000000000000 20 4 30 10 -1
+";
+const TCP6: &str = "  sl  local_address                         remote_address                        st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode
+   0: 0000000000000000FFFF0000DB01A8C0:1F90 0000000000000000FFFF0000E001A8C0:C351 01 00000000:00000000 00:00000000 00000000  1000        0 444 1 0000000000000000 20 4 30 10 -1
+   1: B80D0120000000000000000001000000:0050 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 555 1 0000000000000000 100 0 0 10 0
+";
+const UDP: &str = "   sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode ref pointer drops
+  10: 00000000:14E9 00000000:0000 07 00000000:00000000 00:00000000 00000000  1000        0 666 2 0000000000000000 0
+";
+
+struct Socks;
+impl Sockets for Socks {
+    fn table(&self, t: &'static str) -> Result<String, String> {
+        Ok(match t {
+            "tcp" => TCP,
+            "tcp6" => TCP6,
+            "udp" => UDP,
+            _ => "  sl  local_address\n",
+        }
+        .to_string())
+    }
+    fn owners(&self) -> std::collections::HashMap<u64, (u32, String)> {
+        [
+            (111, (4242, "glassdeck".to_string())),
+            (222, (1200, "firefox".to_string())),
+            (444, (4242, "glassdeck".to_string())),
+            (666, (900, "avahi".to_string())),
+        ]
+        .into_iter()
+        .collect()
+    }
+}
+
+#[test]
+fn proc_addresses_decode() {
+    assert_eq!(proc_addr("0100007F:1F90"), Some(("127.0.0.1".into(), 8080)));
+    assert_eq!(proc_addr("DB01A8C0:0016"), Some(("192.168.1.219".into(), 22)));
+    assert_eq!(proc_addr("0000000000000000FFFF0000DB01A8C0:1F90"), Some(("192.168.1.219".into(), 8080)), "v4-mapped");
+    assert_eq!(proc_addr("B80D0120000000000000000001000000:0050"), Some(("2001:db8::1".into(), 80)));
+    assert_eq!(proc_addr("zz:1"), None);
+}
+
+#[tokio::test]
+async fn connections_match_processes_and_skip_closed() {
+    let m = NetModule::new(Arc::new(Fixed { tailscale: true })).with_sockets(Arc::new(Socks));
+    let v = m.call(&CallCtx::for_test(), "connections", json!({})).await.unwrap();
+    store().check(&schema_id("ConnectionsResult"), &v).unwrap();
+    let rows = v["connections"].as_array().unwrap();
+    assert_eq!(v["total"], 7, "{rows:#?}");
+    assert!(rows.iter().any(|r| r["state"] == "time_wait"));
+    assert_eq!(rows[0]["state"], "listen", "listening sockets first");
+    let ff = rows.iter().find(|r| r["process"] == "firefox").unwrap();
+    assert_eq!(
+        (ff["remote"].as_str(), ff["remote_port"].as_u64(), ff["state"].as_str()),
+        (Some("198.51.100.7"), Some(443), Some("established"))
+    );
+    let ssh = rows.iter().find(|r| r["local_port"] == 22).unwrap();
+    assert_eq!(
+        (ssh["pid"].clone(), ssh["remote"].as_str()),
+        (Value::Null, Some("192.168.1.224")),
+        "another user's socket is unowned"
+    );
+    assert_eq!(v["unowned"], 3);
+    let udp = rows.iter().find(|r| r["proto"] == "udp").unwrap();
+    assert_eq!(
+        (udp["state"].as_str(), udp["local_port"].as_u64(), udp["remote"].clone()),
+        (Some("listen"), Some(5353), Value::Null)
+    );
+
+    let v = m.call(&CallCtx::for_test(), "connections", json!({ "listening": false })).await.unwrap();
+    assert!(v["connections"].as_array().unwrap().iter().all(|r| r["state"] != "listen"));
+}
+
+#[tokio::test]
+async fn no_socket_tables_is_unsupported() {
+    let m = NetModule::new(Arc::new(Fixed { tailscale: true }));
+    let e = m.call(&CallCtx::for_test(), "connections", json!({})).await.unwrap_err();
+    assert_eq!(e.code, error::UNSUPPORTED);
+}
+
+/// Reads this machine's real sockets. Read-only.
+#[tokio::test]
+#[ignore]
+async fn live_connections() {
+    let m = NetModule::new(Arc::new(Commands)).with_sockets(Arc::new(Proc));
+    let v = m.call(&CallCtx::for_test(), "connections", json!({})).await.unwrap();
+    store().check(&schema_id("ConnectionsResult"), &v).unwrap();
+    eprintln!("{} sockets, {} unowned", v["total"], v["unowned"]);
+    assert!(v["total"].as_u64().unwrap() > 0);
 }
