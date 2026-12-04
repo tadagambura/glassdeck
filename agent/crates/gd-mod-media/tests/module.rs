@@ -98,6 +98,8 @@ async fn players_and_controls_with_a_fake() {
     assert_eq!(e.code, error::INVALID_PARAMS);
 }
 
+// MPRIS art is a file:// URL to a Unix path; there is no MPRIS on Windows
+#[cfg(unix)]
 #[tokio::test]
 async fn art_is_served_only_when_it_is_a_local_image() {
     let d = tempfile::tempdir().unwrap();
