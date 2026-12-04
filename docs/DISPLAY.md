@@ -86,3 +86,14 @@ Measured on the i7 end to end (`glassdeck` agent → CLI deck): `display.start 1
 3. A CLI test client: receive N frames to a `.h264` file and check that it plays (`ffprobe`).
 4. Deck: decoder + input (deck session).
 5. End to end on the EliteBook.
+
+## 7. Measured end to end on the EliteBook (2026-12-04)
+
+i7 (RTX 3060, NVENC via ffmpeg, GNOME Wayland) → deck app on Tada's HP EliteBook (Wi-Fi, WebView2, hardware H.264 decode), real paired device with `display.extend`.
+
+- **Stream:** `display.start` from the deck's Displays → Extra display tab created a 1920×1080 monitor (`Meta-0`) at once. Codec `avc1.64002A` (High@4.2), decoded in hardware.
+- **Latency, input → next decoded frame on the deck:** a pointer move sent from the deck, through Mutter, a repaint of a window on the virtual monitor (the cursor), NVENC, Wi-Fi and the decoder. 59 probes: **min 26 ms, median 42 ms, p95 52 ms, max 59 ms**. This round trip includes the deck→PC input leg, so the one-way picture latency is lower. Decode alone: median 0.6 ms, p95 1.8 ms. Frame arrival jitter: median 1.3 ms, p95 6.8 ms. Measured by a hook in the deck page (`DeckDisplay.feed/draw`) driven over the WebView2 debug port.
+- **Link going silent mid-drag** (deck page frozen during a title-bar drag with the left button held, so no input or stats reach the PC, as with a dead Wi-Fi link): held input is released after 5 s (heartbeat, PR #63), and the stream ended and **the monitor disappeared 11.5 s** after the freeze (10 s heartbeat plus the 1 s tick). A new display afterwards was empty. **The window had gone back to a real monitor**, and nothing stayed pressed.
+- **Deck killed mid-drag** (process ended, TCP reset): the monitor disappeared in **0.9 s**. Held input is released on every stream exit (PR #60).
+- **Not yet done:** physically pulling the EliteBook's Wi-Fi. Turning the adapter off remotely needs an admin task on Tada's laptop, which wasn't authorised, so Tada should run that one by hand: start a drag, switch Wi-Fi off for about 20 s, then check that the monitor is gone and nothing is stuck.
+- **Open:** in the first run, one stream closed by itself about 12 s after it started, before any drop. The cause isn't known yet: it matched the 10 s heartbeat, as if the deck's 2 s stats hadn't reached the PC. Later runs held steady.
