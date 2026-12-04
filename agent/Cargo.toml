@@ -26,6 +26,7 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 zbus = { version = "6", default-features = false, features = ["tokio", "proxy"] }
 tempfile = "3"
+rusqlite = { version = "0.37", features = ["bundled"] }
 base64 = "0.22"
 hkdf = "0.12"
 hmac = "0.12"

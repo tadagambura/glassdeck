@@ -5,11 +5,18 @@
 //! - `hub.boards_put` (Benign): compare-and-set. Saves only when `base_rev` is
 //!   still current, otherwise returns `saved: false` with the hub's copy.
 //!
-//! Both use the `hub.sync` scope. The module is off unless the agent config
+//! - `hub.inventory`, `hub.history`, `hub.events` (Read): what the hub has
+//!   recorded about the homelab, from SQLite (`store`, `<state>/hub/hub.db`).
+//!   `ingest_snapshot` and `ingest_telemetry` feed it.
+//!
+//! All use the `hub.sync` scope. The module is off unless the agent config
 //! turns it on (`modules.hub.enabled`); while it's off, the capability is
 //! unsupported and calls say so. The document lives in `<state>/hub/boards.json`,
 //! written atomically (a temp file, then a rename). Schemas: `protocol/v1/hub.schema.json`.
 
+pub mod store;
+
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -43,7 +50,55 @@ static METHODS: &[MethodSpec] = &[
         params_schema: "urn:glassdeck:v1:hub:BoardsPutParams",
         result_schema: "urn:glassdeck:v1:hub:BoardsPutResult",
     },
+    MethodSpec {
+        name: "inventory",
+        scope: "hub.sync",
+        risk: Risk::Read,
+        params_schema: "urn:glassdeck:v1:hub:InventoryParams",
+        result_schema: "urn:glassdeck:v1:hub:InventoryResult",
+    },
+    MethodSpec {
+        name: "history",
+        scope: "hub.sync",
+        risk: Risk::Read,
+        params_schema: "urn:glassdeck:v1:hub:HistoryParams",
+        result_schema: "urn:glassdeck:v1:hub:HistoryResult",
+    },
+    MethodSpec {
+        name: "events",
+        scope: "hub.sync",
+        risk: Risk::Read,
+        params_schema: "urn:glassdeck:v1:hub:EventsParams",
+        result_schema: "urn:glassdeck:v1:hub:EventsResult",
+    },
 ];
+
+/// Unix milliseconds now.
+pub fn now_ms() -> i64 {
+    (time::OffsetDateTime::now_utc().unix_timestamp_nanos() / 1_000_000) as i64
+}
+
+/// The telemetry numbers the hub keeps history for: metric name → value.
+pub fn telemetry_metrics(t: &Value) -> Vec<(&'static str, f64)> {
+    let mut out = Vec::new();
+    let mut put = |k: &'static str, v: Option<f64>| {
+        if let Some(v) = v.filter(|v| v.is_finite()) {
+            out.push((k, v));
+        }
+    };
+    put("cpu.util_pct", t.pointer("/cpu/util_pct").and_then(Value::as_f64));
+    put("cpu.temp_c", t.pointer("/cpu/temp_c").and_then(Value::as_f64));
+    let used = t.pointer("/memory/used_bytes").and_then(Value::as_f64);
+    let total = t.pointer("/memory/total_bytes").and_then(Value::as_f64).filter(|t| *t > 0.0);
+    put("memory.used_pct", used.zip(total).map(|(u, t)| 100.0 * u / t));
+    if let Some(gpus) = t.get("gpus").and_then(Value::as_array)
+        && let Some(g) = gpus.first()
+    {
+        put("gpu.util_pct", g.get("util_pct").and_then(Value::as_f64));
+        put("gpu.temp_c", g.get("temp_c").and_then(Value::as_f64));
+    }
+    out
+}
 
 /// The module as glassdeckd registers it: `state` is the agent's state
 /// directory, and `config` is the `modules.hub` section of its config.
@@ -56,6 +111,7 @@ pub struct HubModule {
     dir: PathBuf,
     enabled: bool,
     lock: Mutex<()>,
+    db: std::sync::OnceLock<std::result::Result<Arc<store::Store>, String>>,
 }
 
 fn empty() -> Value {
@@ -64,7 +120,77 @@ fn empty() -> Value {
 
 impl HubModule {
     pub fn new(dir: PathBuf, enabled: bool) -> Self {
-        Self { dir, enabled, lock: Mutex::new(()) }
+        Self { dir, enabled, lock: Mutex::new(()), db: std::sync::OnceLock::new() }
+    }
+
+    /// The history database, opened on first use.
+    pub fn store(&self) -> Result<Arc<store::Store>, RpcError> {
+        self.db
+            .get_or_init(|| store::Store::open(&self.dir.join("hub.db")).map(Arc::new))
+            .clone()
+            .map_err(|e| RpcError::backend(format!("Can't open the hub's history: {e}")))
+    }
+
+    /// Records one host's `net.snapshot`: only what changed becomes events.
+    pub fn ingest_snapshot(&self, host: &str, ts: i64, snap: &Value) -> Result<usize, RpcError> {
+        let db = self.store()?;
+        let items = store::snapshot_items(snap);
+        let empty = BTreeMap::new();
+        let mut n = 0;
+        for kind in store::SNAPSHOT_KINDS {
+            n += db.record_set(ts, host, kind, items.get(kind).unwrap_or(&empty)).map_err(RpcError::backend)?;
+        }
+        Ok(n)
+    }
+
+    /// Records one host's telemetry reading as samples.
+    pub fn ingest_telemetry(&self, host: &str, ts: i64, t: &Value) -> Result<usize, RpcError> {
+        let db = self.store()?;
+        let m = telemetry_metrics(t);
+        for (k, v) in &m {
+            db.sample(ts, host, k, *v).map_err(RpcError::backend)?;
+        }
+        Ok(m.len())
+    }
+
+    async fn blocking<T: Send + 'static>(
+        &self,
+        f: impl FnOnce(Arc<store::Store>) -> store::Result<T> + Send + 'static,
+    ) -> Result<T, RpcError> {
+        let db = self.store()?;
+        tokio::task::spawn_blocking(move || f(db))
+            .await
+            .map_err(|e| RpcError::backend(e.to_string()))?
+            .map_err(RpcError::backend)
+    }
+
+    async fn inventory(&self, p: &Value) -> Result<Value, RpcError> {
+        let at = p.get("at").and_then(Value::as_i64).unwrap_or(i64::MAX);
+        let host = p.get("host").and_then(Value::as_str).map(str::to_string);
+        let items = self.blocking(move |db| db.at(at, host.as_deref())).await?;
+        Ok(
+            json!({ "at": if at == i64::MAX { Value::Null } else { json!(at) }, "items": items.iter().map(store::Item::to_json).collect::<Vec<_>>() }),
+        )
+    }
+
+    async fn history(&self, p: &Value) -> Result<Value, RpcError> {
+        let host = p.get("host").and_then(Value::as_str).unwrap_or("").to_string();
+        let metric = p.get("metric").and_then(Value::as_str).unwrap_or("").to_string();
+        let now = now_ms();
+        let to = p.get("to").and_then(Value::as_i64).unwrap_or(now);
+        let from = p.get("from").and_then(Value::as_i64).unwrap_or(to - 3600 * 1000);
+        if from > to {
+            return Err(RpcError::invalid_params("/from", "from is after to."));
+        }
+        self.blocking(move |db| db.history(&host, &metric, from, to, now)).await
+    }
+
+    async fn events(&self, p: &Value) -> Result<Value, RpcError> {
+        let to = p.get("to").and_then(Value::as_i64).unwrap_or(i64::MAX);
+        let from = p.get("from").and_then(Value::as_i64).unwrap_or(0);
+        let host = p.get("host").and_then(Value::as_str).map(str::to_string);
+        let ev = self.blocking(move |db| db.events(from, to, host.as_deref(), 1000)).await?;
+        Ok(json!({ "events": ev }))
     }
 
     fn file(&self) -> PathBuf {
@@ -132,10 +258,15 @@ impl Module for HubModule {
 
     async fn probe(&self, _host: &Host) -> Vec<Capability> {
         if self.enabled {
-            vec![Capability::available("hub.boards", 1, &["boards_get", "boards_put"])]
+            vec![
+                Capability::available("hub.boards", 1, &["boards_get", "boards_put"]),
+                Capability::available("hub.history", 1, &["inventory", "history", "events"]),
+            ]
         } else {
             vec![
                 Capability::available("hub.boards", 1, &[])
+                    .with_status(CapStatus::Unsupported, "The hub is turned off on this PC."),
+                Capability::available("hub.history", 1, &[])
                     .with_status(CapStatus::Unsupported, "The hub is turned off on this PC."),
             ]
         }
@@ -152,6 +283,9 @@ impl Module for HubModule {
         match method {
             "boards_get" => self.get(),
             "boards_put" => self.put(ctx, &params),
+            "inventory" => self.inventory(&params).await,
+            "history" => self.history(&params).await,
+            "events" => self.events(&params).await,
             _ => Err(RpcError::method_not_found()),
         }
     }
