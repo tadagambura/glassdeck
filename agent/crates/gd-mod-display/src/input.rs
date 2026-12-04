@@ -36,7 +36,17 @@ pub enum Event {
         down: bool,
     },
     Keyframe,
-    Stats {},
+    /// Every 2 s from the deck; older decks send only decoded/dropped.
+    Stats {
+        #[serde(default)]
+        decoded: u64,
+        #[serde(default)]
+        dropped: u64,
+        #[serde(default)]
+        backlog: u32,
+        #[serde(default)]
+        jitter_ms: Option<f64>,
+    },
 }
 
 #[derive(Debug, Deserialize, PartialEq, Clone, Copy)]
@@ -88,9 +98,18 @@ impl Input {
         Some(s)
     }
 
-    pub async fn handle(&mut self, vm: &VirtualMonitor, text: &str) {
-        let Ok(ev) = serde_json::from_str::<Event>(text) else { return };
+    /// Acts on one message from the deck; a stats report is handed back.
+    pub async fn handle(&mut self, vm: &VirtualMonitor, text: &str) -> Option<crate::abr::Report> {
+        let Ok(ev) = serde_json::from_str::<Event>(text) else { return None };
         match ev {
+            Event::Stats { decoded, dropped, backlog, jitter_ms } => {
+                return Some(crate::abr::Report {
+                    decoded,
+                    dropped,
+                    backlog,
+                    jitter_ms: jitter_ms.filter(|j| j.is_finite()).unwrap_or(0.0),
+                });
+            }
             Event::Pointer { x, y, buttons } => {
                 let (px, py) = self.px(x, y);
                 vm.pointer(px, py).await;
@@ -136,6 +155,7 @@ impl Input {
             // key frames come every 2 s and after any drop
             _ => {}
         }
+        None
     }
 
     /// What `release_all` must let go of: held buttons (evdev codes), touch
@@ -183,7 +203,14 @@ mod tests {
         );
         assert_eq!(p(r#"{"t":"key","code":30,"down":true}"#), Event::Key { code: 30, down: true });
         assert_eq!(p(r#"{"t":"keyframe"}"#), Event::Keyframe);
-        assert_eq!(p(r#"{"t":"stats","decoded":5,"dropped":0,"rtt_ms":12}"#), Event::Stats {});
+        assert_eq!(
+            p(r#"{"t":"stats","decoded":5,"dropped":0,"rtt_ms":12}"#),
+            Event::Stats { decoded: 5, dropped: 0, backlog: 0, jitter_ms: None }
+        );
+        assert_eq!(
+            p(r#"{"t":"stats","decoded":5,"dropped":1,"backlog":4,"jitter_ms":7.5}"#),
+            Event::Stats { decoded: 5, dropped: 1, backlog: 4, jitter_ms: Some(7.5) }
+        );
         assert!(serde_json::from_str::<Event>(r#"{"t":"exec","cmd":"rm"}"#).is_err());
     }
 

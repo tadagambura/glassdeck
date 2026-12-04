@@ -5,6 +5,7 @@
 //! frames are encoded to H.264 and sent as binary messages; the deck's input
 //! comes back as JSON and is injected through Mutter RemoteDesktop.
 
+pub mod abr;
 pub mod encoder;
 pub mod h264;
 pub mod input;
@@ -255,6 +256,10 @@ impl DisplayModule {
         let width = (p["width"].as_u64().unwrap_or(1920) as u32) & !7;
         let height = (p["height"].as_u64().unwrap_or(1080) as u32) & !1;
         let max_fps = p.get("max_fps").and_then(Value::as_u64).unwrap_or(60) as u32;
+        let q = Quality {
+            max_fps,
+            max_kbps: p.get("max_kbps").and_then(Value::as_u64).map(|k| k.clamp(1_000, 50_000) as u32),
+        };
         let device = ctx.device.0.clone();
 
         // one per deck (a new start replaces it), MAX_DISPLAYS per PC
@@ -309,7 +314,7 @@ impl DisplayModule {
                 if let Some((dc, prev)) = keep.clone() {
                     tokio::spawn(when_live(live.clone(), e2.stop.clone(), place_virtual(dc, prev, side)));
                 }
-                run(conn, &vm2, kind, width, height, max_fps, &e2.stop, &live).await;
+                run(conn, &vm2, kind, width, height, q, &e2.stop, &live).await;
                 e2.stop.cancel();
                 vm2.stop().await;
                 if let Some((dc, prev)) = keep {
@@ -357,12 +362,12 @@ async fn run(
     kind: encoder::Kind,
     width: u32,
     height: u32,
-    max_fps: u32,
+    q: Quality,
     stop: &CancellationToken,
     live: &CancellationToken,
 ) {
     let mut input = input::Input::new(width, height);
-    stream(conn, vm, &mut input, kind, width, height, max_fps, stop, live).await;
+    stream(conn, vm, &mut input, kind, width, height, q, stop, live).await;
     input.release_all(vm).await;
 }
 
@@ -396,6 +401,14 @@ fn desktop_problem(kind: &str, server: &str) -> Option<&'static str> {
 }
 
 const SETTLE_BEFORE_PLACING: Duration = Duration::from_secs(1);
+
+/// What the deck asked for: a frame-rate cap and an optional bitrate cap
+/// (a quality preset); the bitrate adapts below the cap.
+#[derive(Debug, Clone, Copy)]
+struct Quality {
+    max_fps: u32,
+    max_kbps: Option<u32>,
+}
 
 /// Runs `then` once the first frame has gone to the deck (`live`); never if
 /// the display ends first. Returns whether it ran.
@@ -504,12 +517,13 @@ async fn stream(
     kind: encoder::Kind,
     width: u32,
     height: u32,
-    max_fps: u32,
+    q: Quality,
     stop: &CancellationToken,
     live: &CancellationToken,
 ) {
     let bye = |reason: &str| json_msg(msg::BYE, &json!({ "reason": reason }));
-    let mut enc = match encoder::Encoder::spawn(kind, vm.node, width, height, max_fps) {
+    let mut abr = abr::Abr::new(q.max_kbps);
+    let mut enc = match encoder::Encoder::spawn(kind, vm.node, width, height, q.max_fps, abr.kbps()) {
         Ok(e) => e,
         Err(e) => {
             let _ = conn.out.send(bye(&format!("The PC couldn't start the video encoder: {e}"))).await;
@@ -539,7 +553,20 @@ async fn stream(
             m = conn.input.recv() => match m {
                 Some(text) => {
                     heard = Instant::now();
-                    input.handle(vm, &text).await
+                    if let Some(r) = input.handle(vm, &text).await
+                        && let Some(kbps) = abr.report(r, Instant::now())
+                    {
+                            // a new encoder at the new rate; its first frame is a key frame
+                            match encoder::Encoder::spawn(kind, vm.node, width, height, q.max_fps, kbps) {
+                                Ok(e) => {
+                                    tracing::info!(kbps, ?r, "extra display: new bitrate");
+                                    enc = e;
+                                    split = h264::AuSplitter::default();
+                                    need_key = true;
+                                }
+                                Err(e) => tracing::warn!(%e, "couldn't restart the encoder at a new bitrate"),
+                            }
+                    }
                 }
                 None => {
                     tracing::info!("extra display stream: the deck's input ended");
