@@ -1254,15 +1254,8 @@
         },
         "known": {
           "type": "array",
-          "maxItems": 32,
           "items": {
             "type": "object",
-            "additionalProperties": false,
-            "required": [
-              "host",
-              "ip",
-              "source"
-            ],
             "properties": {
               "host": {
                 "type": "string",
@@ -1271,14 +1264,22 @@
               },
               "ip": {
                 "type": "string",
-                "maxLength": 15
+                "minLength": 2,
+                "maxLength": 64
               },
               "source": {
-                "type": "string",
-                "maxLength": 100
+                "type": "string"
               }
-            }
-          }
+            },
+            "required": [
+              "host",
+              "ip",
+              "source"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 32,
+          "description": "Tada's own hosts from modules.net.known_hosts, pinged so the neighbour table has them."
         }
       },
       "required": [
