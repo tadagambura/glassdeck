@@ -1,0 +1,54 @@
+{
+ "Version": "1.x",
+ "BackendState": "Running",
+ "TailscaleIPs": [
+  "100.88.10.30",
+  "fd7a:115c:a1e0::5639:a20"
+ ],
+ "Self": {
+  "ID": "n331719",
+  "HostName": "Archie-MS-7D46",
+  "DNSName": "archie-ms-7d46.tail0000.ts.net.",
+  "OS": "linux",
+  "TailscaleIPs": [
+   "100.88.10.30",
+   "fd7a:115c:a1e0::5639:a20"
+  ],
+  "Online": true,
+  "LastSeen": "0001-01-01T00:00:00Z",
+  "Relay": "lhr",
+  "CurAddr": "",
+  "ExitNode": false,
+  "ExitNodeOption": false,
+  "Active": false,
+  "UserID": 1
+ },
+ "MagicDNSSuffix": "tail0000.ts.net",
+ "Peer": {
+  "nodekey:0": {
+   "ID": "n383992",
+   "HostName": "archie-n95",
+   "DNSName": "archie-n95.tail0000.ts.net.",
+   "OS": "linux",
+   "TailscaleIPs": [
+    "100.82.124.8",
+    "fd7a:115c:a1e0::6339:7c09"
+   ],
+   "Online": true,
+   "LastSeen": "0001-01-01T00:00:00Z",
+   "Relay": "lhr",
+   "CurAddr": "",
+   "ExitNode": false,
+   "ExitNodeOption": false,
+   "Active": false,
+   "UserID": 1
+  }
+ },
+ "User": {
+  "1": {
+   "ID": 1,
+   "LoginName": "owner@example.com",
+   "DisplayName": "Owner"
+  }
+ }
+}

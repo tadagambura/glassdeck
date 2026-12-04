@@ -285,7 +285,31 @@ hub = module("hub", "hub: settings shared between decks, dashboards first (scope
     }),
 })
 
-ALL = {"system": system, "process": process, "audio": audio, "soundboard": soundboard, "media": media, "apps": apps, "power": power, "services": services, "hub": hub}
+# --------------------------------------------------------------------- net
+IP = {"type": "string", "minLength": 2, "maxLength": 64}
+net = module("net", "net: this host's interfaces, routes, LAN neighbours and Tailscale peers for the Cyber Networking map (scope monitor.read, Read). See docs/CYBER.md.", {
+    "SnapshotParams": EMPTY,
+    "Interface": obj({
+        "name": NAME, "kind": {"enum": ["ethernet", "wifi", "tailscale", "docker", "bridge", "veth", "loopback", "other"]},
+        "up": BOOL, "mac": nul(STR), "addrs": arr(obj({"addr": IP, "prefix": {"type": "integer", "minimum": 0, "maximum": 128}})),
+    }),
+    "Route": obj({"dst": STR, "gateway": nul(IP), "dev": NAME, "src": nul(IP)}),
+    "Neighbour": obj({"ip": IP, "mac": nul(STR), "dev": NAME, "state": STR}, desc="From the kernel's neighbour table: confirmed on that link."),
+    "Peer": obj({
+        "host": NAME, "dns": STR, "os": STR, "ips": arr(IP), "online": BOOL,
+        "path": {"enum": ["direct", "relay", "idle"], "description": "direct: a direct connection now; relay: through DERP; idle: no traffic, so no path yet."},
+        "relay": nul(STR), "last_seen": nul(TIME),
+    }),
+    "Tailscale": obj({"state": STR, "self": ref("Peer"), "peers": arr(ref("Peer"))}),
+    "SnapshotResult": obj({
+        "interfaces": arr(ref("Interface")), "routes": arr(ref("Route")), "neighbours": arr(ref("Neighbour")),
+        "tailscale": {"anyOf": [ref("Tailscale"), {"type": "null"}]},
+        "notes": arr(STR, description="Plain reasons for anything missing, e.g. Tailscale isn't running."),
+        "taken_at": TIME,
+    }),
+})
+
+ALL = {"system": system, "process": process, "audio": audio, "soundboard": soundboard, "media": media, "apps": apps, "power": power, "services": services, "hub": hub, "net": net}
 
 if __name__ == "__main__":
     for mid, schema in ALL.items():
