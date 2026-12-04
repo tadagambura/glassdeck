@@ -25,7 +25,8 @@ class DeckDisplay {
     this.cursorAt = null;
     this.state = 'waiting';
     this.closed = false;
-    this.statsTimer = setInterval(() => this.send({ t: 'stats', decoded: this.stats.decoded, dropped: this.stats.dropped, rtt_ms: null }), 2000);
+    this.arrivals = []; // when frames arrived (ms), for jitter
+    this.statsTimer = setInterval(() => this.send(this.report()), 2000);
   }
 
   setState(s, why = '') {
@@ -33,6 +34,27 @@ class DeckDisplay {
     this.state = s;
     this.onState(s, why);
   }
+
+  /** The 2-second stats the PC adapts its bitrate to. */
+  report(now = DeckDisplay.now()) {
+    this.arrivals = this.arrivals.filter((t) => now - t <= 2000);
+    return {
+      t: 'stats', decoded: this.stats.decoded, dropped: this.stats.dropped, rtt_ms: null,
+      backlog: this.decoder ? this.decoder.decodeQueueSize || 0 : 0,
+      jitter_ms: DeckDisplay.jitter(this.arrivals),
+    };
+  }
+
+  /** How unevenly frames arrived: the mean distance of each gap from the
+      average gap, in ms (0 with fewer than 3 frames). */
+  static jitter(times) {
+    if (times.length < 3) return 0;
+    const gaps = times.slice(1).map((t, i) => t - times[i]);
+    const mean = gaps.reduce((a, g) => a + g, 0) / gaps.length;
+    return +(gaps.reduce((a, g) => a + Math.abs(g - mean), 0) / gaps.length).toFixed(1);
+  }
+
+  static now() { return typeof performance !== 'undefined' ? performance.now() : Date.now(); }
 
   /** One binary message from the PC. */
   feed(buf) {
@@ -85,6 +107,8 @@ class DeckDisplay {
   }
 
   frame(isKey, body) {
+    this.arrivals.push(DeckDisplay.now());
+    if (this.arrivals.length > 400) this.arrivals.splice(0, 200);
     if (!this.decoder || this.decoder.state !== 'configured') {
       this.stats.dropped++;
       if (isKey) { this.needKey = true; this.missedKey = true; } // still choosing a decoder: ask again once it's ready
@@ -172,6 +196,185 @@ class DeckDisplay {
   }
 }
 
+// ------------------------------------------------------------- trackpad
+/* Trackpad mode: the deck's touchscreen drives the PC's pointer like a
+   laptop trackpad. One finger moves (relative), a tap clicks, tap-then-hold
+   drags, two fingers scroll, a two-finger tap right-clicks. Input: touches
+   in CSS px with a time; output: the same pointer/wheel messages a mouse
+   sends. `size()` is the picture's size in CSS px. */
+class DeckTrackpad {
+  constructor({ send, size, speed = 1.6 }) {
+    Object.assign(this, { send, size, speed });
+    this.at = { x: 0.5, y: 0.5 };
+    this.touches = new Map(); // id -> {x, y, x0, y0, t0}
+    this.held = 0;            // buttons held by a drag
+    this.lastTap = -1e9;
+    this.gesture = null;      // 'move' | 'drag' | 'scroll' | 'two'
+    this.moved = 0;
+    this.started = 0;
+    this.scrollRest = { x: 0, y: 0 };
+  }
+
+  pointer(buttons) { this.send({ t: 'pointer', x: +this.at.x.toFixed(5), y: +this.at.y.toFixed(5), buttons }); }
+
+  down(id, x, y, t) {
+    this.touches.set(id, { x, y, x0: x, y0: y });
+    if (this.touches.size === 1) {
+      this.started = t; this.moved = 0;
+      this.gesture = t - this.lastTap < DeckTrackpad.TAP_GAP ? 'drag' : 'move';
+      if (this.gesture === 'drag') { this.held = 1; this.pointer(1); }
+    } else if (this.touches.size === 2) {
+      if (this.held) { this.held = 0; this.pointer(0); }
+      this.gesture = 'two'; this.started = t; this.moved = 0;
+    }
+  }
+
+  move(id, x, y) {
+    const p = this.touches.get(id);
+    if (!p) return;
+    const dx = x - p.x, dy = y - p.y;
+    p.x = x; p.y = y;
+    this.moved += Math.hypot(dx, dy);
+    if (this.touches.size === 1 && (this.gesture === 'move' || this.gesture === 'drag')) {
+      const { w, h } = this.size();
+      if (!w || !h) return;
+      this.at.x = Math.min(1, Math.max(0, this.at.x + (dx * this.speed) / w));
+      this.at.y = Math.min(1, Math.max(0, this.at.y + (dy * this.speed) / h));
+      this.pointer(this.held);
+    } else if (this.touches.size === 2) {
+      // both fingers move together: scroll by half each finger's share
+      if (this.moved > DeckTrackpad.SLOP) this.gesture = 'scroll';
+      if (this.gesture === 'scroll') {
+        this.scrollRest.x += -dx / 2; this.scrollRest.y += -dy / 2;
+        const sx = Math.trunc(this.scrollRest.x), sy = Math.trunc(this.scrollRest.y);
+        if (sx || sy) { this.scrollRest.x -= sx; this.scrollRest.y -= sy; this.send({ t: 'wheel', dx: sx * 2, dy: sy * 2 }); }
+      }
+    }
+  }
+
+  up(id, t) {
+    if (!this.touches.delete(id)) return;
+    const quick = t - this.started < DeckTrackpad.TAP_TIME && this.moved < DeckTrackpad.SLOP;
+    if (this.gesture === 'two') {
+      if (this.touches.size === 1 && quick) { this.pointer(2); this.pointer(0); this.gesture = 'done'; }
+      return;
+    }
+    if (this.touches.size) return;
+    if (this.gesture === 'drag') {
+      this.held = 0;
+      this.pointer(0);
+      if (quick) { this.pointer(1); this.pointer(0); } // a double tap: second click
+      this.lastTap = -1e9;
+    } else if (this.gesture === 'move' && quick) {
+      this.pointer(1); this.pointer(0);
+      this.lastTap = t;
+    }
+    this.gesture = null;
+  }
+
+  /** Lets go of anything held (mode switched off, display ended). */
+  reset() {
+    if (this.held) { this.held = 0; this.pointer(0); }
+    this.touches.clear();
+    this.gesture = null;
+  }
+}
+DeckTrackpad.TAP_TIME = 220;  // ms: a touch shorter than this is a tap
+DeckTrackpad.TAP_GAP = 300;   // ms: touching again this soon after a tap drags
+DeckTrackpad.SLOP = 10;       // CSS px a tap may wander
+
+// ------------------------------------------------------------- keyboard
+/* The on-screen keyboard's logic. Modifiers are sticky: one tap applies to
+   the next key only, a second tap locks it until tapped again. `press(code)`
+   sends a key with whatever modifiers are on; `combo(codes)` sends a
+   shortcut (modifiers first) as one chord. Codes are KeyboardEvent.code
+   names, sent as evdev numbers from DISPLAY_KEYS. */
+class DeckKeys {
+  constructor({ send, onChange = () => {} }) {
+    Object.assign(this, { send, onChange });
+    this.mods = new Map(); // code -> 'once' | 'lock'
+  }
+
+  key(code, down) {
+    const n = DISPLAY_KEYS[code];
+    if (n) this.send({ t: 'key', code: n, down });
+  }
+
+  tapMod(code) {
+    const now = this.mods.get(code);
+    if (!now) this.mods.set(code, 'once');
+    else if (now === 'once') this.mods.set(code, 'lock');
+    else this.mods.delete(code);
+    this.onChange();
+  }
+
+  press(code) {
+    const held = [...this.mods.keys()];
+    held.forEach((m) => this.key(m, true));
+    this.key(code, true);
+    this.key(code, false);
+    held.slice().reverse().forEach((m) => this.key(m, false));
+    for (const [m, how] of this.mods) if (how === 'once') this.mods.delete(m);
+    if (held.length) this.onChange();
+  }
+
+  combo(codes) {
+    codes.forEach((c) => this.key(c, true));
+    codes.slice().reverse().forEach((c) => this.key(c, false));
+  }
+}
+DeckKeys.MODS = [['ControlLeft', 'Ctrl'], ['AltLeft', 'Alt'], ['MetaLeft', 'Super'], ['ShiftLeft', 'Shift']];
+DeckKeys.SHORTCUTS = [
+  ['Copy', ['ControlLeft', 'KeyC']], ['Paste', ['ControlLeft', 'KeyV']], ['Cut', ['ControlLeft', 'KeyX']],
+  ['Undo', ['ControlLeft', 'KeyZ']], ['Select all', ['ControlLeft', 'KeyA']], ['Save', ['ControlLeft', 'KeyS']],
+  ['Switch app', ['AltLeft', 'Tab']], ['Close window', ['AltLeft', 'F4']], ['Activities', ['MetaLeft']],
+];
+DeckKeys.ROWS = [
+  ['Escape', 'Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'Digit8', 'Digit9', 'Digit0', 'Minus', 'Equal', 'Backspace'],
+  ['Tab', 'KeyQ', 'KeyW', 'KeyE', 'KeyR', 'KeyT', 'KeyY', 'KeyU', 'KeyI', 'KeyO', 'KeyP', 'BracketLeft', 'BracketRight', 'Backslash'],
+  ['KeyA', 'KeyS', 'KeyD', 'KeyF', 'KeyG', 'KeyH', 'KeyJ', 'KeyK', 'KeyL', 'Semicolon', 'Quote', 'Enter'],
+  ['KeyZ', 'KeyX', 'KeyC', 'KeyV', 'KeyB', 'KeyN', 'KeyM', 'Comma', 'Period', 'Slash', 'ArrowUp'],
+  ['Space', 'ArrowLeft', 'ArrowDown', 'ArrowRight', 'Delete'],
+];
+/** What a key cap shows. */
+function deckKeyLabel(code) {
+  const named = { Escape: 'Esc', Backspace: '⌫', Tab: 'Tab', Enter: 'Enter', Space: 'Space', Delete: 'Del', Minus: '-', Equal: '=',
+    BracketLeft: '[', BracketRight: ']', Backslash: '\\', Semicolon: ';', Quote: "'", Comma: ',', Period: '.', Slash: '/',
+    ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→' };
+  return named[code] || code.replace(/^(Key|Digit)/, '');
+}
+
+/** The keyboard panel, inside the display overlay. -> { el, toggle(), stop() } */
+function deckKeyboardPanel(wrap, d) {
+  const el = document.createElement('div');
+  el.className = 'vdisplay-kb';
+  el.hidden = true;
+  const keys = new DeckKeys({ send: (m) => d.send(m), onChange: () => mark() });
+  el.innerHTML = `<div class="kb-row kb-short">${DeckKeys.MODS.map(([c, l]) => `<button type="button" data-mod="${c}">${l}</button>`).join('')}
+      ${DeckKeys.SHORTCUTS.map(([l], i) => `<button type="button" data-short="${i}">${l}</button>`).join('')}</div>
+    ${DeckKeys.ROWS.map((r) => `<div class="kb-row">${r.map((c) => `<button type="button" data-key="${c}" class="k-${c}">${esc(deckKeyLabel(c))}</button>`).join('')}</div>`).join('')}`;
+  const mark = () => el.querySelectorAll('[data-mod]').forEach((b) => {
+    const how = keys.mods.get(b.dataset.mod);
+    b.classList.toggle('on', !!how);
+    b.classList.toggle('lock', how === 'lock');
+  });
+  // the panel's own touches never reach the PC's screen
+  ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'wheel', 'contextmenu'].forEach((t) => el.addEventListener(t, (e) => e.stopPropagation()));
+  el.addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    if (b.dataset.mod) keys.tapMod(b.dataset.mod);
+    else if (b.dataset.short) keys.combo(DeckKeys.SHORTCUTS[+b.dataset.short][1]);
+    else if (b.dataset.key) keys.press(b.dataset.key);
+  });
+  wrap.appendChild(el);
+  return {
+    el,
+    toggle() { el.hidden = !el.hidden; return !el.hidden; },
+    stop() { keys.mods.clear(); el.remove(); },
+  };
+}
+
 // ---------------------------------------------------------------- input
 // KeyboardEvent.code → Linux evdev keycode, for a keyboard on the deck.
 const DISPLAY_KEYS = (() => {
@@ -189,7 +392,7 @@ const DISPLAY_KEYS = (() => {
 })();
 
 /** Sends touch, pen, mouse, wheel and keys over `d.send`. -> a function that stops it. */
-function deckDisplayInput(el, d, { onHoldEsc } = {}) {
+function deckDisplayInput(el, d, { onHoldEsc, trackpad = () => null } = {}) {
   let pending = null; // the latest move, sent once per frame
   let raf = 0;
   const flush = () => { raf = 0; if (pending) { d.send(pending); pending = null; } };
@@ -201,16 +404,22 @@ function deckDisplayInput(el, d, { onHoldEsc } = {}) {
     if (!p) return;
     e.preventDefault();
     try { el.setPointerCapture(e.pointerId); } catch (err) { /* a pointer the browser no longer tracks */ }
+    const tp = e.pointerType === 'touch' && trackpad();
+    if (tp) { if (pending) flush(); return tp.down(e.pointerId, e.clientX, e.clientY, e.timeStamp); }
     if (e.pointerType === 'touch') now({ t: 'touch', id: e.pointerId, phase: 'down', ...p });
     else now({ t: 'pointer', ...p, buttons: e.buttons });
   };
   const move = (e) => {
+    const tp = e.pointerType === 'touch' && trackpad();
+    if (tp) return tp.move(e.pointerId, e.clientX, e.clientY);
     const p = d.toDisplay(e.clientX, e.clientY);
     if (!p) return;
     if (e.pointerType === 'touch') { if (e.buttons) queue({ t: 'touch', id: e.pointerId, phase: 'move', ...p }); }
     else queue({ t: 'pointer', ...p, buttons: e.buttons });
   };
   const up = (e) => {
+    const tp = e.pointerType === 'touch' && trackpad();
+    if (tp) return tp.up(e.pointerId, e.timeStamp);
     const p = d.toDisplay(e.clientX, e.clientY) || { x: 0, y: 0 };
     if (e.pointerType === 'touch') now({ t: 'touch', id: e.pointerId, phase: e.type === 'pointercancel' ? 'cancel' : 'up', ...p });
     else now({ t: 'pointer', ...p, buttons: e.buttons });
@@ -265,10 +474,27 @@ function deckDisplayInput(el, d, { onHoldEsc } = {}) {
 
 // ----------------------------------------------------------------- page
 /** This screen's size in physical pixels, which is what the PC's monitor gets. */
-function deckDisplaySize() {
+function deckDisplaySize(k = 1) {
   const dpr = window.devicePixelRatio || 1;
   const even = (n) => Math.max(2, Math.round(n / 2) * 2); // H.264 wants even sizes
-  return { width: Math.min(3840, even(screen.width * dpr)), height: Math.min(2160, even(screen.height * dpr)), scale: +dpr.toFixed(2) };
+  return { width: Math.min(3840, even(screen.width * dpr * k)), height: Math.min(2160, even(screen.height * dpr * k)), scale: +(dpr * k).toFixed(2) };
+}
+
+/* Quality presets. Resolution scales this screen's own size (so the picture
+   always fills it); the smoothness presets cap frame rate and bitrate, and
+   the PC adapts the bitrate below that cap from the deck's stats. */
+const DISPLAY_RES = [[1, 'Full sharpness'], [0.75, 'Three quarters'], [0.5, 'Half (lightest)']];
+const DISPLAY_QUALITY = {
+  auto: { label: 'Adapts to the Wi-Fi (best)', max_fps: 60 },
+  sharp: { label: 'Sharp text, 60 fps', max_fps: 60, max_kbps: 20000 },
+  steady: { label: 'Weak Wi-Fi: 30 fps, lighter', max_fps: 30, max_kbps: 5000 },
+};
+function deckDisplayParams() {
+  const res = DISPLAY_RES.find(([k]) => k === store.get('displayRes', 1)) ? store.get('displayRes', 1) : 1;
+  const q = DISPLAY_QUALITY[store.get('displayQuality', 'auto')] || DISPLAY_QUALITY.auto;
+  const p = Object.assign(deckDisplaySize(res), { max_fps: q.max_fps });
+  if (q.max_kbps) p.max_kbps = q.max_kbps;
+  return p;
 }
 
 let deckDisplayOn = null;
@@ -277,7 +503,7 @@ let deckDisplayOn = null;
 async function startDeckDisplay() {
   if (deckDisplayOn || !DECK.host) return;
   const host = DECK.host;
-  const size = deckDisplaySize();
+  const size = deckDisplayParams();
   const side = store.get('displaySide', 'left');
   const r = await deckCall('display.start', Object.assign({ side }, size), { title: 'Use this screen as a monitor?', text: `${host.name} gets an extra ${size.width}×${size.height} monitor on this screen.`, ok: 'Start' });
   if (!r) return;
@@ -285,6 +511,7 @@ async function startDeckDisplay() {
   wrap.className = 'vdisplay';
   wrap.innerHTML = `<canvas></canvas><img class="vdisplay-cursor" alt="" hidden>
     <div class="vdisplay-msg" data-msg><span class="deck-spin"></span><span data-why>Starting the display…</span></div>
+    <div class="vdisplay-tools"><button type="button" data-pad aria-pressed="false" title="Use the screen like a laptop trackpad">Trackpad</button><button type="button" data-kb aria-pressed="false" title="On-screen keyboard and shortcuts">Keyboard</button></div>
     <button class="vdisplay-end" type="button" data-end title="Hold to disconnect">Hold to disconnect</button>`;
   document.body.appendChild(wrap);
   const msg = (text, spin) => {
@@ -306,7 +533,26 @@ async function startDeckDisplay() {
     },
   });
   on.d = d;
-  on.stopInput = deckDisplayInput(wrap, d, { onHoldEsc: () => endDeckDisplay() });
+  const pad = new DeckTrackpad({ send: (m) => d.send(m), size: () => { const r = d.contentRect(); return { w: r.width, h: r.height }; } });
+  let padOn = store.get('displayTrackpad', false);
+  const padBtn = wrap.querySelector('[data-pad]');
+  const markPad = () => { padBtn.setAttribute('aria-pressed', String(padOn)); padBtn.classList.toggle('on', padOn); };
+  markPad();
+  padBtn.addEventListener('pointerdown', (e) => e.stopPropagation());
+  padBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    padOn = !padOn; pad.reset(); store.set('displayTrackpad', padOn); markPad();
+  });
+  const kb = deckKeyboardPanel(wrap, d);
+  const kbBtn = wrap.querySelector('[data-kb]');
+  kbBtn.addEventListener('pointerdown', (e) => e.stopPropagation());
+  kbBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const shown = kb.toggle();
+    kbBtn.classList.toggle('on', shown); kbBtn.setAttribute('aria-pressed', String(shown));
+  });
+  on.stopKb = () => kb.stop();
+  on.stopInput = deckDisplayInput(wrap, d, { onHoldEsc: () => endDeckDisplay(), trackpad: () => (padOn ? pad : null) });
   // the corner button ends it after a 1 s press, so a stray touch doesn't
   let hold = null;
   const end = wrap.querySelector('[data-end]');
@@ -329,6 +575,7 @@ async function endDeckDisplay(why = '') {
   if (!on) return;
   deckDisplayOn = null;
   on.stopInput();
+  if (on.stopKb) on.stopKb();
   on.d.close();
   if (on.stream) on.stream.close();
   on.wrap.remove();
@@ -355,6 +602,10 @@ if (typeof deckPage === 'function') {
         ${cap.status === 'unsupported' ? `<p class="deck-err">${esc(cap.note || 'This PC can\'t make an extra display.')}</p>` : ''}
         ${cap.status === 'needs_setup' || cap.status === 'degraded' ? `<p class="hint">${esc(cap.note || '')}</p>` : ''}
         ${decodes ? '' : '<p class="deck-err">This deck can\'t decode video (no WebCodecs).</p>'}
+        <label class="mon-f"><span>Sharpness</span><select data-res ${cap.status === 'unsupported' ? 'disabled' : ''}>
+          ${DISPLAY_RES.map(([k, l]) => { const z = deckDisplaySize(k); return `<option value="${k}" ${store.get('displayRes', 1) === k ? 'selected' : ''}>${l} (${z.width}×${z.height})</option>`; }).join('')}</select></label>
+        <label class="mon-f"><span>Smoothness</span><select data-quality ${cap.status === 'unsupported' ? 'disabled' : ''}>
+          ${Object.entries(DISPLAY_QUALITY).map(([k, q]) => `<option value="${k}" ${store.get('displayQuality', 'auto') === k ? 'selected' : ''}>${q.label}</option>`).join('')}</select></label>
         <label class="mon-f"><span>Put it</span><select data-side ${cap.status === 'unsupported' ? 'disabled' : ''}>
           ${[['left', 'Left of the main screen'], ['right', 'Right of the main screen'], ['above', 'Above the main screen'], ['below', 'Below the main screen']]
             .map(([v, l]) => `<option value="${v}" ${store.get('displaySide', 'left') === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
@@ -362,6 +613,8 @@ if (typeof deckPage === 'function') {
         <div class="row"><button class="btn" type="button" data-start ${decodes && cap.status !== 'needs_setup' && cap.status !== 'unsupported' ? '' : 'disabled'}>Start</button></div>
         <p class="hint">To stop, hold the button in the corner for a second, or hold Esc for 2 seconds.</p></div>`;
       sec.querySelector('[data-side]').addEventListener('change', (e) => store.set('displaySide', e.target.value));
+      sec.querySelector('[data-res]').addEventListener('change', (e) => store.set('displayRes', +e.target.value));
+      sec.querySelector('[data-quality]').addEventListener('change', (e) => store.set('displayQuality', e.target.value));
       sec.querySelector('[data-start]').addEventListener('click', () => startDeckDisplay().catch((e) => toast(e.message, true)));
       return () => {};
     },

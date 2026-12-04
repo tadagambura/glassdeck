@@ -229,9 +229,10 @@ pub fn build_checkin(
         .map(|ip| json!(ip))
         .collect();
     let mut services = vec![json!({ "name": "glassdeckd", "running": true })];
-    if let Some(s) = snap {
-        let ts = &s["tailscale"];
-        services.push(json!({ "name": "tailscaled", "running": ts.is_object() && ts["state"] == "Running" }));
+    // no Tailscale object means "can't tell" (not installed or unreadable), not
+    // "down": leave it out rather than report a false failure
+    if let Some(ts) = snap.map(|s| &s["tailscale"]).filter(|t| t.is_object()) {
+        services.push(json!({ "name": "tailscaled", "running": ts["state"] == "Running" }));
     }
     let health = tel.map(|t| {
         let used = t.pointer("/memory/used_bytes").and_then(Value::as_f64);
@@ -299,6 +300,10 @@ mod tests {
         assert_eq!(c["health"]["memory_pct"], 25.0);
         assert!(c["interfaces"].as_array().unwrap().iter().all(|i| i["kind"] != "docker"));
         assert!(c["interfaces"][0]["ssid"].is_null(), "unread, so null");
+        let mut bare = snap.clone();
+        bare["tailscale"] = Value::Null;
+        let c = build_checkin(Some(&info), Some(&bare), None, &[], "0.1.0");
+        assert!(!c["services"].as_array().unwrap().iter().any(|s| s["name"] == "tailscaled"), "unknown isn't down");
     }
 
     #[test]

@@ -115,3 +115,13 @@ The deck's **Displays › Monitors** tab draws the real arrangement to scale. Ro
 
 Read live from the i7 (2026-12-04): DP-1 Lenovo 24" main, at 1920×1080@60. It also offers 99.93 Hz. HDMI-1 RTK 27" turned 90° on its right. Changing the layout hasn't been tried on the real PC yet; that waits for Tada.
 
+
+## 9. Placement, big frames, input modes and quality (2026-12-04)
+
+- **Other screens stay exactly as they were.** GNOME has no saved layout that includes the virtual monitor, so it builds a default one when the monitor appears, which turned Tada's portrait RTK back to landscape. The agent saves the real screens' layout before starting. Once video flows (first frame plus 1 s), it puts them back exactly and places the extra screen next to the main one: `side` is left by default, or right, above or below. After stopping, it checks the layout and restores it if needed. All changes are temporary configs.
+- **Frames over 64 KiB.** The deck's client used to cap every WebSocket message at the RPC limit (64 KiB). A 1080p frame of real content is bigger: 128 KB was measured right after placement. The deck failed the read and closed the stream. Video streams now allow 8 MiB (#93). Verified on the EliteBook with a 60 fps video on the extra screen: 42 s live, 5 frames over 64 KiB received.
+- **Why a stream ended** is now logged on both the display loop and the socket (#87).
+- **Trackpad mode** (#98): a toggle on the overlay. One finger moves the pointer relative to where it is, a tap clicks, tap-then-hold drags, two fingers scroll, a two-finger tap right-clicks. Only the deck changes.
+- **On-screen keyboard** (#99): a QWERTY board, sticky Ctrl/Alt/Super/Shift (one tap = next key, two = locked), and shortcut buttons.
+- **Quality** (#101): the Sharpness preset scales this screen's size (full, 3/4, half). The Smoothness preset is adaptive (up to 20 Mbit/s), sharp at 60 fps, or weak Wi-Fi (30 fps, up to 5 Mbit/s). Within the cap, `abr::Abr` picks 3, 5, 8, 12 or 20 Mbit/s from the deck's 2 s stats (decoder backlog, new drops, arrival jitter). It steps down after about 4 s of trouble, up after about 10 s clean, and at most once every 10 s. A change restarts the encoder; the new key frame comes in about 0.2 s (measured on the i7).
+- **Not measured yet:** latency with the adaptive bitrate, and trackpad and keyboard on the real touchscreen. Both wait for a deploy and a deck install.

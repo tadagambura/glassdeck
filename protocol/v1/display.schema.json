@@ -52,6 +52,12 @@
           ],
           "default": "left",
           "description": "Where the new monitor goes, next to the PC's main screen. The other screens keep their places, rotations and scales."
+        },
+        "max_kbps": {
+          "type": "integer",
+          "minimum": 1000,
+          "maximum": 50000,
+          "description": "Bitrate cap in kbit/s (a quality preset). The bitrate adapts below it from the deck's stats; without it, up to 20000."
         }
       },
       "additionalProperties": false
@@ -441,6 +447,63 @@
         "revert_after_s"
       ],
       "additionalProperties": false
+    },
+    "BrightnessResult": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:display:BrightnessResult",
+      "type": "object",
+      "required": [
+        "monitors"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "monitors": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "connector"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "connector": {
+                "type": "string"
+              },
+              "percent": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 100
+              },
+              "problem": {
+                "type": "string",
+                "description": "Why this monitor's brightness couldn't be read."
+              }
+            }
+          }
+        }
+      },
+      "description": "Brightness of each monitor that answers DDC/CI. Monitors that don't are not listed."
+    },
+    "SetBrightnessParams": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:display:SetBrightnessParams",
+      "type": "object",
+      "required": [
+        "connector",
+        "percent"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "connector": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,64}$"
+        },
+        "percent": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        }
+      }
     }
   }
 }

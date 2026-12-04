@@ -13,8 +13,12 @@
 //!   recording), through the `target.object` metadata WirePlumber follows
 //!   (`pw-metadata`; Consequential).
 //!
+//! - topic `audio.levels`: live peaks per output and input, read from
+//!   PipeWire while someone is subscribed (`meter`).
+//!
 //! Schemas: `protocol/v1/audio.schema.json`.
 
+pub mod meter;
 pub mod pw;
 
 use std::sync::Arc;
@@ -51,8 +55,10 @@ static METHODS: &[MethodSpec] = &[
     spec("move_stream", Risk::Consequential, "urn:glassdeck:v1:audio:MoveStreamParams", "urn:glassdeck:v1:audio:Ok"),
 ];
 
-static TOPICS: &[TopicSpec] =
-    &[TopicSpec { name: "mixer", scope: "audio", schema: "urn:glassdeck:v1:audio:MixerEvent", min_interval_ms: 1000 }];
+static TOPICS: &[TopicSpec] = &[
+    TopicSpec { name: "mixer", scope: "audio", schema: "urn:glassdeck:v1:audio:MixerEvent", min_interval_ms: 1000 },
+    TopicSpec { name: "levels", scope: "audio", schema: "urn:glassdeck:v1:audio:LevelsEvent", min_interval_ms: 50 },
+];
 
 /// What the module needs from PipeWire. The real one runs pw-dump and wpctl;
 /// tests use a fake.
@@ -99,6 +105,7 @@ impl Backend for Commands {
 
 pub struct AudioModule {
     backend: Arc<dyn Backend>,
+    meter: Arc<dyn meter::Meter>,
 }
 
 fn vol_arg(pct: f64) -> String {
@@ -107,7 +114,55 @@ fn vol_arg(pct: f64) -> String {
 
 impl AudioModule {
     pub fn new(backend: Arc<dyn Backend>) -> Self {
-        Self { backend }
+        Self { backend, meter: Arc::new(meter::PwCat) }
+    }
+
+    /// Reads levels from `meter` instead of pw-cat (tests).
+    pub fn with_meter(mut self, meter: Arc<dyn meter::Meter>) -> Self {
+        self.meter = meter;
+        self
+    }
+
+    /// Live peaks for every output and input, one event per interval:
+    /// `{ levels: [{ id, peak, db }] }`, peak null when the device sent nothing.
+    async fn levels(&self, ctx: &CallCtx, params: &Value) -> Result<BoxStream<'static, Value>, RpcError> {
+        let every =
+            Duration::from_millis(params.get("interval_ms").and_then(Value::as_u64).unwrap_or(100).clamp(50, 2000));
+        let m = Self::graph(self.backend.as_ref()).await?;
+        let mut targets: Vec<(u32, String, bool)> =
+            m.outputs.iter().map(|d| (d.id, d.node_name.clone(), true)).collect();
+        targets.extend(m.inputs.iter().map(|d| (d.id, d.node_name.clone(), false)));
+        if let Some(want) = params.get("ids").and_then(Value::as_array) {
+            let want: Vec<u64> = want.iter().filter_map(Value::as_u64).collect();
+            targets.retain(|t| want.contains(&u64::from(t.0)));
+        }
+        targets.truncate(meter::MAX_METERS);
+        if targets.is_empty() {
+            return Err(RpcError::not_found("There's no sound device to measure."));
+        }
+        let ids: Vec<u32> = targets.iter().map(|t| t.0).collect();
+        let caps = Arc::new(meter::Captures::start(self.meter.as_ref(), &targets).await);
+        let cancel = ctx.cancel.clone();
+        let s = futures::stream::unfold((caps, ids), move |(caps, ids)| {
+            let cancel = cancel.clone();
+            async move {
+                tokio::select! {
+                    biased;
+                    _ = cancel.cancelled() => return None,
+                    _ = tokio::time::sleep(every) => {}
+                }
+                let levels: Vec<Value> = caps
+                    .take(&ids)
+                    .into_iter()
+                    .map(|(id, p)| match p {
+                        Some(p) => json!({ "id": id, "peak": (f64::from(p) * 1000.0).round() / 1000.0, "db": (meter::db(p) * 10.0).round() / 10.0 }),
+                        None => json!({ "id": id, "peak": null, "db": null }),
+                    })
+                    .collect();
+                Some((json!({ "levels": levels }), (caps, ids)))
+            }
+        });
+        Ok(s.boxed())
     }
 
     async fn graph(b: &dyn Backend) -> Result<pw::Mixer, RpcError> {
@@ -288,6 +343,9 @@ impl Module for AudioModule {
         topic: &str,
         params: Value,
     ) -> Result<BoxStream<'static, Value>, RpcError> {
+        if topic == "levels" {
+            return self.levels(ctx, &params).await;
+        }
         if topic != "mixer" {
             return Err(RpcError::method_not_found());
         }

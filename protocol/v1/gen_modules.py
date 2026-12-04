@@ -181,6 +181,12 @@ audio = module("audio", "audio: PipeWire mixer (scope audio; set_default and mov
     "Ok": OK,
     "MixerTopicParams": obj({"interval_ms": {**INTERVAL, "default": 1500}}, required=[]),
     "MixerEvent": ref("MixerResult"),
+    "LevelsTopicParams": obj({"interval_ms": {"type": "integer", "minimum": 50, "maximum": 2000, "default": 100},
+                              "ids": arr(NODE, maxItems=8)}, required=[]),
+    "Level": obj({"id": NODE, "peak": {"type": ["number", "null"], "minimum": 0, "maximum": 1},
+                  "db": {"type": ["number", "null"], "minimum": -90, "maximum": 0}},
+                 desc="The loudest sample since the last event, read from PipeWire; null when the device sent nothing in that time."),
+    "LevelsEvent": obj({"levels": arr(ref("Level"), maxItems=8)}),
 })
 
 # -------------------------------------------------------------- soundboard
@@ -311,6 +317,23 @@ hub = module("hub", "hub: settings shared between decks, and the homelab invento
 # --------------------------------------------------------------------- net
 IP = {"type": "string", "minLength": 2, "maxLength": 64}
 net = module("net", "net: this host's interfaces, routes, LAN neighbours and Tailscale peers for the Cyber Networking map (scope monitor.read, Read). See docs/CYBER.md.", {
+    "WanParams": EMPTY,
+    "WanTopicParams": obj({"interval_ms": {"type": "integer", "minimum": 10000, "maximum": 600000}}, required=[]),
+    "WanProbe": obj({
+        "target": {"enum": ["gateway", "first_hop", "dns", "internet"]},
+        "host": nul({"type": "string"}),
+        "latency_ms": nul({"type": "number", "minimum": 0}),
+        "loss_pct": {"type": "number", "minimum": 0, "maximum": 100},
+        "ok": {"type": "boolean"},
+    }),
+    "WanResult": obj({
+        "taken_at": MS,
+        "probes": arr(ref("WanProbe"), maxItems=8),
+        "dns_ms": nul({"type": "number", "minimum": 0}),
+        "public_ip": nul({"type": "string"}),
+        "verdict": {"enum": ["ok", "local", "router", "isp", "external", "unknown"]},
+        "evidence": arr({"type": "string"}, maxItems=8),
+    }),
     "SnapshotParams": EMPTY,
     "Interface": obj({
         "name": NAME, "kind": {"enum": ["ethernet", "wifi", "tailscale", "docker", "bridge", "veth", "loopback", "other"]},

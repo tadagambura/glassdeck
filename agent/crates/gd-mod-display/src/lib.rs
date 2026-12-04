@@ -5,6 +5,8 @@
 //! frames are encoded to H.264 and sent as binary messages; the deck's input
 //! comes back as JSON and is injected through Mutter RemoteDesktop.
 
+pub mod abr;
+pub mod brightness;
 pub mod encoder;
 pub mod h264;
 pub mod input;
@@ -32,8 +34,10 @@ pub fn schema_id(name: &str) -> String {
 pub const CAPABILITY: &str = "display.virtual";
 /// Displays › Monitors: the PC's real monitors and their arrangement.
 pub const MONITORS: &str = "display.monitors";
+/// Monitor brightness over DDC/CI.
+pub const BRIGHTNESS: &str = "display.brightness";
 /// Changing the PC's monitor layout. Not granted by default: Tada grants it.
-pub const CONFIGURE: &str = "display.configure";
+const CONFIGURE: &str = "display.configure";
 pub const SCOPE: &str = "display.extend";
 /// Virtual displays at once on one PC.
 pub const MAX_DISPLAYS: usize = 2;
@@ -88,6 +92,20 @@ static METHODS: &[MethodSpec] = &[
         params_schema: "urn:glassdeck:v1:display:ListParams",
         result_schema: "urn:glassdeck:v1:display:Empty",
     },
+    MethodSpec {
+        name: "brightness",
+        scope: "monitor.read",
+        risk: Risk::Read,
+        params_schema: "urn:glassdeck:v1:display:ListParams",
+        result_schema: "urn:glassdeck:v1:display:BrightnessResult",
+    },
+    MethodSpec {
+        name: "set_brightness",
+        scope: CONFIGURE,
+        risk: Risk::Benign,
+        params_schema: "urn:glassdeck:v1:display:SetBrightnessParams",
+        result_schema: "urn:glassdeck:v1:display:BrightnessResult",
+    },
 ];
 
 /// A layout applied for a trial: back to `prev` unless kept in time.
@@ -121,6 +139,8 @@ struct State {
     encoder: Option<Result<encoder::Kind, String>>,
     problem: Option<String>,
     monitors_problem: Option<String>,
+    /// Connector → i2c bus for monitors that answer DDC/CI; Err = why none.
+    ddc: Option<Result<std::collections::BTreeMap<String, u32>, String>>,
 }
 
 #[derive(Default)]
@@ -149,6 +169,32 @@ fn json_msg(kind: u8, v: &Value) -> Vec<u8> {
 }
 
 impl DisplayModule {
+    fn ddc(&self) -> Result<std::collections::BTreeMap<String, u32>, RpcError> {
+        match self.state.lock().unwrap_or_else(|e| e.into_inner()).ddc.clone() {
+            Some(Ok(m)) => Ok(m),
+            Some(Err(why)) => Err(RpcError::unsupported(BRIGHTNESS, why)),
+            None => Err(RpcError::unsupported(BRIGHTNESS, "Not checked yet.")),
+        }
+    }
+
+    fn ddc_bus(&self, connector: &str) -> Result<u32, RpcError> {
+        self.ddc()?.get(connector).copied().ok_or_else(|| {
+            RpcError::invalid_params("/connector", "That screen doesn't take brightness over its cable.")
+        })
+    }
+
+    /// Each DDC monitor's brightness in percent (one at a time: the bus is slow).
+    async fn brightness(&self) -> Result<Value, RpcError> {
+        let mut out = Vec::new();
+        for (connector, bus) in self.ddc()? {
+            out.push(match brightness::get(bus).await {
+                Ok((cur, max)) if max > 0 => json!({ "connector": connector, "percent": (cur * 100 + max / 2) / max }),
+                Ok(_) => json!({ "connector": connector, "problem": "The monitor reports no brightness range." }),
+                Err(e) => json!({ "connector": connector, "problem": e }),
+            });
+        }
+        Ok(json!({ "monitors": out }))
+    }
     async fn dc(&self) -> Result<layout::DisplayConfig, RpcError> {
         let (bus, problem) = {
             let s = self.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -255,6 +301,10 @@ impl DisplayModule {
         let width = (p["width"].as_u64().unwrap_or(1920) as u32) & !7;
         let height = (p["height"].as_u64().unwrap_or(1080) as u32) & !1;
         let max_fps = p.get("max_fps").and_then(Value::as_u64).unwrap_or(60) as u32;
+        let q = Quality {
+            max_fps,
+            max_kbps: p.get("max_kbps").and_then(Value::as_u64).map(|k| k.clamp(1_000, 50_000) as u32),
+        };
         let device = ctx.device.0.clone();
 
         // one per deck (a new start replaces it), MAX_DISPLAYS per PC
@@ -309,7 +359,7 @@ impl DisplayModule {
                 if let Some((dc, prev)) = keep.clone() {
                     tokio::spawn(when_live(live.clone(), e2.stop.clone(), place_virtual(dc, prev, side)));
                 }
-                run(conn, &vm2, kind, width, height, max_fps, &e2.stop, &live).await;
+                run(conn, &vm2, kind, width, height, q, &e2.stop, &live).await;
                 e2.stop.cancel();
                 vm2.stop().await;
                 if let Some((dc, prev)) = keep {
@@ -357,12 +407,12 @@ async fn run(
     kind: encoder::Kind,
     width: u32,
     height: u32,
-    max_fps: u32,
+    q: Quality,
     stop: &CancellationToken,
     live: &CancellationToken,
 ) {
     let mut input = input::Input::new(width, height);
-    stream(conn, vm, &mut input, kind, width, height, max_fps, stop, live).await;
+    stream(conn, vm, &mut input, kind, width, height, q, stop, live).await;
     input.release_all(vm).await;
 }
 
@@ -396,6 +446,14 @@ fn desktop_problem(kind: &str, server: &str) -> Option<&'static str> {
 }
 
 const SETTLE_BEFORE_PLACING: Duration = Duration::from_secs(1);
+
+/// What the deck asked for: a frame-rate cap and an optional bitrate cap
+/// (a quality preset); the bitrate adapts below the cap.
+#[derive(Debug, Clone, Copy)]
+struct Quality {
+    max_fps: u32,
+    max_kbps: Option<u32>,
+}
 
 /// Runs `then` once the first frame has gone to the deck (`live`); never if
 /// the display ends first. Returns whether it ran.
@@ -504,12 +562,13 @@ async fn stream(
     kind: encoder::Kind,
     width: u32,
     height: u32,
-    max_fps: u32,
+    q: Quality,
     stop: &CancellationToken,
     live: &CancellationToken,
 ) {
     let bye = |reason: &str| json_msg(msg::BYE, &json!({ "reason": reason }));
-    let mut enc = match encoder::Encoder::spawn(kind, vm.node, width, height, max_fps) {
+    let mut abr = abr::Abr::new(q.max_kbps);
+    let mut enc = match encoder::Encoder::spawn(kind, vm.node, width, height, q.max_fps, abr.kbps()) {
         Ok(e) => e,
         Err(e) => {
             let _ = conn.out.send(bye(&format!("The PC couldn't start the video encoder: {e}"))).await;
@@ -539,7 +598,20 @@ async fn stream(
             m = conn.input.recv() => match m {
                 Some(text) => {
                     heard = Instant::now();
-                    input.handle(vm, &text).await
+                    if let Some(r) = input.handle(vm, &text).await
+                        && let Some(kbps) = abr.report(r, Instant::now())
+                    {
+                            // a new encoder at the new rate; its first frame is a key frame
+                            match encoder::Encoder::spawn(kind, vm.node, width, height, q.max_fps, kbps) {
+                                Ok(e) => {
+                                    tracing::info!(kbps, ?r, "extra display: new bitrate");
+                                    enc = e;
+                                    split = h264::AuSplitter::default();
+                                    need_key = true;
+                                }
+                                Err(e) => tracing::warn!(%e, "couldn't restart the encoder at a new bitrate"),
+                            }
+                    }
                 }
                 None => {
                     tracing::info!("extra display stream: the deck's input ended");
@@ -621,7 +693,21 @@ impl Module for DisplayModule {
             },
             _ => false,
         };
+        let ddc = if cfg!(unix) && host.facts.os == "linux" {
+            match brightness::detect().await {
+                Ok(m) if m.is_empty() => {
+                    Err("None of the monitors answer brightness requests over their cable (DDC/CI). \
+                    Some monitors have it switched off in their own menu."
+                        .to_string())
+                }
+                Ok(m) => Ok(m),
+                Err(e) => Err(format!("Brightness needs ddcutil: {e}")),
+            }
+        } else {
+            Err("Monitor brightness isn't built for this PC yet.".to_string())
+        };
         let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        s.ddc = Some(ddc.clone());
         s.bus = bus;
         s.problem = problem.clone();
         s.monitors_problem = mon_problem.clone();
@@ -635,8 +721,14 @@ impl Module for DisplayModule {
             }
             None => mon,
         };
+        let bri = Capability::available(BRIGHTNESS, 1, &["brightness", "set_brightness"]);
+        let bri = match ddc {
+            Ok(_) => bri,
+            Err(why) => bri.with_status(CapStatus::Unsupported, why),
+        };
         vec![
             mon,
+            bri,
             match (problem, enc) {
                 (Some(p), _) => cap.with_status(CapStatus::Unsupported, p),
                 (None, Some(Err(why))) => cap.with_status(CapStatus::Unsupported, why),
@@ -656,6 +748,19 @@ impl Module for DisplayModule {
         match method {
             "start" => self.start(ctx, &params).await,
             "monitors" => self.monitors().await,
+            "brightness" => self.brightness().await,
+            "set_brightness" => {
+                let conn = params["connector"].as_str().unwrap_or_default().to_string();
+                let pct = params["percent"]
+                    .as_u64()
+                    .filter(|v| *v <= 100)
+                    .ok_or_else(|| RpcError::invalid_params("/percent", "0 to 100."))?;
+                let bus = self.ddc_bus(&conn)?;
+                let (_, max) = brightness::get(bus).await.map_err(RpcError::backend)?;
+                let value = ((pct as u32 * max) + 50) / 100;
+                brightness::set(bus, value).await.map_err(RpcError::backend)?;
+                self.brightness().await
+            }
             "arrange" => self.arrange(ctx, &params).await,
             "keep" => self.settle(ctx, true).await,
             "revert" => self.settle(ctx, false).await,

@@ -62,7 +62,7 @@ pub struct Encoder {
     pub out: ChildStdout,
 }
 
-pub fn ffmpeg_args(kind: Kind, width: u32, height: u32) -> Vec<String> {
+pub fn ffmpeg_args(kind: Kind, width: u32, height: u32, kbps: u32) -> Vec<String> {
     let mut a: Vec<String> = [
         "-hide_banner",
         "-loglevel",
@@ -98,12 +98,6 @@ pub fn ffmpeg_args(kind: Kind, width: u32, height: u32) -> Vec<String> {
             "0",
             "-rc",
             "vbr",
-            "-b:v",
-            "8M",
-            "-maxrate",
-            "12M",
-            "-bufsize",
-            "2M",
             "-profile:v",
             "high",
             "-aud",
@@ -120,12 +114,6 @@ pub fn ffmpeg_args(kind: Kind, width: u32, height: u32) -> Vec<String> {
             "zerolatency",
             "-bf",
             "0",
-            "-b:v",
-            "6M",
-            "-maxrate",
-            "8M",
-            "-bufsize",
-            "2M",
             "-profile:v",
             "high",
             "-x264-params",
@@ -133,6 +121,15 @@ pub fn ffmpeg_args(kind: Kind, width: u32, height: u32) -> Vec<String> {
         ],
     };
     a.extend(codec.iter().map(|s| s.to_string()));
+    // the rate: average, a 1.5x peak, and a buffer of ~1/4 s so it reacts fast
+    a.extend([
+        "-b:v".to_string(),
+        format!("{kbps}k"),
+        "-maxrate".to_string(),
+        format!("{}k", kbps * 3 / 2),
+        "-bufsize".to_string(),
+        format!("{}k", (kbps / 4).max(500)),
+    ]);
     a.extend(
         [
             "-level:v",
@@ -178,7 +175,7 @@ pub fn gst_args(node: u32, width: u32, height: u32, max_fps: u32) -> Vec<String>
 }
 
 impl Encoder {
-    pub fn spawn(kind: Kind, node: u32, width: u32, height: u32, max_fps: u32) -> std::io::Result<Self> {
+    pub fn spawn(kind: Kind, node: u32, width: u32, height: u32, max_fps: u32, kbps: u32) -> std::io::Result<Self> {
         let mut gst = Command::new("gst-launch-1.0")
             .args(gst_args(node, width, height, max_fps))
             .stdin(Stdio::null())
@@ -188,7 +185,7 @@ impl Encoder {
             .spawn()?;
         let raw: Stdio = gst.stdout.take().ok_or_else(|| std::io::Error::other("no gst stdout"))?.try_into()?;
         let mut ffmpeg = Command::new("ffmpeg")
-            .args(ffmpeg_args(kind, width, height))
+            .args(ffmpeg_args(kind, width, height, kbps))
             .stdin(raw)
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -212,7 +209,11 @@ mod tests {
 
     #[test]
     fn args_ask_for_in_band_headers_and_no_b_frames() {
-        let a = ffmpeg_args(Kind::Nvenc, 1920, 1080).join(" ");
+        let a = ffmpeg_args(Kind::Nvenc, 1920, 1080, 8_000).join(" ");
+        assert!(a.contains("-b:v 8000k -maxrate 12000k -bufsize 2000k"), "{a}");
+        assert!(
+            ffmpeg_args(Kind::X264, 1280, 720, 3_000).join(" ").contains("-b:v 3000k -maxrate 4500k -bufsize 750k")
+        );
         assert!(
             a.contains("-bsf:v dump_extra")
                 && a.contains("-bf 0")

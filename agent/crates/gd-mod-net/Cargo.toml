@@ -10,10 +10,12 @@ rust-version.workspace = true
 gd-core = { path = "../gd-core" }
 serde_json.workspace = true
 time.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["process", "net", "time", "macros"] }
+futures.workspace = true
 
 [dev-dependencies]
 tokio-util.workspace = true
+tokio = { workspace = true, features = ["process", "net", "time", "macros", "rt-multi-thread"] }
 
 [lints]
 workspace = true
