@@ -8,9 +8,13 @@
 //! on the Docker socket, never from deck input. A source that's missing
 //! shows up in `notes`, never as made-up data. Schemas: `protocol/v1/net.schema.json`.
 
-use std::sync::Arc;
+pub mod wan;
 
-use gd_core::{CallCtx, CapStatus, Capability, Host, MethodSpec, Module, Risk, RpcError, async_trait};
+use std::sync::Arc;
+use std::time::Duration;
+
+use futures::stream::BoxStream;
+use gd_core::{CallCtx, CapStatus, Capability, Host, MethodSpec, Module, Risk, RpcError, TopicSpec, async_trait};
 use serde_json::{Value, json};
 
 pub const SCHEMAS: &str = include_str!("../../../../protocol/v1/net.schema.json");
@@ -34,7 +38,21 @@ static METHODS: &[MethodSpec] = &[
         params_schema: "urn:glassdeck:v1:net:ConnectionsParams",
         result_schema: "urn:glassdeck:v1:net:ConnectionsResult",
     },
+    MethodSpec {
+        name: "wan",
+        scope: "monitor.read",
+        risk: Risk::Read,
+        params_schema: "urn:glassdeck:v1:net:WanParams",
+        result_schema: "urn:glassdeck:v1:net:WanResult",
+    },
 ];
+
+static TOPICS: &[TopicSpec] = &[TopicSpec {
+    name: "wan",
+    scope: "monitor.read",
+    schema: "urn:glassdeck:v1:net:WanResult",
+    min_interval_ms: 10_000,
+}];
 
 /// The kernel's socket tables, and which process owns each socket inode.
 /// The real one reads /proc; tests give fixed text.
@@ -229,6 +247,7 @@ pub fn module() -> Arc<dyn Module> {
 pub struct NetModule {
     src: Arc<dyn Source>,
     socks: Arc<dyn Sockets>,
+    wan: Arc<dyn wan::Prober>,
 }
 
 fn kind(name: &str, link_type: &str) -> &'static str {
@@ -413,11 +432,16 @@ impl NetModule {
                 Default::default()
             }
         }
-        Self { src, socks: Arc::new(None_) }
+        Self { src, socks: Arc::new(None_), wan: Arc::new(wan::System) }
     }
 
     pub fn with_sockets(mut self, socks: Arc<dyn Sockets>) -> Self {
         self.socks = socks;
+        self
+    }
+
+    pub fn with_prober(mut self, p: Arc<dyn wan::Prober>) -> Self {
+        self.wan = p;
         self
     }
 
@@ -533,6 +557,35 @@ impl Module for NetModule {
         ]
     }
 
+    fn topics(&self) -> &'static [TopicSpec] {
+        TOPICS
+    }
+
+    /// A full reading every interval_ms (default 30 s), the first at once.
+    async fn subscribe(
+        &self,
+        ctx: &CallCtx,
+        topic: &str,
+        params: Value,
+    ) -> Result<BoxStream<'static, Value>, RpcError> {
+        if topic != "wan" {
+            return Err(RpcError::method_not_found());
+        }
+        let every = Duration::from_millis(
+            params.get("interval_ms").and_then(Value::as_u64).unwrap_or(30_000).clamp(10_000, 600_000),
+        );
+        let (pr, cancel) = (self.wan.clone(), ctx.cancel.clone());
+        Ok(Box::pin(futures::stream::unfold(true, move |first| {
+            let (pr, cancel) = (pr.clone(), cancel.clone());
+            async move {
+                if !first {
+                    tokio::select! { _ = cancel.cancelled() => return None, _ = tokio::time::sleep(every) => {} }
+                }
+                Some((wan::reading(pr.as_ref(), now_ms()).await, false))
+            }
+        })))
+    }
+
     fn methods(&self) -> &'static [MethodSpec] {
         METHODS
     }
@@ -541,7 +594,12 @@ impl Module for NetModule {
         match method {
             "snapshot" => self.snapshot().await,
             "connections" => self.connections(&_params).await,
+            "wan" => Ok(wan::reading(self.wan.as_ref(), now_ms()).await),
             _ => Err(RpcError::method_not_found()),
         }
     }
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)
 }

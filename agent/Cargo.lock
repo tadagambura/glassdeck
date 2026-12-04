@@ -750,6 +750,7 @@ dependencies = [
 name = "gd-mod-net"
 version = "0.1.0"
 dependencies = [
+ "futures",
  "gd-core",
  "serde_json",
  "time",
