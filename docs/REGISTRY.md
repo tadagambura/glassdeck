@@ -37,8 +37,10 @@ SQLite at `<state>/registry/registry.db`, WAL mode, `synchronous=FULL`, one tran
 
 States: **discovered** (seen on the network, e.g. a neighbour MAC; no rights) → **pending** (an agent checked in with a key the controller doesn't know) → **registered** (Tada approved it in the admin console) → optionally **revoked**.
 
-- An agent checks in over the existing protocol v1 transport: mutual TLS with pinned SPKI, the same as deck pairing. Its identity is its device key, never its IP or hostname.
-- An unknown key is recorded as `pending`, with what it claims about itself shown as *claimed*. It gets nothing else until Tada approves it, which needs a confirmation.
+- An agent's identity is its device key (the SPKI fingerprint of its client certificate), never its IP or hostname.
+- **Registered agents** check in over the normal protocol v1 transport: mutual TLS with both keys pinned, like a paired deck. They need only the `registry.checkin` scope.
+- **Unknown agents** can't complete today's pinned mTLS, which only accepts paired devices. The controller therefore offers a separate **check-in listener**. It accepts any client certificate, but only for the single method `registry.checkin`. Each request is size-capped (16 KiB) and rate-limited per source IP (6 per minute), and the key is stored as `pending`, with everything it says about itself marked *claimed*. Any other method on that listener is refused, and a test covers it. Approving the key (Tada, a destructive action needing a fresh confirmation) pins it, so it moves to the normal transport.
+- The agent pins the controller's key the first time it sees it (trust on first use), and shows the fingerprint so Tada can compare it in the admin console. A changed controller key stops check-ins until Tada re-approves it.
 - Check-in carries: the hostname, OS, the agent version, interfaces with MAC, addresses and kind, the default gateway, DNS, the SSID and signal where on Wi-Fi, a health summary, and which expected services are running.
 - Timing: on agent start, then every 60 s. Backoff to 5 min when the controller is unreachable, with jitter so a whole house of machines doesn't retry in lockstep after a power cut.
 - Status derived on the controller, never stored as a fact: **online** (checked in within 3 intervals), **stale** (within 15 min), **offline** (longer, or never since the controller started, shown with the last-seen time), **not checked in yet** (registered, no check-in ever).
@@ -105,9 +107,9 @@ Reservations live on the router. GlassDeck doesn't assume access to its admin pa
 | `registry.list` | Read | `monitor.read` | devices, links, infrastructure, derived status, open discrepancies |
 | `registry.device` | Read | `monitor.read` | one device: intended, the last check-in, events |
 | `registry.checkin` | Benign | `registry.checkin` (agents only) | an agent reports itself; returns its trust state |
-| `registry.approve` / `registry.revoke` | Risky (confirm) | `registry.admin` | trust changes |
-| `registry.update` | Benign | `registry.admin` | name, role, parent, location, expectations, registered links |
-| `registry.remove` | Risky (confirm) | `registry.admin` | forget a device (its events stay) |
+| `registry.approve` / `registry.revoke` | Destructive (fresh confirmation) | `registry.admin` | trust changes |
+| `registry.update` | Consequential (audited) | `registry.admin` | name, role, parent, location, expectations, registered links |
+| `registry.remove` | Destructive (fresh confirmation) | `registry.admin` | forget a device (its events stay) |
 | `registry.dhcp_plan` | Read | `monitor.read` | §7 |
 | `registry.recovery` | Read | `monitor.read` | the last recovery report |
 | topic `registry.changed` | | `monitor.read` | pushed on any state change |
@@ -116,7 +118,7 @@ Reservations live on the router. GlassDeck doesn't assume access to its admin pa
 
 1. ✅ Network Map: LAN devices under the router, typed links (#91).
 2. This document; Cyber nav: Services removed, Archie's Network first, Network Map second.
-3. `gd-mod-registry`: schema, the store, trust states, reconciliation and the plan, with tests that cover restart, power loss (killed mid-write), an IP change, an unknown key and a stale device. Off unless config enables it.
+3. `gd-mod-registry` (builds on Linux and Windows from the first PR): schema, the store, trust states, reconciliation and the plan, with tests that cover restart, power loss (killed mid-write), an IP change, an unknown key and a stale device. Off unless config enables it.
 4. Check-in client in `glassdeckd`: config `registry.controller`, backoff with jitter, and tests against a real controller in-process.
 5. The deck: the Archie's Network page (the hierarchy graph, branches that expand and collapse, the device window with Health and Network tabs from the device's own agent), the mock, and node tests at 1024×640.
 6. The admin flows: approve or revoke, add or remove, registered links and infrastructure (booster), the DHCP plan page.
