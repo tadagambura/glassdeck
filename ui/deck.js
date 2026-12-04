@@ -404,8 +404,9 @@ function deckRenderEmpty(state, why) {
 function deckNotYet(title, text) {
   return (sec) => { sec.innerHTML = `<div class="card deck-card deck-wide"><b class="c-title">${esc(title)}</b><p class="deck-p">${esc(text)}</p><span class="hint">Not built yet.</span></div>`; return null; };
 }
-deckPage({ id: 'mynet', label: 'My Network', parent: 'cyber', cap: null, order: 0, render: deckNotYet('My Network', 'Your own devices show here.') });
-deckPage({ id: 'network', label: 'My Building Network', parent: 'cyber', cap: null, order: 10, render: deckNotYet('My Building Network', 'The router, Wi-Fi and everything on the home network show here when this PC shares its network view.') });
+deckPage({ id: 'mynet', label: 'Device Network Map', parent: 'cyber', cap: null, order: 0, render: deckNotYet('Device Network Map', "Tada's computers, linked by LAN and Tailscale, show here.") });
+deckPage({ id: 'network', label: 'Home Network Map', parent: 'cyber', cap: null, order: 10, render: deckNotYet('Home Network Map', 'The router and everything on the home network show here.') });
+deckPage({ id: 'mobile', label: 'Mobile Network Map', parent: 'cyber', cap: null, order: 15, render: deckNotYet('Mobile Network Map', "This deck's own network shows here when it's away from home.") });
 
 deckPage({ id: 'overview', label: 'Overview', parent: 'home', cap: null, order: 0, render: deckRenderHome });
 

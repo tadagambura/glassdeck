@@ -12,7 +12,7 @@ const NM_MAX_CTR = 8; // containers drawn per Docker network; the rest are one "
 
 /** Turns a net.snapshot into { nodes, links }. A node is { id, kind, label,
     sub, group, src, data }; a link is { a, b, how, src, confirmed, why }. */
-function netGraph(snap, hostName = 'This PC', view = 'building', paired = []) {
+function netGraph(snap, hostName = 'This PC', view = 'building', paired = [], deckAddr = '') {
   const nodes = [], links = [];
   const add = (n) => { nodes.push(n); return n.id; };
   // kind: route (IP routing), lan (same layer-2 network, physical path unknown),
@@ -94,6 +94,17 @@ function netGraph(snap, hostName = 'This PC', view = 'building', paired = []) {
       if (p) link(n.id, `ts:${p.host}`, 'same machine', 'known hosts + neighbour table', true, '', 'match');
     }
   }
+  if (view === 'mobile') {
+    // the deck reaches this PC over Tailscale: the deck, its tunnel, this PC and this PC's way out
+    const ip = String(deckAddr).replace(/^\[|\]?:\d+$/g, '');
+    const p = ts && (ts.peers || []).find((x) => (x.ips || []).includes(ip));
+    const out = [], ol = [];
+    out.push(nodes.find((n) => n.id === 'self'));
+    if (p) out.push(nodes.find((n) => n.id === `ts:${p.host}`)), ol.push(...links.filter((l) => l.b === `ts:${p.host}`));
+    const r = nodes.find((n) => n.kind === 'gateway');
+    if (r) out.push(r), ol.push(...links.filter((l) => l.b === r.id && l.a === 'self'));
+    return { nodes: out.filter(Boolean), links: ol, view, away: isAway(deckAddr) };
+  }
   if (view === 'mine') {
     // this PC, Tada's own machines (LAN and tailnet), Docker, and the router as the way out
     const keep = new Set(nodes.filter((n) => n.group !== 'lan' || n.kind === 'gateway' || n.mine).map((n) => n.id));
@@ -102,6 +113,13 @@ function netGraph(snap, hostName = 'This PC', view = 'building', paired = []) {
   // building: the router and the LAN, with this PC as one machine on it
   const keep = new Set(nodes.filter((n) => n.group === 'lan' || n.kind === 'self').map((n) => n.id));
   return { nodes: nodes.filter((n) => keep.has(n.id)), links: links.filter((l) => keep.has(l.a) && keep.has(l.b)), view };
+}
+
+/** The deck is away when it reaches this PC over Tailscale (100.64.0.0/10)
+    rather than on the LAN: it has internet but no direct path to Tada's devices. */
+function isAway(addr) {
+  const m = /^\[?(?:::ffff:)?(\d+)\.(\d+)\./.exec(String(addr || ''));
+  return !!m && +m[1] === 100 && +m[2] >= 64 && +m[2] < 128;
 }
 
 /** Places nodes: this PC in the middle, the LAN to the left, the tailnet to
@@ -157,13 +175,20 @@ function netLayout(g, W = 1000, H = 640) {
   return pos;
 }
 
-if (typeof module !== 'undefined') module.exports = { netGraph, netLayout, NM_MAX_CTR };
+if (typeof module !== 'undefined') module.exports = { netGraph, netLayout, isAway, NM_MAX_CTR };
 
 /* ---- the page ------------------------------------------------------------ */
 
 if (typeof deckPage === 'function') {
-  deckPage({ id: 'mynet', label: 'My Network', parent: 'cyber', icon: SVG.monitor, cap: 'net.snapshot', showUnsupported: true, order: 0, render: (sec) => deckRenderNetMap(sec, 'mine') });
-  deckPage({ id: 'network', label: 'My Building Network', parent: 'cyber', icon: SVG.monitor, cap: 'net.snapshot', showUnsupported: true, order: 10, render: (sec) => deckRenderNetMap(sec, 'building') });
+  deckPage({ id: 'mynet', label: 'Device Network Map', parent: 'cyber', icon: SVG.monitor, cap: 'net.snapshot', showUnsupported: true, order: 0, render: (sec) => deckRenderNetMap(sec, 'mine') });
+  deckPage({ id: 'network', label: 'Home Network Map', parent: 'cyber', icon: SVG.monitor, cap: 'net.snapshot', showUnsupported: true, order: 10, render: (sec) => deckRenderNetMap(sec, 'building') });
+  deckPage({ id: 'mobile', label: 'Mobile Network Map', parent: 'cyber', icon: SVG.monitor, cap: 'net.snapshot', showUnsupported: true, order: 15, render: (sec) => {
+    if (!isAway(DECK.host && DECK.host.addr)) {
+      sec.innerHTML = deckNote('At home', 'This deck is on the Home Network, so the Mobile Network Map is off. It switches on by itself when the deck reaches your PC over Tailscale from somewhere else.');
+      return null;
+    }
+    return deckRenderNetMap(sec, 'mobile');
+  } });
 }
 
 const NM_KIND = {
@@ -205,7 +230,7 @@ function deckRenderNetMap(sec, mode = 'building') {
   }
   function draw() {
     size();
-    g = netGraph(snap, host, mode, DECK.hosts || []);
+    g = netGraph(snap, host, mode, DECK.hosts || [], DECK.host && DECK.host.addr);
     pos = netLayout(g, W, H);
     const P = (id) => pos[id] || { x: 500, y: 300 };
     const sig = (n) => JSON.stringify(n.data);
