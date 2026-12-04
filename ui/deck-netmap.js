@@ -1,0 +1,285 @@
+/* Cyber Networking › Network: the map of what this PC can see (docs/CYBER.md
+   §1.1). It's drawn from net.snapshot only: interfaces, the default gateway,
+   the kernel's neighbour table, Tailscale peers, and Docker networks and
+   containers. Every node and link names its source, and is labelled confirmed
+   or inferred. Nothing is drawn that no source reported, and nothing moves
+   unless a reading changed.
+
+   netGraph(snapshot) has no DOM in it, so dev/netmap.test.mjs runs it in node. */
+'use strict';
+
+const NM_MAX_CTR = 8; // containers drawn per Docker network; the rest are one "+N" node
+
+/** Turns a net.snapshot into { nodes, links }. A node is { id, kind, label,
+    sub, group, src, data }; a link is { a, b, how, src, confirmed, why }. */
+function netGraph(snap, hostName = 'This PC') {
+  const nodes = [], links = [];
+  const add = (n) => { nodes.push(n); return n.id; };
+  const link = (a, b, how, src, confirmed = true, why = '') => links.push({ a, b, how, src, confirmed, why });
+  if (!snap) return { nodes, links };
+  const ifs = snap.interfaces || [];
+  const v4 = (i) => (i.addrs || []).filter((a) => /^\d+\.\d+\.\d+\.\d+$/.test(a.addr));
+  const me = add({ id: 'self', kind: 'self', label: hostName, group: 'self', src: 'this agent',
+    sub: ifs.filter((i) => i.up && (i.kind === 'ethernet' || i.kind === 'wifi')).flatMap(v4).map((a) => a.addr).join(' · '), data: { interfaces: ifs } });
+
+  // the LAN: the default route's gateway, and neighbours on physical interfaces
+  const lanDevs = new Set(ifs.filter((i) => i.kind === 'ethernet' || i.kind === 'wifi').map((i) => i.name));
+  const gw = (snap.routes || []).find((r) => r.dst === 'default' && r.gateway);
+  const gwMac = gw && (snap.neighbours || []).find((n) => n.ip === gw.gateway);
+  if (gw) {
+    add({ id: `ip:${gw.gateway}`, kind: 'gateway', label: 'Router', sub: gw.gateway, group: 'lan', src: 'routing table (default route)', data: { route: gw, neighbour: gwMac || null } });
+    link(me, `ip:${gw.gateway}`, gw.dev, 'routing table', true);
+  }
+  const tsIps = new Set(((snap.tailscale && snap.tailscale.peers) || []).flatMap((p) => p.ips || []));
+  for (const n of snap.neighbours || []) {
+    if (!lanDevs.has(n.dev) || (gw && n.ip === gw.gateway) || !/^\d+\.\d+\.\d+\.\d+$/.test(n.ip)) continue;
+    add({ id: `ip:${n.ip}`, kind: 'device', label: n.ip, sub: n.mac || 'no MAC', group: 'lan', src: `neighbour table on ${n.dev} (${n.state || 'seen'})`, data: { neighbour: n } });
+    link(me, `ip:${n.ip}`, n.dev, 'neighbour table', true);
+  }
+
+  // the tailnet
+  const ts = snap.tailscale;
+  if (ts && ts.self) {
+    for (const p of ts.peers || []) {
+      const id = `ts:${p.host}`;
+      add({ id, kind: 'peer', label: p.host, sub: (p.ips || [])[0] || '', group: 'tailnet', src: 'Tailscale (tailscaled status)', data: { peer: p } });
+      const how = p.path === 'direct' ? 'direct' : p.path === 'relay' ? `relay ${p.relay || ''}`.trim() : p.online ? 'idle' : 'offline';
+      link(me, id, how, 'Tailscale', true);
+    }
+  }
+
+  // Docker
+  const dk = snap.docker;
+  if (dk) {
+    for (const net of dk.networks || []) {
+      if (net.driver === 'host') continue;
+      const nid = `dn:${net.name}`;
+      add({ id: nid, kind: 'dnet', label: net.name, sub: (net.subnets || []).join(', ') || net.driver, group: 'docker', src: 'Docker Engine API', data: { network: net } });
+      link(me, nid, net.driver, 'Docker Engine API', true);
+      const cs = (dk.containers || []).filter((c) => (c.networks || []).some((x) => x.name === net.name));
+      cs.slice(0, NM_MAX_CTR).forEach((c) => {
+        const id = `ct:${c.name}`;
+        if (!nodes.some((x) => x.id === id)) add({ id, kind: 'ctr', label: c.name, sub: c.state, group: 'docker', parent: nid, src: 'Docker Engine API', data: { container: c } });
+        const ip = (c.networks.find((x) => x.name === net.name) || {}).ip;
+        link(nid, id, ip || '', 'Docker Engine API', true);
+      });
+      if (cs.length > NM_MAX_CTR) {
+        const id = `more:${net.name}`;
+        add({ id, kind: 'more', label: `+${cs.length - NM_MAX_CTR} more`, sub: 'containers', group: 'docker', parent: nid, src: 'Docker Engine API', data: { containers: cs.slice(NM_MAX_CTR) } });
+        link(nid, id, '', 'Docker Engine API', true);
+      }
+    }
+  }
+
+  // inferred: a LAN device whose address is also a Tailscale peer's is probably that peer
+  for (const n of nodes.filter((x) => x.kind === 'device')) {
+    if (tsIps.has(n.data.neighbour.ip)) {
+      const p = ts.peers.find((x) => (x.ips || []).includes(n.data.neighbour.ip));
+      link(n.id, `ts:${p.host}`, 'same machine?', 'address match', false, `${n.data.neighbour.ip} is also ${p.host}'s Tailscale address`);
+    }
+  }
+  return { nodes, links };
+}
+
+/** Places nodes: this PC in the middle, the LAN to the left, the tailnet to
+    the right, Docker below, containers fanned out around their network. */
+function netLayout(g, W = 1000, H = 640) {
+  const pos = {}, cx = W / 2, cy = H * 0.44, R = Math.min(W, H);
+  pos.self = { x: cx, y: cy };
+  const arc = (list, ang0, ang1, r, ox = cx, oy = cy) => list.forEach((n, i) => {
+    const t = list.length === 1 ? 0.5 : i / (list.length - 1);
+    const a = ang0 + (ang1 - ang0) * t;
+    pos[n.id] = { x: ox + r * Math.cos(a), y: oy + r * Math.sin(a) };
+  });
+  const by = (grp) => g.nodes.filter((n) => n.group === grp && !n.parent);
+  const gw = by('lan').filter((n) => n.kind === 'gateway');
+  const devs = by('lan').filter((n) => n.kind !== 'gateway');
+  // the router to the left, LAN devices fanned above it, the tailnet to the right
+  arc(gw, Math.PI, Math.PI, R * 0.4);
+  arc(devs, Math.PI * 1.06, Math.PI * 1.47, Math.min(R * 0.42, cy - 30));
+  arc(by('tailnet'), -Math.PI * 0.3, Math.PI * 0.12, R * 0.4);
+  // Docker networks below, their containers fanned out further down
+  const dn = by('docker');
+  arc(dn, Math.PI * 0.72, Math.PI * 0.28, H * 0.3);
+  for (const d of dn) {
+    const kids = g.nodes.filter((n) => n.parent === d.id);
+    const p = pos[d.id], a = Math.atan2(p.y - cy, p.x - cx);
+    const spread = Math.min(1.1, 0.16 * Math.max(kids.length - 1, 1));
+    arc(kids, a - spread, a + spread, Math.min(120, R * 0.16), p.x, p.y);
+  }
+  return pos;
+}
+
+if (typeof module !== 'undefined') module.exports = { netGraph, netLayout, NM_MAX_CTR };
+
+/* ---- the page ------------------------------------------------------------ */
+
+if (typeof deckPage === 'function') {
+  deckPage({ id: 'network', label: 'Network', parent: 'cyber', icon: SVG.monitor, cap: 'net.snapshot', showUnsupported: true, order: 0, render: deckRenderNetMap });
+}
+
+const NM_KIND = {
+  self: ['This PC', 'nm-self'], gateway: ['Router', 'nm-gw'], device: ['LAN device', 'nm-dev'], peer: ['Tailscale peer', 'nm-peer'],
+  dnet: ['Docker network', 'nm-dnet'], ctr: ['Container', 'nm-ctr'], more: ['More containers', 'nm-ctr'],
+};
+
+function deckRenderNetMap(sec) {
+  const cap = deckCap('net.snapshot');
+  if (!cap || cap.status === 'unsupported') {
+    sec.innerHTML = deckNote("This PC doesn't share its network view", (cap && cap.note) || 'Its agent has no net module yet. Update GlassDeck on the PC.');
+    return null;
+  }
+  let snap = null, g = null, pos = null, picked = store.get('deckNetPick', 'self'), prev = new Map();
+  let view = { x: 0, y: 0, k: 1 };
+  sec.innerHTML = `
+    <div class="nm-wrap">
+      <div class="nm-stage card deck-card" data-noswipe>
+        <svg class="nm-svg" viewBox="0 0 1000 640" preserveAspectRatio="xMidYMid meet" aria-label="Network map"><g class="nm-world"></g></svg>
+        <div class="nm-legend"><span><i class="nm-l solid"></i>confirmed</span><span><i class="nm-l dash"></i>inferred</span>
+          <button type="button" class="btn ghost nm-fit" data-fit>Fit</button></div>
+        <p class="hint nm-when"></p>
+      </div>
+      <aside class="nm-panel card deck-card" aria-live="polite"></aside>
+    </div>`;
+  const svg = sec.querySelector('.nm-svg'), world = sec.querySelector('.nm-world'), panel = sec.querySelector('.nm-panel'), when = sec.querySelector('.nm-when');
+  const host = (DECK.host && DECK.host.name) || 'This PC';
+
+  const apply = () => {
+    world.setAttribute('transform', `translate(${view.x} ${view.y}) scale(${view.k})`);
+    world.classList.toggle('zoomed', view.k >= 1.6);
+  };
+
+  let W = 1000, H = 640;
+  function size() {
+    const r = svg.getBoundingClientRect();
+    if (r.width > 0 && r.height > 0) H = Math.round((1000 * r.height) / r.width);
+    svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+  }
+  function draw() {
+    size();
+    g = netGraph(snap, host);
+    pos = netLayout(g, W, H);
+    const P = (id) => pos[id] || { x: 500, y: 300 };
+    const sig = (n) => JSON.stringify(n.data);
+    const linkSvg = g.links.map((l) => {
+      const a = P(l.a), b = P(l.b), mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+      const toCtr = /^(ct|more):/.test(l.b);
+      const cls = `nm-link ${l.confirmed ? '' : 'inferred'} ${/relay/.test(l.how) ? 'relay' : ''} ${/offline/.test(l.how) ? 'off' : ''} ${toCtr ? 'to-ctr' : ''}`;
+      return `<g class="${cls}" data-la="${esc(l.a)}" data-lb="${esc(l.b)}"><line x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}"/>
+        ${l.how ? `<text x="${mx}" y="${my - 4}" class="nm-lt">${esc(l.how)}</text>` : ''}</g>`;
+    }).join('');
+    const nodeSvg = g.nodes.map((n) => {
+      const p = P(n.id), r = n.kind === 'self' ? 30 : n.kind === 'ctr' || n.kind === 'more' ? 9 : 16;
+      const changed = prev.has(n.id) && prev.get(n.id) !== sig(n);
+      const off = n.kind === 'peer' && !n.data.peer.online;
+      const down = n.kind === 'ctr' && n.data.container.state !== 'running';
+      return `<g class="nm-node ${NM_KIND[n.kind][1]}${n.id === picked ? ' on' : ''}${changed ? ' pulse' : ''}${off || down ? ' off' : ''}" data-id="${esc(n.id)}" transform="translate(${p.x} ${p.y})" tabindex="0" role="button" aria-label="${esc(`${NM_KIND[n.kind][0]} ${n.label}`)}">
+        <circle class="nm-hit" r="${Math.max(r, 22)}"/><circle class="nm-dot" r="${r}"/>
+        <text class="nm-name" y="${r + 17}">${esc(n.label.length > 22 ? `${n.label.slice(0, 21)}…` : n.label)}</text>
+        ${n.kind === 'ctr' || n.kind === 'more' ? '' : `<text class="nm-sub" y="${r + 32}">${esc(n.sub || '')}</text>`}</g>`;
+    }).join('');
+    world.innerHTML = linkSvg + nodeSvg;
+    prev = new Map(g.nodes.map((n) => [n.id, sig(n)]));
+    apply();
+    side();
+    const notes = (snap.notes || []).join(' · ');
+    when.textContent = `Read ${new Date(snap.taken_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}${notes ? ` · ${notes}` : ''}`;
+  }
+
+  function side() {
+    const n = g.nodes.find((x) => x.id === picked) || g.nodes[0];
+    if (!n) { panel.innerHTML = ''; return; }
+    const kv = (k, v) => (v == null || v === '' ? '' : `<div class="deck-kv"><span>${esc(k)}</span><b>${esc(v)}</b></div>`);
+    const ls = g.links.filter((l) => l.a === n.id || l.b === n.id);
+    let body = '';
+    const d = n.data;
+    if (n.kind === 'self') body = (d.interfaces || []).filter((i) => i.kind !== 'veth' && i.kind !== 'loopback').map((i) => `
+      <div class="nm-if"><b>${esc(i.name)}</b> <span class="hint">${esc(i.kind)} · ${i.up ? 'up' : 'down'}</span>
+        ${i.addrs.filter((a) => !a.addr.startsWith('fe80')).map((a) => `<code>${esc(a.addr)}/${a.prefix}</code>`).join('')}</div>`).join('');
+    if (n.kind === 'gateway') body = kv('Address', d.route.gateway) + kv('Through', d.route.dev) + kv('MAC', d.neighbour && d.neighbour.mac) + kv('This PC as', d.route.src);
+    if (n.kind === 'device') body = kv('Address', d.neighbour.ip) + kv('MAC', d.neighbour.mac) + kv('Seen on', d.neighbour.dev) + kv('State', d.neighbour.state) + kv('Name', 'unknown (no name source yet)');
+    if (n.kind === 'peer') body = kv('Tailscale name', d.peer.dns) + kv('Addresses', (d.peer.ips || []).join(', ')) + kv('System', d.peer.os) + kv('Online', d.peer.online ? 'yes' : 'no')
+      + kv('Path', d.peer.path === 'relay' ? `relayed through ${d.peer.relay || 'DERP'}` : d.peer.path) + kv('Last seen', d.peer.last_seen && new Date(d.peer.last_seen).toLocaleString());
+    if (n.kind === 'dnet') body = kv('Driver', d.network.driver) + kv('Subnets', d.network.subnets.join(', ')) + kv('Gateway', d.network.gateway)
+      + kv('Containers', String(((snap.docker && snap.docker.containers) || []).filter((c) => c.networks.some((x) => x.name === d.network.name)).length));
+    if (n.kind === 'ctr') body = kv('Image', d.container.image) + kv('State', d.container.status || d.container.state)
+      + kv('Networks', d.container.networks.map((x) => `${x.name}${x.ip ? ` ${x.ip}` : ''}`).join(', '))
+      + kv('Ports', d.container.ports.map((p) => `${p.public ? `${p.public}→` : ''}${p.private}/${p.proto}`).join(', '));
+    if (n.kind === 'more') body = d.containers.map((c) => kv(c.name, c.state)).join('');
+    panel.innerHTML = `<span class="nm-kind ${NM_KIND[n.kind][1]}">${esc(NM_KIND[n.kind][0])}</span><b class="c-title">${esc(n.label)}</b>
+      <div class="deck-kvs">${body}</div>
+      <p class="hint nm-src">Source: ${esc(n.src)}</p>
+      ${ls.length ? `<div class="nm-links"><b class="hint">Links</b>${ls.map((l) => {
+        const other = g.nodes.find((x) => x.id === (l.a === n.id ? l.b : l.a));
+        return `<div class="nm-lrow"><span class="nm-badge ${l.confirmed ? 'ok' : 'inf'}">${l.confirmed ? 'confirmed' : 'inferred'}</span>
+          <span>${esc(other ? other.label : '?')}${l.how ? ` · ${esc(l.how)}` : ''}</span><em class="hint">${esc(l.confirmed ? l.src : l.why)}</em></div>`;
+      }).join('')}</div>` : ''}`;
+  }
+
+  // tap to pick, drag to pan, pinch or wheel to zoom
+  const pts = new Map();
+  let moved = false, start = null, downOn = null;
+  const toWorld = (e) => {
+    const r = svg.getBoundingClientRect(), s = Math.min(r.width / W, r.height / H);
+    const ox = (r.width - W * s) / 2, oy = (r.height - H * s) / 2;
+    return { x: (e.clientX - r.left - ox) / s, y: (e.clientY - r.top - oy) / s, s };
+  };
+  svg.addEventListener('pointerdown', (e) => {
+    // capture retargets pointerup to the svg, so note the node now
+    if (!pts.size) downOn = (e.target.closest && e.target.closest('[data-id]')) || null;
+    svg.setPointerCapture(e.pointerId);
+    pts.set(e.pointerId, toWorld(e));
+    moved = false;
+    start = { view: { ...view }, pts: new Map(pts) };
+  });
+  svg.addEventListener('pointermove', (e) => {
+    if (!pts.has(e.pointerId)) return;
+    pts.set(e.pointerId, toWorld(e));
+    const now = [...pts.values()], was = [...start.pts.values()];
+    if (now.length === 1 && was.length >= 1) {
+      const dx = now[0].x - was[0].x, dy = now[0].y - was[0].y;
+      if (Math.hypot(dx, dy) > 6) moved = true;
+      view.x = start.view.x + dx; view.y = start.view.y + dy;
+    } else if (now.length >= 2 && was.length >= 2) {
+      const d0 = Math.hypot(was[0].x - was[1].x, was[0].y - was[1].y), d1 = Math.hypot(now[0].x - now[1].x, now[0].y - now[1].y);
+      const k = Math.max(0.4, Math.min(4, start.view.k * (d1 / Math.max(d0, 1))));
+      const m = { x: (was[0].x + was[1].x) / 2, y: (was[0].y + was[1].y) / 2 };
+      view.k = k; view.x = m.x - ((m.x - start.view.x) * k) / start.view.k; view.y = m.y - ((m.y - start.view.y) * k) / start.view.k;
+      moved = true;
+    }
+    apply();
+  });
+  const up = (e) => {
+    pts.delete(e.pointerId);
+    if (!moved && !pts.size) {
+      if (downOn) { picked = downOn.dataset.id; store.set('deckNetPick', picked); draw(); }
+    }
+    start = { view: { ...view }, pts: new Map(pts) };
+  };
+  svg.addEventListener('pointerup', up);
+  svg.addEventListener('pointercancel', up);
+  svg.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    const m = toWorld(e), k = Math.max(0.4, Math.min(4, view.k * (e.deltaY < 0 ? 1.15 : 1 / 1.15)));
+    view.x = m.x - ((m.x - view.x) * k) / view.k; view.y = m.y - ((m.y - view.y) * k) / view.k; view.k = k;
+    apply();
+  }, { passive: false });
+  svg.addEventListener('keydown', (e) => {
+    const t = e.target.closest && e.target.closest('[data-id]');
+    if (t && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); picked = t.dataset.id; draw(); }
+  });
+  sec.querySelector('[data-fit]').addEventListener('click', () => { view = { x: 0, y: 0, k: 1 }; apply(); });
+
+  let alive = true;
+  async function load() {
+    try {
+      snap = await deckCall('net.snapshot');
+      if (alive) draw();
+    } catch (e) {
+      if (alive && !snap) sec.querySelector('.nm-stage').innerHTML = `<p class="deck-p">${esc(deckErrText(e))}</p>`;
+    }
+  }
+  load();
+  const t = setInterval(() => { if (!document.hidden) load(); }, 15000);
+  return () => { alive = false; clearInterval(t); };
+}

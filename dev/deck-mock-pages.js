@@ -164,6 +164,21 @@
     svc('syncthing.service', 'user', 'Syncthing - Open Source Continuous File Synchronization', 'active', 'enabled'),
     svc('ollama.service', 'user', 'Ollama', 'inactive', 'disabled'),
   ];
+  // -------------------------------------------------------------- network
+  // dev/mock-net.json is built from the i7's captured (and scrubbed) fixtures in
+  // agent/crates/gd-mod-net/tests/fixtures, so the map shows real shapes
+  let netSnap = null;
+  M.on('net.snapshot', async () => {
+    // XMLHttpRequest, because the mock replaces fetch for the deck's own requests
+    netSnap = netSnap || await new Promise((ok, no) => {
+      const x = new XMLHttpRequest();
+      x.open('GET', '/dev/mock-net.json');
+      x.onload = () => ok(JSON.parse(x.responseText));
+      x.onerror = no;
+      x.send();
+    });
+    return Object.assign({}, netSnap, { taken_at: new Date().toISOString() });
+  });
   M.on('services.list', () => ({ units: units.map((u) => Object.assign({}, u)), buses: { system: true, user: true } }));
   const find = ({ name, bus }) => units.find((u) => u.name === name && u.bus === bus);
   const polkit = (u) => { if (u.bus === 'system' && u.name === 'docker.service') { throw { kind: 'rpc', code: -32000, data: { reason: 'polkit' }, message: "The PC doesn't let GlassDeck do that to docker.service: polkit needs an administrator's password for that, and the deck can't give one." }; } };

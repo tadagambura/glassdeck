@@ -187,3 +187,56 @@
 .sv-state.ok { color: #4ade80; }
 .sv-state.bad { color: #f87171; }
 .sv-state.warn { color: #fbbf24; }
+
+/* Cyber Networking › Network (deck-netmap.js) */
+.deck-network { display: block; }
+.nm-wrap { display: grid; grid-template-columns: minmax(0, 1fr) 250px; gap: 12px; height: calc(100vh - 150px); min-height: 420px; }
+.nm-stage { position: relative; padding: 0; overflow: hidden; background: radial-gradient(ellipse at 50% 40%, rgba(34, 197, 94, .07), transparent 65%), #0b0f12; }
+.nm-svg { width: 100%; height: 100%; touch-action: none; user-select: none; display: block; }
+.nm-link line { stroke: rgba(148, 163, 184, .45); stroke-width: 1.6; }
+.nm-link.inferred line { stroke-dasharray: 6 5; stroke: rgba(251, 191, 36, .7); }
+.nm-link.relay line { stroke: rgba(56, 189, 248, .55); stroke-dasharray: 2 4; }
+.nm-link.off line { stroke: rgba(148, 163, 184, .18); }
+.nm-lt { font-size: 12px; fill: #94a3b8; text-anchor: middle; paint-order: stroke; stroke: #0b0f12; stroke-width: 3px; }
+.nm-node { cursor: pointer; }
+.nm-hit { fill: transparent; }
+.nm-dot { stroke-width: 2; }
+.nm-name { font-size: 16px; font-weight: 600; fill: #e2e8f0; text-anchor: middle; paint-order: stroke; stroke: #0b0f12; stroke-width: 3px; }
+.nm-sub { font-size: 13px; fill: #94a3b8; text-anchor: middle; paint-order: stroke; stroke: #0b0f12; stroke-width: 3px; }
+.nm-self .nm-dot { fill: #14532d; stroke: #4ade80; }
+.nm-gw .nm-dot { fill: #3b2f0b; stroke: #fbbf24; }
+.nm-dev .nm-dot { fill: #1e293b; stroke: #94a3b8; }
+.nm-peer .nm-dot { fill: #0c2d48; stroke: #38bdf8; }
+.nm-dnet .nm-dot { fill: #1e1b4b; stroke: #818cf8; }
+.nm-ctr .nm-dot { fill: #312e81; stroke: #a5b4fc; }
+.nm-node.off .nm-dot { opacity: .35; }
+.nm-node.on .nm-dot { stroke-width: 4; filter: drop-shadow(0 0 6px currentColor); }
+.nm-node.pulse .nm-dot { animation: nm-pulse 1.2s ease-out 1; }
+@keyframes nm-pulse { 0% { stroke-width: 8; } 100% { stroke-width: 2; } }
+@media (prefers-reduced-motion: reduce) { .nm-node.pulse .nm-dot { animation: none; } }
+.nm-legend { position: absolute; left: 12px; top: 10px; display: flex; gap: 14px; align-items: center; font-size: 12px; color: #94a3b8; }
+.nm-l { display: inline-block; width: 22px; margin-right: 6px; vertical-align: middle; border-top: 2px solid #94a3b8; }
+.nm-l.dash { border-top: 2px dashed #fbbf24; }
+.nm-fit { min-height: 36px; padding: 0 12px; }
+.nm-when { position: absolute; left: 12px; bottom: 8px; margin: 0; font-size: 11px; }
+.nm-panel { overflow-y: auto; gap: 8px; }
+.nm-kind { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; font-weight: 700; }
+.nm-kind.nm-self { color: #4ade80; } .nm-kind.nm-gw { color: #fbbf24; } .nm-kind.nm-dev { color: #94a3b8; }
+.nm-kind.nm-peer { color: #38bdf8; } .nm-kind.nm-dnet, .nm-kind.nm-ctr { color: #a5b4fc; }
+.nm-src { margin: 4px 0 0; }
+.nm-links { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+.nm-lrow { display: grid; grid-template-columns: auto 1fr; gap: 2px 8px; font-size: 13px; }
+.nm-lrow em { grid-column: 2; font-style: normal; font-size: 11px; }
+.nm-badge { font-size: 10px; font-weight: 700; padding: 2px 6px; border-radius: 6px; text-transform: uppercase; align-self: start; }
+.nm-badge.ok { background: rgba(74, 222, 128, .15); color: #4ade80; }
+.nm-badge.inf { background: rgba(251, 191, 36, .15); color: #fbbf24; }
+@media (max-width: 860px) { .nm-wrap { grid-template-columns: 1fr; height: auto; } .nm-stage { height: 60vh; } }
+
+.nm-ctr .nm-name { display: none; }
+.nm-world.zoomed .nm-ctr .nm-name, .nm-ctr.on .nm-name, .nm-node.nm-ctr:hover .nm-name { display: block; }
+.nm-if { display: flex; flex-direction: column; gap: 1px; padding: 6px 0; border-bottom: 1px solid rgba(255, 255, 255, .05); font-size: 13px; }
+.nm-if code { font-size: 12px; color: #cbd5e1; word-break: break-all; }
+.nm-link.to-ctr .nm-lt { display: none; }
+.nm-world.zoomed .nm-link.to-ctr .nm-lt { display: block; }
+.nm-node:focus { outline: none; }
+.nm-node:focus-visible .nm-dot { stroke-width: 4; stroke: #fff; }
