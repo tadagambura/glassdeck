@@ -268,6 +268,21 @@ impl DisplayModule {
             }
         }
 
+        let side: layout::Side =
+            serde_json::from_value(p.get("side").cloned().unwrap_or(Value::Null)).unwrap_or_default();
+        // the real screens as they are now: GNOME builds its own default layout
+        // when the new monitor appears (losing rotations and positions), so we
+        // put these back exactly, with the new one beside the main screen
+        let keep = match layout::DisplayConfig::new(&bus).await {
+            Ok(dc) => match dc.state().await {
+                Ok(st) => Some((Arc::new(dc), layout::current_layout(&st))),
+                Err(e) => {
+                    tracing::warn!(%e, "couldn't read the monitor layout before Extra Display");
+                    None
+                }
+            },
+            Err(_) => None,
+        };
         let vm = Arc::new(
             mutter::VirtualMonitor::start(&bus)
                 .await
@@ -288,9 +303,15 @@ impl DisplayModule {
         let handler: gd_core::StreamHandler = Box::new(move |conn: StreamConn| {
             Box::pin(async move {
                 e2.connected.store(true, Ordering::SeqCst);
+                if let Some((dc, prev)) = keep.clone() {
+                    tokio::spawn(place_virtual(dc, prev, side));
+                }
                 run(conn, &vm2, kind, width, height, max_fps, &e2.stop).await;
                 e2.stop.cancel();
                 vm2.stop().await;
+                if let Some((dc, prev)) = keep {
+                    restore_layout(&dc, &prev).await;
+                }
                 displays.lock().unwrap_or_else(|e| e.into_inner()).remove(&id2);
                 tracing::info!(display = %id2, "extra display closed");
             })
@@ -367,6 +388,45 @@ fn desktop_problem(kind: &str, server: &str) -> Option<&'static str> {
         (_, "x11") => "Extra Display doesn't work on X11 desktops. It needs GNOME on Wayland.",
         _ => "Extra Display doesn't work on this desktop yet. It needs GNOME on Wayland.",
     })
+}
+
+/// Once GNOME shows the Extra Display monitor, lays the screens out again:
+/// the real ones exactly as before, the new one on `side` of the main screen.
+/// A temporary config, so GNOME's saved layouts are untouched.
+async fn place_virtual(dc: Arc<layout::DisplayConfig>, prev: Vec<layout::ApplyLogical>, side: layout::Side) {
+    for _ in 0..50 {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let Ok(st) = dc.state().await else { continue };
+        let Ok(want) = layout::with_virtual(&prev, &st, side) else { continue };
+        match dc.apply(&want, false).await {
+            Ok(()) => tracing::info!(?side, "extra display placed; other screens kept as they were"),
+            Err(e) => tracing::warn!(%e, "couldn't place the extra display"),
+        }
+        return;
+    }
+    tracing::warn!("the extra display never showed up in GNOME's layout");
+}
+
+/// After the Extra Display monitor is gone, makes sure the real screens are
+/// exactly as before it started (GNOME normally restores its saved layout;
+/// this covers the times it doesn't).
+async fn restore_layout(dc: &layout::DisplayConfig, prev: &[layout::ApplyLogical]) {
+    for _ in 0..30 {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let Ok(st) = dc.state().await else { continue };
+        if st.1.iter().any(|m| m.0.0.starts_with("Meta-")) {
+            continue; // still going away
+        }
+        if layout::same_layout(&st, prev) {
+            tracing::info!("screens are back as they were");
+        } else {
+            match dc.apply(prev, false).await {
+                Ok(()) => tracing::info!("screens restored to how they were before Extra Display"),
+                Err(e) => tracing::warn!(%e, "couldn't restore the screens"),
+            }
+        }
+        return;
+    }
 }
 
 /// Why this desktop has no monitor info, or `None` on GNOME (Wayland or X11:

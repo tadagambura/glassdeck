@@ -191,6 +191,103 @@ pub fn validate(state: &State, req: &[ReqLogical]) -> Result<Vec<ApplyLogical>, 
     Ok(out)
 }
 
+/// Where an Extra Display goes, next to the main screen. Left by default,
+/// so the pointer runs across all screens in the order they sit on the desk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Side {
+    #[default]
+    Left,
+    Right,
+    Above,
+    Below,
+}
+
+/// Size of a screen in layout units (logical mode: divided by scale; turned
+/// 90°/270°: width and height swapped).
+fn screen_size(st: &State, connector: &str, mode_id: &str, scale: f64, transform: u32) -> Option<(i32, i32)> {
+    let (_, modes, _) = st.1.iter().find(|m| m.0.0 == connector)?;
+    let m = modes.iter().find(|m| m.0 == mode_id)?;
+    let logical = st.3.get("layout-mode").and_then(|v| u32::try_from(v).ok()).unwrap_or(1) == 1;
+    let div = if logical && scale > 0.0 { scale } else { 1.0 };
+    let (w, h) = ((f64::from(m.1) / div).round() as i32, (f64::from(m.2) / div).round() as i32);
+    Some(if transform % 2 == 1 { (h, w) } else { (w, h) })
+}
+
+fn rect(st: &State, l: &ApplyLogical) -> Option<(i32, i32, i32, i32)> {
+    let (w, h) = screen_size(st, &l.5.first()?.0, &l.5.first()?.1, l.2, l.3)?;
+    Some((l.0, l.1, w, h))
+}
+
+fn overlap(a: (i32, i32, i32, i32), b: (i32, i32, i32, i32)) -> bool {
+    a.0 < b.0 + b.2 && b.0 < a.0 + a.2 && a.1 < b.1 + b.3 && b.1 < a.1 + a.3
+}
+
+/// The layout to apply once an Extra Display monitor (`Meta-*`) shows up:
+/// every real screen exactly as it was in `prev` (position, scale, rotation,
+/// main), plus the virtual one touching the main screen on `side`. If that
+/// spot is taken, it goes on the same side of the whole desk instead.
+/// Everything is shifted so the top-left is 0,0, as GNOME wants.
+pub fn with_virtual(prev: &[ApplyLogical], st: &State, side: Side) -> Result<Vec<ApplyLogical>, String> {
+    let (vconn, vmode, vscale) =
+        st.2.iter()
+            .find_map(|l| {
+                let m = l.5.iter().find(|m| is_virtual(&m.0))?;
+                Some((m.0.clone(), current_mode(st, &m.0)?, l.2))
+            })
+            .or_else(|| {
+                let m = st.1.iter().find(|m| is_virtual(&m.0.0))?;
+                Some((m.0.0.clone(), current_mode(st, &m.0.0)?, 1.0))
+            })
+            .ok_or("GNOME hasn't shown the extra display yet.")?;
+    let (vw, vh) = screen_size(st, &vconn, &vmode, vscale, 0).ok_or("The extra display has no size yet.")?;
+    let rects: Vec<(i32, i32, i32, i32)> =
+        prev.iter().map(|l| rect(st, l)).collect::<Option<_>>().ok_or("A monitor in the layout has gone.")?;
+    let main = prev.iter().position(|l| l.4).unwrap_or(0);
+    let m = *rects.get(main).ok_or("There is no screen to place it next to.")?;
+    let at = |r: (i32, i32, i32, i32)| match side {
+        Side::Left => (r.0 - vw, r.1),
+        Side::Right => (r.0 + r.2, r.1),
+        Side::Above => (r.0, r.1 - vh),
+        Side::Below => (r.0, r.1 + r.3),
+    };
+    let (mut x, mut y) = at(m);
+    if rects.iter().any(|r| overlap((x, y, vw, vh), *r)) {
+        // beside the whole desk instead, lined up with the main screen
+        let (minx, miny) = (rects.iter().map(|r| r.0).min().unwrap_or(0), rects.iter().map(|r| r.1).min().unwrap_or(0));
+        let (maxx, maxy) =
+            (rects.iter().map(|r| r.0 + r.2).max().unwrap_or(0), rects.iter().map(|r| r.1 + r.3).max().unwrap_or(0));
+        (x, y) = match side {
+            Side::Left => (minx - vw, m.1),
+            Side::Right => (maxx, m.1),
+            Side::Above => (m.0, miny - vh),
+            Side::Below => (m.0, maxy),
+        };
+    }
+    let mut out = prev.to_vec();
+    out.push((x, y, vscale, 0, false, vec![(vconn, vmode)]));
+    let dx = out.iter().map(|l| l.0).min().unwrap_or(0);
+    let dy = out.iter().map(|l| l.1).min().unwrap_or(0);
+    for l in &mut out {
+        l.0 -= dx;
+        l.1 -= dy;
+    }
+    Ok(out)
+}
+
+/// Whether the real screens are laid out as in `want` (order doesn't matter).
+pub fn same_layout(st: &State, want: &[ApplyLogical]) -> bool {
+    let mut a = current_layout(st);
+    let mut b = want.to_vec();
+    let key = |l: &ApplyLogical| l.5.first().map(|m| m.0.clone()).unwrap_or_default();
+    a.sort_by_key(key);
+    b.sort_by_key(key);
+    a.len() == b.len()
+        && a.iter().zip(&b).all(|(x, y)| {
+            x.0 == y.0 && x.1 == y.1 && (x.2 - y.2).abs() < 0.001 && x.3 == y.3 && x.4 == y.4 && x.5 == y.5
+        })
+}
+
 pub struct DisplayConfig {
     proxy: Proxy<'static>,
 }
@@ -269,6 +366,75 @@ mod tests {
             ],
             [("layout-mode".to_string(), OwnedValue::from(1u32))].into_iter().collect(),
         )
+    }
+
+    /// What GNOME shows right after the Extra Display appears: its own default
+    /// layout, with the RTK turned back to landscape (the bug Tada saw).
+    fn scrambled() -> State {
+        let mut st = i7();
+        st.2 = vec![
+            (0, 0, 1.0, 0, true, vec![id("DP-1")], Props::new()),
+            (1920, 0, 1.0, 0, false, vec![id("HDMI-1")], Props::new()),
+            (3840, 0, 1.0, 0, false, vec![id("Meta-0")], Props::new()),
+        ];
+        st
+    }
+
+    /// Tada's real desk: DP-1 main at 0,394; HDMI-1 portrait (transform 1) to its right.
+    fn desk() -> Vec<ApplyLogical> {
+        vec![
+            (1920, 0, 1.0, 1, false, vec![("HDMI-1".into(), "1920x1080@60.000".into())]),
+            (0, 394, 1.0, 0, true, vec![("DP-1".into(), "1920x1080@60.000".into())]),
+        ]
+    }
+
+    #[test]
+    fn extra_display_keeps_every_screen_exactly_and_goes_left_of_main() {
+        let out = with_virtual(&desk(), &scrambled(), Side::Left).unwrap();
+        // shifted right by 1920 so the new screen starts at x 0
+        assert_eq!(
+            out[0],
+            (3840, 0, 1.0, 1, false, vec![("HDMI-1".into(), "1920x1080@60.000".into())]),
+            "portrait kept"
+        );
+        assert_eq!(out[1], (1920, 394, 1.0, 0, true, vec![("DP-1".into(), "1920x1080@60.000".into())]), "main kept");
+        assert_eq!(out[2], (0, 394, 1.0, 0, false, vec![("Meta-0".into(), "1920x1080@60.000".into())]));
+        // touching the main screen, overlapping nothing
+        let st = scrambled();
+        let r: Vec<_> = out.iter().map(|l| rect(&st, l).unwrap()).collect();
+        assert_eq!(r[2].0 + r[2].2, r[1].0);
+        assert!(!overlap(r[2], r[0]) && !overlap(r[2], r[1]) && !overlap(r[0], r[1]));
+    }
+
+    #[test]
+    fn other_sides_never_overlap() {
+        let st = scrambled();
+        for side in [Side::Right, Side::Above, Side::Below] {
+            let out = with_virtual(&desk(), &st, side).unwrap();
+            let r: Vec<_> = out.iter().map(|l| rect(&st, l).unwrap()).collect();
+            for i in 0..r.len() {
+                for j in i + 1..r.len() {
+                    assert!(!overlap(r[i], r[j]), "{side:?}: {:?} {:?}", r[i], r[j]);
+                }
+            }
+            assert_eq!(out.iter().map(|l| l.0).min(), Some(0));
+            assert_eq!(out.iter().map(|l| l.1).min(), Some(0));
+            assert_eq!(out[0].3, 1, "{side:?}: portrait kept");
+        }
+        // right of DP-1 is where the RTK is: it goes right of the whole desk
+        let out = with_virtual(&desk(), &st, Side::Right).unwrap();
+        assert_eq!(out[2].0, 1920 + 1080);
+    }
+
+    #[test]
+    fn restoring_is_checked_exactly() {
+        assert!(!same_layout(&scrambled(), &desk()), "landscape RTK is not Tada's layout");
+        let mut back = i7();
+        back.2 = vec![
+            (0, 394, 1.0, 0, true, vec![id("DP-1")], Props::new()),
+            (1920, 0, 1.0, 1, false, vec![id("HDMI-1")], Props::new()),
+        ];
+        assert!(same_layout(&back, &desk()));
     }
 
     #[test]
