@@ -1,7 +1,7 @@
 /* Hub history charts (docs/CYBER.md step 6c): CPU and memory over the last
    day for the PC in use, from hub.history on the PC that is the hub. A gap in
-   the data stays a gap in the line; nothing is filled in. Shown in the Hosts
-   tab only when the PC offers hub.history. */
+   the data stays a gap in the line; nothing is filled in. Shown on Home › Health
+   page only when the PC offers hub.history. */
 'use strict';
 
 const HIST_METRICS = [['cpu.util_pct', 'Processor'], ['memory.used_pct', 'Memory']];
