@@ -194,3 +194,50 @@ async fn live_list() {
     eprintln!("{} apps, {} running", apps.len(), apps.iter().filter(|a| a["running"] == true).count());
     assert!(!apps.is_empty());
 }
+
+#[derive(Default)]
+struct FakePlacer {
+    asked: Mutex<Vec<(String, String)>>,
+}
+
+#[async_trait]
+impl gd_mod_apps::Placer for FakePlacer {
+    async fn ready(&self) -> bool {
+        true
+    }
+    async fn place_next(&self, app: &str, conn: &str) -> Result<bool, String> {
+        self.asked.lock().unwrap().push((app.into(), conn.into()));
+        Ok(conn == "HDMI-1")
+    }
+}
+
+#[tokio::test]
+async fn launch_on_a_chosen_screen_arms_the_placer_first() {
+    let f = Arc::new(Fake::default());
+    let p = Arc::new(FakePlacer::default());
+    let m = module(f.clone()).with_placer(p.clone());
+    let caps = m.probe(&host()).await;
+    assert!(caps.iter().any(|c| c.id == "apps.place" && c.status == CapStatus::Available));
+    let params = json!({"id": "org.gnome.Nautilus.desktop", "monitor": "HDMI-1"});
+    store().check(&schema_id("LaunchParams"), &params).unwrap();
+    m.call(&ctx(), "launch", params).await.unwrap();
+    assert_eq!(p.asked.lock().unwrap()[0], ("org.gnome.Nautilus.desktop".into(), "HDMI-1".into()));
+    assert_eq!(f.launched.lock().unwrap().len(), 1);
+    // a screen that isn't there: nothing opens
+    let e = m.call(&ctx(), "launch", json!({"id": "org.gnome.Nautilus.desktop", "monitor": "DP-9"})).await.unwrap_err();
+    assert_eq!(e.code, error::INVALID_PARAMS);
+    assert_eq!(f.launched.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn without_the_extension_placing_is_unsupported_but_plain_launch_works() {
+    let f = Arc::new(Fake::default());
+    let m = module(f.clone());
+    let caps = m.probe(&host()).await;
+    assert!(caps.iter().any(|c| c.id == "apps.place" && c.status == CapStatus::Unsupported));
+    let e =
+        m.call(&ctx(), "launch", json!({"id": "org.gnome.Nautilus.desktop", "monitor": "HDMI-1"})).await.unwrap_err();
+    assert_eq!(e.code, error::UNSUPPORTED);
+    m.call(&ctx(), "launch", json!({"id": "org.gnome.Nautilus.desktop"})).await.unwrap();
+    assert_eq!(f.launched.lock().unwrap().len(), 1);
+}

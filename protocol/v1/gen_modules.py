@@ -225,7 +225,7 @@ apps = module("apps", "apps: installed applications (scope apps.launch, Benign)"
     "App": obj({"id": APP, "name": NAME, "comment": nul(STR), "categories": arr(STR), "running": BOOL}),
     "ListParams": EMPTY,
     "ListResult": obj({"apps": arr(ref("App"))}),
-    "LaunchParams": obj({"id": APP}),
+    "LaunchParams": obj({"id": APP, "monitor": {"type": "string", "pattern": "^[A-Za-z0-9._-]{1,64}$", "description": "Open it on this screen (a connector from display.monitors, such as HDMI-1). Needs apps.place."}}, ["id"]),
     "IconTokenParams": obj({"id": APP, "size": {"type": "integer", "minimum": 16, "maximum": 512, "default": 128}}, required=["id"]),
     "IconTokenResult": TOKEN,
     "Ok": OK,
