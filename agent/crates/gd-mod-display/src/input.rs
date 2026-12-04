@@ -1,0 +1,165 @@
+//! The deck's input messages (docs/DISPLAY.md §2) → Mutter RemoteDesktop.
+
+use std::collections::HashMap;
+
+use serde::Deserialize;
+
+use crate::mutter::VirtualMonitor;
+
+/// evdev button codes for the web's `buttons` bits: left, right, middle, back, forward.
+const BUTTONS: [(u32, i32); 5] = [(1, 0x110), (2, 0x111), (4, 0x112), (8, 0x113), (16, 0x114)];
+const MAX_TOUCHES: usize = 10;
+
+#[derive(Debug, Deserialize, PartialEq)]
+#[serde(tag = "t", rename_all = "snake_case")]
+pub enum Event {
+    Pointer {
+        x: f64,
+        y: f64,
+        #[serde(default)]
+        buttons: u32,
+    },
+    Wheel {
+        #[serde(default)]
+        dx: f64,
+        #[serde(default)]
+        dy: f64,
+    },
+    Touch {
+        id: i64,
+        phase: Phase,
+        x: f64,
+        y: f64,
+    },
+    Key {
+        code: u32,
+        down: bool,
+    },
+    Keyframe,
+    Stats {},
+}
+
+#[derive(Debug, Deserialize, PartialEq, Clone, Copy)]
+#[serde(rename_all = "snake_case")]
+pub enum Phase {
+    Down,
+    Move,
+    Up,
+    Cancel,
+}
+
+pub struct Input {
+    width: f64,
+    height: f64,
+    buttons: u32,
+    touches: HashMap<i64, u32>,
+}
+
+fn unit(v: f64) -> f64 {
+    if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 }
+}
+
+impl Input {
+    pub fn new(width: u32, height: u32) -> Self {
+        Self { width: f64::from(width), height: f64::from(height), buttons: 0, touches: HashMap::new() }
+    }
+
+    fn px(&self, x: f64, y: f64) -> (f64, f64) {
+        (unit(x) * (self.width - 1.0), unit(y) * (self.height - 1.0))
+    }
+
+    /// A free touch slot for `id`, or the one it already has.
+    fn slot(&mut self, id: i64) -> Option<u32> {
+        if let Some(&s) = self.touches.get(&id) {
+            return Some(s);
+        }
+        if self.touches.len() >= MAX_TOUCHES {
+            return None;
+        }
+        let s = (0..MAX_TOUCHES as u32).find(|s| !self.touches.values().any(|v| v == s))?;
+        self.touches.insert(id, s);
+        Some(s)
+    }
+
+    pub async fn handle(&mut self, vm: &VirtualMonitor, text: &str) {
+        let Ok(ev) = serde_json::from_str::<Event>(text) else { return };
+        match ev {
+            Event::Pointer { x, y, buttons } => {
+                let (px, py) = self.px(x, y);
+                vm.pointer(px, py).await;
+                let changed = buttons ^ self.buttons;
+                for (bit, code) in BUTTONS {
+                    if changed & bit != 0 {
+                        vm.button(code, buttons & bit != 0).await;
+                    }
+                }
+                self.buttons = buttons;
+            }
+            Event::Wheel { dx, dy } if dx.is_finite() && dy.is_finite() => {
+                vm.axis(dx.clamp(-2000.0, 2000.0), dy.clamp(-2000.0, 2000.0)).await;
+            }
+            Event::Touch { id, phase, x, y } => {
+                let (px, py) = self.px(x, y);
+                match phase {
+                    Phase::Down => {
+                        if let Some(s) = self.slot(id) {
+                            vm.touch_down(s, px, py).await;
+                        }
+                    }
+                    Phase::Move => {
+                        if let Some(&s) = self.touches.get(&id) {
+                            vm.touch_motion(s, px, py).await;
+                        }
+                    }
+                    Phase::Up | Phase::Cancel => {
+                        if let Some(s) = self.touches.remove(&id) {
+                            vm.touch_up(s).await;
+                        }
+                    }
+                }
+            }
+            Event::Key { code, down } if code < 768 => vm.key(code, down).await,
+            // key frames come every 2 s and after any drop
+            _ => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    #[test]
+    fn parses_the_wire_format() {
+        let p = |s: &str| serde_json::from_str::<Event>(s).unwrap();
+        assert_eq!(
+            p(r#"{"t":"pointer","x":0.5,"y":0.25,"buttons":1}"#),
+            Event::Pointer { x: 0.5, y: 0.25, buttons: 1 }
+        );
+        assert_eq!(
+            p(r#"{"t":"touch","id":3,"phase":"down","x":0,"y":1}"#),
+            Event::Touch { id: 3, phase: Phase::Down, x: 0.0, y: 1.0 }
+        );
+        assert_eq!(p(r#"{"t":"key","code":30,"down":true}"#), Event::Key { code: 30, down: true });
+        assert_eq!(p(r#"{"t":"keyframe"}"#), Event::Keyframe);
+        assert_eq!(p(r#"{"t":"stats","decoded":5,"dropped":0,"rtt_ms":12}"#), Event::Stats {});
+        assert!(serde_json::from_str::<Event>(r#"{"t":"exec","cmd":"rm"}"#).is_err());
+    }
+
+    #[test]
+    fn coordinates_and_slots() {
+        let mut i = Input::new(1920, 1080);
+        assert_eq!(i.px(1.5, -1.0), (1919.0, 0.0));
+        assert_eq!(i.px(f64::NAN, 0.5), (0.0, 539.5));
+        assert_eq!(i.slot(100), Some(0));
+        assert_eq!(i.slot(200), Some(1));
+        assert_eq!(i.slot(100), Some(0));
+        i.touches.remove(&100);
+        assert_eq!(i.slot(300), Some(0));
+        for n in 0..20 {
+            i.slot(1000 + n);
+        }
+        assert_eq!(i.touches.len(), MAX_TOUCHES);
+    }
+}

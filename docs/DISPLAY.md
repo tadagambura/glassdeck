@@ -73,7 +73,13 @@ Encoder settings: low-latency preset, no B-frames, CBR with a cap starting at 8 
 
 The deck (Tauri WebView2 on the EliteBook) decodes with **WebCodecs `VideoDecoder`** (hardware H.264 on Windows) and draws to a full-screen canvas. Touch, pen and mouse events are normalised to 0..1 and sent as `pointer`/`touch`. A "Disconnect display" control stays reachable (hold Esc for 2 s, like the kiosk). If decoding fails, the deck asks for a `keyframe` and reconfigures. After 3 failures it stops and says why.
 
-## 5. Steps
+## 5. Status (v1, 2026-12-03)
+
+Measured on the i7 end to end (`glassdeck` agent → CLI deck): `display.start 1920x1200` creates a real monitor. The deck gets `0x01 {codec: "avc1.640033"}` (read from the real SPS) and a decodable High@5.1 key frame. Stopping or hanging up removes the monitor and its processes.
+
+**Known limitation:** Mutter sends a frame only when the monitor's *content* changes. Pointer motion alone produces no frame, whether the cursor is embedded or sent as metadata (measured: 90 pointer moves gave 1 frame). GStreamer's `pipewiresrc` drops the cursor-metadata-only buffers. So in v1 the deck sees windows and their changes, but not the PC's pointer moving over a still screen. Planned fix: read PipeWire natively (no gst process), forward `SPA_META_Cursor` as `0x04 cursor` messages, and encode only on real damage.
+
+## 6. Steps
 
 1. gd-net: `/v1/stream/<token>` routing (reuse the blob token table with a `Stream` kind) and a `StreamSink` handed to the module.
 2. `gd-mod-display`: Mutter ScreenCast and RemoteDesktop over zbus, the PipeWire → encoder pipeline (option 2 first, option 1 when present), probe, methods.

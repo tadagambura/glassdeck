@@ -1,0 +1,344 @@
+//! GlassDeck `display` module: Extra Display (docs/DISPLAY.md).
+//!
+//! `display.start` creates a GNOME virtual monitor (Mutter RecordVirtual, no
+//! dialog) and returns a stream path. When the deck opens it, the monitor's
+//! frames are encoded to H.264 and sent as binary messages; the deck's input
+//! comes back as JSON and is injected through Mutter RemoteDesktop.
+
+pub mod encoder;
+pub mod h264;
+pub mod input;
+pub mod mutter;
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use gd_core::{
+    CallCtx, CapStatus, Capability, Host, MethodSpec, Module, ReleaseReason, Risk, RpcError, StreamConn, async_trait,
+};
+use serde_json::{Value, json};
+use tokio::io::AsyncReadExt;
+use tokio_util::sync::CancellationToken;
+
+pub const SCHEMAS: &str = include_str!("../../../../protocol/v1/display.schema.json");
+
+pub fn schema_id(name: &str) -> String {
+    format!("urn:glassdeck:v1:display:{name}")
+}
+
+pub const CAPABILITY: &str = "display.virtual";
+pub const SCOPE: &str = "display.extend";
+/// Virtual displays at once on one PC.
+pub const MAX_DISPLAYS: usize = 2;
+
+static METHODS: &[MethodSpec] = &[
+    MethodSpec {
+        name: "start",
+        scope: SCOPE,
+        risk: Risk::Consequential,
+        params_schema: "urn:glassdeck:v1:display:StartParams",
+        result_schema: "urn:glassdeck:v1:display:StartResult",
+    },
+    MethodSpec {
+        name: "stop",
+        scope: SCOPE,
+        risk: Risk::Benign,
+        params_schema: "urn:glassdeck:v1:display:StopParams",
+        result_schema: "urn:glassdeck:v1:display:Empty",
+    },
+    MethodSpec {
+        name: "list",
+        scope: SCOPE,
+        risk: Risk::Read,
+        params_schema: "urn:glassdeck:v1:display:ListParams",
+        result_schema: "urn:glassdeck:v1:display:ListResult",
+    },
+];
+
+/// Message types, host → deck (docs/DISPLAY.md §2).
+pub mod msg {
+    pub const CONFIG: u8 = 0x01;
+    pub const KEY: u8 = 0x02;
+    pub const DELTA: u8 = 0x03;
+    pub const BYE: u8 = 0x05;
+}
+
+struct Entry {
+    device: String,
+    width: u32,
+    height: u32,
+    since: String,
+    connected: AtomicBool,
+    stop: CancellationToken,
+}
+
+#[derive(Default)]
+struct State {
+    bus: Option<zbus::Connection>,
+    encoder: Option<Result<encoder::Kind, String>>,
+    problem: Option<String>,
+}
+
+#[derive(Default)]
+pub struct DisplayModule {
+    state: Mutex<State>,
+    displays: Arc<Mutex<HashMap<String, Arc<Entry>>>>,
+}
+
+pub fn module() -> Arc<dyn Module> {
+    Arc::new(DisplayModule::default())
+}
+
+fn frame(kind: u8, ts_us: u64, payload: &[u8]) -> Vec<u8> {
+    let mut v = Vec::with_capacity(9 + payload.len());
+    v.push(kind);
+    v.extend_from_slice(&ts_us.to_be_bytes());
+    v.extend_from_slice(payload);
+    v
+}
+
+fn json_msg(kind: u8, v: &Value) -> Vec<u8> {
+    let mut out = vec![kind];
+    out.extend_from_slice(v.to_string().as_bytes());
+    out
+}
+
+impl DisplayModule {
+    fn ready(&self) -> Result<(zbus::Connection, encoder::Kind), RpcError> {
+        let s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(p) = &s.problem {
+            return Err(RpcError::unsupported(CAPABILITY, p.clone()));
+        }
+        let bus =
+            s.bus.clone().ok_or_else(|| RpcError::unsupported(CAPABILITY, "Extra Display needs a desktop session."))?;
+        match &s.encoder {
+            Some(Ok(k)) => Ok((bus, *k)),
+            Some(Err(why)) => Err(RpcError::unsupported(CAPABILITY, why.clone())),
+            None => Err(RpcError::unsupported(CAPABILITY, "Extra Display isn't set up yet.")),
+        }
+    }
+
+    async fn start(&self, ctx: &CallCtx, p: &Value) -> Result<Value, RpcError> {
+        let (bus, kind) = self.ready()?;
+        let blobs = ctx.blobs.clone().ok_or_else(|| RpcError::unsupported(CAPABILITY, "No stream transport."))?;
+        if let Some(codecs) = p.get("codecs").and_then(Value::as_array)
+            && !codecs.iter().filter_map(Value::as_str).any(|c| c.starts_with("avc1"))
+        {
+            return Err(RpcError::unsupported(CAPABILITY, "This PC can only send H.264 video for now."));
+        }
+        // even sizes for 4:2:0, widths a multiple of 8 for tight rows
+        let width = (p["width"].as_u64().unwrap_or(1920) as u32) & !7;
+        let height = (p["height"].as_u64().unwrap_or(1080) as u32) & !1;
+        let max_fps = p.get("max_fps").and_then(Value::as_u64).unwrap_or(60) as u32;
+        let device = ctx.device.0.clone();
+
+        // one per deck (a new start replaces it), MAX_DISPLAYS per PC
+        {
+            let d = self.displays.lock().unwrap_or_else(|e| e.into_inner());
+            for e in d.values().filter(|e| e.device == device) {
+                e.stop.cancel();
+            }
+            if d.values().filter(|e| e.device != device).count() >= MAX_DISPLAYS {
+                return Err(RpcError::backend("This PC already has two extra displays."));
+            }
+        }
+
+        let vm = Arc::new(
+            mutter::VirtualMonitor::start(&bus)
+                .await
+                .map_err(|e| RpcError::backend(format!("GNOME didn't create the display: {e}")))?,
+        );
+        let id = hex::encode(rand::random::<[u8; 6]>());
+        let entry = Arc::new(Entry {
+            device: device.clone(),
+            width,
+            height,
+            since: gd_core::audit::now_rfc3339(),
+            connected: AtomicBool::new(false),
+            stop: CancellationToken::new(),
+        });
+        self.displays.lock().unwrap_or_else(|e| e.into_inner()).insert(id.clone(), entry.clone());
+
+        let (e2, vm2, displays, id2) = (entry.clone(), vm.clone(), self.displays.clone(), id.clone());
+        let handler: gd_core::StreamHandler = Box::new(move |conn: StreamConn| {
+            Box::pin(async move {
+                e2.connected.store(true, Ordering::SeqCst);
+                run(conn, &vm2, kind, width, height, max_fps, &e2.stop).await;
+                e2.stop.cancel();
+                vm2.stop().await;
+                displays.lock().unwrap_or_else(|e| e.into_inner()).remove(&id2);
+                tracing::info!(display = %id2, "extra display closed");
+            })
+        });
+        let token = match blobs.stream(&ctx.device, handler) {
+            Ok(t) => t,
+            Err(e) => {
+                vm.stop().await;
+                self.displays.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
+                return Err(e);
+            }
+        };
+
+        // if the deck never connects, or stop comes first, take the monitor away
+        let (e3, vm3, displays, id3) = (entry.clone(), vm.clone(), self.displays.clone(), id.clone());
+        let ttl = Duration::from_secs(u64::from(token.expires_s) + 5);
+        tokio::spawn(async move {
+            tokio::select! {
+                _ = e3.stop.cancelled() => {}
+                _ = tokio::time::sleep(ttl) => {}
+            }
+            if !e3.connected.load(Ordering::SeqCst) {
+                e3.stop.cancel();
+                vm3.stop().await;
+                displays.lock().unwrap_or_else(|e| e.into_inner()).remove(&id3);
+            }
+        });
+
+        tracing::info!(display = %id, %width, %height, device = %device, "extra display created");
+        Ok(json!({ "id": id, "stream": token, "width": width, "height": height, "codec": "avc1" }))
+    }
+}
+
+/// Streams one display until the deck hangs up, the display is stopped or the encoder dies.
+async fn run(
+    mut conn: StreamConn,
+    vm: &mutter::VirtualMonitor,
+    kind: encoder::Kind,
+    width: u32,
+    height: u32,
+    max_fps: u32,
+    stop: &CancellationToken,
+) {
+    let bye = |reason: &str| json_msg(msg::BYE, &json!({ "reason": reason }));
+    let mut enc = match encoder::Encoder::spawn(kind, vm.node, width, height, max_fps) {
+        Ok(e) => e,
+        Err(e) => {
+            let _ = conn.out.send(bye(&format!("The PC couldn't start the video encoder: {e}"))).await;
+            return;
+        }
+    };
+    let t0 = Instant::now();
+    let mut split = h264::AuSplitter::default();
+    let mut input = input::Input::new(width, height);
+    let mut configured: Option<String> = None;
+    let mut need_key = true;
+    let mut buf = vec![0u8; 256 * 1024];
+    let reason = loop {
+        let mut aus = Vec::new();
+        tokio::select! {
+            _ = stop.cancelled() => break Some("The extra display was turned off on the PC."),
+            _ = conn.closed.cancelled() => break None,
+            m = conn.input.recv() => match m {
+                Some(text) => input.handle(vm, &text).await,
+                None => break None,
+            },
+            r = enc.out.read(&mut buf) => match r {
+                Ok(0) | Err(_) => break Some("The video encoder stopped."),
+                Ok(n) => aus = split.push(&buf[..n]),
+            },
+            // the encoder went quiet: what's pending is a whole frame
+            _ = tokio::time::sleep(Duration::from_millis(3)), if split.pending() > 0 => aus.extend(split.flush()),
+        }
+        for au in aus {
+            let key = h264::is_key(&au);
+            if key {
+                if let Some(codec) = h264::codec_string(&au).filter(|c| configured.as_ref() != Some(c)) {
+                    let cfg = json!({ "codec": codec, "width": width, "height": height });
+                    if conn.out.send(json_msg(msg::CONFIG, &cfg)).await.is_err() {
+                        return;
+                    }
+                    configured = Some(codec);
+                }
+                need_key = false;
+            } else if need_key || configured.is_none() {
+                continue;
+            }
+            let m = frame(if key { msg::KEY } else { msg::DELTA }, t0.elapsed().as_micros() as u64, &au);
+            match conn.out.try_send(m) {
+                Ok(()) => {}
+                // the deck is behind: drop frames until the next key frame
+                Err(tokio::sync::mpsc::error::TrySendError::Full(_)) => need_key = true,
+                Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) => return,
+            }
+        }
+    };
+    if let Some(r) = reason {
+        let _ = tokio::time::timeout(Duration::from_secs(1), conn.out.send(bye(r))).await;
+    }
+}
+
+#[async_trait]
+impl Module for DisplayModule {
+    fn id(&self) -> &'static str {
+        "display"
+    }
+
+    async fn probe(&self, host: &Host) -> Vec<Capability> {
+        let cap = Capability::available(CAPABILITY, 1, &["start", "stop", "list"]);
+        let bus = host.session_bus.clone();
+        let problem = if host.facts.desktop.kind != "gnome" || host.facts.desktop.server != "wayland" {
+            Some("Extra Display needs GNOME on Wayland.".to_string())
+        } else {
+            match &bus {
+                None => Some("Extra Display needs a desktop session.".to_string()),
+                Some(b) => mutter::available(b).await.err(),
+            }
+        };
+        let enc = if problem.is_none() { Some(encoder::detect().await) } else { None };
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        s.bus = bus;
+        s.problem = problem.clone();
+        s.encoder = enc.clone();
+        drop(s);
+        vec![match (problem, enc) {
+            (Some(p), _) => cap.with_status(CapStatus::Unsupported, p),
+            (None, Some(Err(why))) => cap.with_status(CapStatus::Unsupported, why),
+            (None, Some(Ok(k))) if !k.hardware() => {
+                cap.with_status(CapStatus::Degraded, "No hardware video encoder: Extra Display uses the CPU.")
+            }
+            _ => cap,
+        }]
+    }
+
+    fn methods(&self) -> &'static [MethodSpec] {
+        METHODS
+    }
+
+    async fn call(&self, ctx: &CallCtx, method: &str, params: Value) -> Result<Value, RpcError> {
+        match method {
+            "start" => self.start(ctx, &params).await,
+            "stop" => {
+                let id = params["id"].as_str().unwrap_or_default();
+                let d = self.displays.lock().unwrap_or_else(|e| e.into_inner());
+                match d.get(id).filter(|e| e.device == ctx.device.0) {
+                    Some(e) => {
+                        e.stop.cancel();
+                        Ok(json!({}))
+                    }
+                    None => Err(RpcError::not_found("No such display.")),
+                }
+            }
+            "list" => {
+                let d = self.displays.lock().unwrap_or_else(|e| e.into_inner());
+                let list: Vec<Value> = d
+                    .iter()
+                    .filter(|(_, e)| e.device == ctx.device.0)
+                    .map(|(id, e)| {
+                        json!({ "id": id, "width": e.width, "height": e.height, "since": e.since,
+                                "connected": e.connected.load(Ordering::SeqCst) })
+                    })
+                    .collect();
+                Ok(json!({ "displays": list }))
+            }
+            _ => Err(RpcError::method_not_found()),
+        }
+    }
+
+    async fn release(&self, _reason: ReleaseReason) {
+        for e in self.displays.lock().unwrap_or_else(|e| e.into_inner()).values() {
+            e.stop.cancel();
+        }
+    }
+}

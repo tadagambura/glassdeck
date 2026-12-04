@@ -1,13 +1,14 @@
 //! GlassDeck `system` module: host facts and live telemetry on Linux, read from
-//! procfs, sysfs (hwmon), `df` and `nvidia-smi -q -x`.
+//! procfs, sysfs (hwmon), `df`, and NVML (or `nvidia-smi -q -x` without it).
 //!
 //! Schemas: `protocol/v1/system.schema.json` (written by `protocol/v1/gen_modules.py`).
 
+mod nvml;
 pub mod parse;
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use futures::stream::{BoxStream, StreamExt};
@@ -51,7 +52,10 @@ pub struct Sources {
     pub root: PathBuf,
     /// `df` and its arguments. `None` leaves disk sizes null.
     pub df: Option<Vec<String>>,
-    /// `nvidia-smi` and its arguments. `None` means no NVIDIA GPU is reported.
+    /// Read NVIDIA GPUs through NVML first. Tests turn it off to stay hermetic.
+    pub nvml: bool,
+    /// `nvidia-smi` and its arguments, when NVML isn't there. `None` with no
+    /// NVML means no NVIDIA GPU is reported.
     pub nvidia_smi: Option<Vec<String>>,
 }
 
@@ -75,6 +79,7 @@ impl Default for Sources {
                 "-x",
                 "efivarfs",
             ]),
+            nvml: true,
             nvidia_smi: args(&["nvidia-smi", "-q", "-x"]),
         }
     }
@@ -92,13 +97,15 @@ struct Sample {
 
 pub struct SystemModule {
     src: Sources,
+    /// NVML, loaded at the first GPU read; None when it isn't there.
+    nvml: tokio::sync::OnceCell<Option<Arc<nvml::NvmlGpus>>>,
     /// Desktop facts from the last probe, for `info`.
     desktop: Mutex<Option<Value>>,
 }
 
 impl SystemModule {
     pub fn new(src: Sources) -> Self {
-        Self { src, desktop: Mutex::new(None) }
+        Self { src, nvml: tokio::sync::OnceCell::new(), desktop: Mutex::new(None) }
     }
 
     fn path(&self, rel: &str) -> PathBuf {
@@ -136,6 +143,21 @@ impl SystemModule {
     }
 
     async fn gpus(&self) -> Vec<parse::Gpu> {
+        if self.src.nvml {
+            let lib = self
+                .nvml
+                .get_or_init(|| async {
+                    tokio::task::spawn_blocking(|| nvml::NvmlGpus::init().map(Arc::new)).await.ok().flatten()
+                })
+                .await
+                .clone();
+            if let Some(lib) = lib {
+                let gpus = tokio::task::spawn_blocking(move || lib.read()).await.unwrap_or_default();
+                if !gpus.is_empty() {
+                    return gpus;
+                }
+            }
+        }
         Self::run(&self.src.nvidia_smi).await.map(|x| parse::nvidia(&x)).unwrap_or_default()
     }
 
@@ -309,8 +331,10 @@ impl Module for SystemModule {
             Capability::available("system.sensors", 1, &[])
         });
         out.push(if self.gpus().await.is_empty() {
-            Capability::available("system.gpu", 1, &[])
-                .with_status(CapStatus::Degraded, "No NVIDIA GPU answered nvidia-smi; GPU readings are left out.")
+            Capability::available("system.gpu", 1, &[]).with_status(
+                CapStatus::Degraded,
+                "No NVIDIA GPU answered (NVML or nvidia-smi); GPU readings are left out.",
+            )
         } else {
             Capability::available("system.gpu", 1, &[])
         });
