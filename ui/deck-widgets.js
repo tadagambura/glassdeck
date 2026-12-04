@@ -1,7 +1,8 @@
 /* Dashboards: pages of widgets the person arranges themselves (ROADMAP
    Phase 5). Widgets sit on a 6-column grid; each can be added, removed,
    moved and resized. Several dashboards can be saved. They're kept on this
-   deck for now (store 'deckBoards'); syncing them through the hub comes later.
+   deck (store 'deckBoards'), and are shared through the hub when the PC offers
+   hub.boards (ui/deck-boards-sync.js, docs/HUB.md §3).
 
    Other files add widget kinds with:
 
@@ -205,7 +206,20 @@ if (typeof deckPage === 'function') {
 /* ---- the page ------------------------------------------------------------ */
 
 function deckRenderBoards(sec) {
-  const model = new DeckBoards(store.get('deckBoards', null), (s) => store.set('deckBoards', s));
+  // the hub's copy, when this PC runs one; otherwise dashboards stay on this deck
+  const hubCap = typeof deckCap === 'function' && deckCap('hub.boards');
+  const sync = hubCap && hubCap.status !== 'unsupported' && typeof BoardSync === 'function'
+    ? new BoardSync(deckCall, store.get('deckBoardsSync', null), (st) => store.set('deckBoardsSync', st)) : null;
+  const applyRemote = (boards) => {
+    const fresh = new DeckBoards({ boards, current: model.current }, () => {});
+    model.boards = fresh.boards; model.current = fresh.current; model.seq = Math.max(model.seq, fresh.seq);
+    store.set('deckBoards', model.toJSON());
+    if (!editing) draw();
+  };
+  const model = new DeckBoards(store.get('deckBoards', null), (s) => {
+    store.set('deckBoards', s);
+    if (sync) sync.schedule(s.boards, applyRemote);
+  });
   let editing = false, picked = null, stops = [];
   const usable = (def) => !def.cap || (deckCap(def.cap) && deckCap(def.cap).status !== 'unsupported');
   const stopAll = () => { stops.forEach((f) => { try { f(); } catch (e) { console.error(e); } }); stops = []; };
@@ -314,5 +328,6 @@ function deckRenderBoards(sec) {
   });
 
   draw();
+  if (sync) sync.pull(model.boards).then((b) => { if (b) applyRemote(b); }).catch(() => { /* hub away: this deck's copy stands */ });
   return stopAll;
 }
