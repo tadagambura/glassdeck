@@ -405,7 +405,7 @@ function deckNotYet(title, text) {
   return (sec) => { sec.innerHTML = `<div class="card deck-card deck-wide"><b class="c-title">${esc(title)}</b><p class="deck-p">${esc(text)}</p><span class="hint">Not built yet.</span></div>`; return null; };
 }
 deckPage({ id: 'mynet', label: 'My Network', parent: 'cyber', cap: null, order: 0, render: deckNotYet('My Network', 'Your own devices show here.') });
-deckPage({ id: 'network', label: 'My Network Map', parent: 'cyber', cap: null, order: 10, render: deckNotYet('My Network Map', 'The router, Wi-Fi and everything on the home network show here when this PC shares its network view.') });
+deckPage({ id: 'network', label: 'My Building Network', parent: 'cyber', cap: null, order: 10, render: deckNotYet('My Building Network', 'The router, Wi-Fi and everything on the home network show here when this PC shares its network view.') });
 
 deckPage({ id: 'overview', label: 'Overview', parent: 'home', cap: null, order: 0, render: deckRenderHome });
 

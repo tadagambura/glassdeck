@@ -12,7 +12,7 @@ const NM_MAX_CTR = 8; // containers drawn per Docker network; the rest are one "
 
 /** Turns a net.snapshot into { nodes, links }. A node is { id, kind, label,
     sub, group, src, data }; a link is { a, b, how, src, confirmed, why }. */
-function netGraph(snap, hostName = 'This PC') {
+function netGraph(snap, hostName = 'This PC', view = 'building', paired = []) {
   const nodes = [], links = [];
   const add = (n) => { nodes.push(n); return n.id; };
   // kind: route (IP routing), lan (same layer-2 network, physical path unknown),
@@ -32,10 +32,17 @@ function netGraph(snap, hostName = 'This PC') {
     add({ id: `ip:${gw.gateway}`, kind: 'gateway', label: 'Router', sub: gw.gateway, group: 'lan', src: 'routing table (default route)', data: { route: gw, neighbour: gwMac || null } });
     link(me, `ip:${gw.gateway}`, gw.dev, 'routing table', true, '', 'route');
   }
+  // Tada's own machines on the LAN: the agent's probed known hosts and the
+  // deck's paired PCs. A neighbour is only named when one of these says so.
+  const own = new Map();
+  for (const k of snap.known || []) if (k.ip) own.set(k.ip, { name: k.host, src: `known hosts (${k.source || 'agent config'})` });
+  for (const h of paired || []) if (h.addr && !own.has(h.addr)) own.set(h.addr.replace(/:\d+$/, ''), { name: h.name, src: 'paired PC on this deck' });
   const tsIps = new Set(((snap.tailscale && snap.tailscale.peers) || []).flatMap((p) => p.ips || []));
   for (const n of snap.neighbours || []) {
     if (!lanDevs.has(n.dev) || (gw && n.ip === gw.gateway) || !/^\d+\.\d+\.\d+\.\d+$/.test(n.ip)) continue;
-    add({ id: `ip:${n.ip}`, kind: 'device', label: n.ip, sub: n.mac || 'no MAC', group: 'lan', src: `neighbour table on ${n.dev} (${n.state || 'seen'})`, data: { neighbour: n } });
+    if (nodes.some((x) => x.id === `ip:${n.ip}`)) continue; // seen on Wi-Fi and Ethernet both
+    const o = own.get(n.ip);
+    add({ id: `ip:${n.ip}`, kind: 'device', label: o ? o.name : n.ip, sub: o ? n.ip : n.mac || 'no MAC', group: 'lan', mine: !!o || tsIps.has(n.ip), src: `neighbour table on ${n.dev} (${n.state || 'seen'})${o ? `; named by ${o.src}` : ''}`, data: { neighbour: n, own: o || null } });
     // seen in this PC's neighbour table proves it shares the LAN, not that it
     // connects through this PC: it hangs off the router, as an inferred LAN link
     const hub = gw ? `ip:${gw.gateway}` : me;
@@ -82,9 +89,19 @@ function netGraph(snap, hostName = 'This PC') {
     if (tsIps.has(n.data.neighbour.ip)) {
       const p = ts.peers.find((x) => (x.ips || []).includes(n.data.neighbour.ip));
       link(n.id, `ts:${p.host}`, 'same machine?', 'address match', false, `${n.data.neighbour.ip} is also ${p.host}'s Tailscale address`, 'match');
+    } else if (n.data.own && ts) {
+      const p = (ts.peers || []).find((x) => x.host.toLowerCase() === n.data.own.name.toLowerCase());
+      if (p) link(n.id, `ts:${p.host}`, 'same machine', 'known hosts + neighbour table', true, '', 'match');
     }
   }
-  return { nodes, links };
+  if (view === 'mine') {
+    // this PC, Tada's own machines (LAN and tailnet), Docker, and the router as the way out
+    const keep = new Set(nodes.filter((n) => n.group !== 'lan' || n.kind === 'gateway' || n.mine).map((n) => n.id));
+    return { nodes: nodes.filter((n) => keep.has(n.id)), links: links.filter((l) => keep.has(l.a) && keep.has(l.b)), view };
+  }
+  // building: the router and the LAN, with this PC as one machine on it
+  const keep = new Set(nodes.filter((n) => n.group === 'lan' || n.kind === 'self').map((n) => n.id));
+  return { nodes: nodes.filter((n) => keep.has(n.id)), links: links.filter((l) => keep.has(l.a) && keep.has(l.b)), view };
 }
 
 /** Places nodes: this PC in the middle, the LAN to the left, the tailnet to
@@ -98,6 +115,18 @@ function netLayout(g, W = 1000, H = 640) {
     pos[n.id] = { x: ox + r * Math.cos(a), y: oy + r * Math.sin(a) };
   });
   const by = (grp) => g.nodes.filter((n) => n.group === grp && !n.parent);
+  if (g.view === 'building') {
+    // the router is the centre; this PC and every LAN device ring it, two staggered rings when many
+    const r0 = g.nodes.find((n) => n.kind === 'gateway');
+    const ring = g.nodes.filter((n) => n !== r0);
+    if (r0) pos[r0.id] = { x: cx, y: cy }; else ring.splice(ring.findIndex((n) => n.kind === 'self'), 1);
+    const n = ring.length, rr = Math.min(W * 0.3, H * 0.34);
+    ring.forEach((x, i) => {
+      const a = -Math.PI / 2 + (2 * Math.PI * i) / Math.max(n, 1), k = n > 10 && i % 2 ? 0.62 : 1;
+      pos[x.id] = { x: cx + rr * k * Math.cos(a) * (W / H > 1.3 ? 1.35 : 1), y: cy + rr * k * Math.sin(a) };
+    });
+    return pos;
+  }
   const gw = by('lan').filter((n) => n.kind === 'gateway');
   const devs = by('lan').filter((n) => n.kind !== 'gateway');
   // the router to the left, LAN devices fanned above it, the tailnet to the right
@@ -133,7 +162,8 @@ if (typeof module !== 'undefined') module.exports = { netGraph, netLayout, NM_MA
 /* ---- the page ------------------------------------------------------------ */
 
 if (typeof deckPage === 'function') {
-  deckPage({ id: 'network', label: 'My Network Map', parent: 'cyber', icon: SVG.monitor, cap: 'net.snapshot', showUnsupported: true, order: 10, render: deckRenderNetMap });
+  deckPage({ id: 'mynet', label: 'My Network', parent: 'cyber', icon: SVG.monitor, cap: 'net.snapshot', showUnsupported: true, order: 0, render: (sec) => deckRenderNetMap(sec, 'mine') });
+  deckPage({ id: 'network', label: 'My Building Network', parent: 'cyber', icon: SVG.monitor, cap: 'net.snapshot', showUnsupported: true, order: 10, render: (sec) => deckRenderNetMap(sec, 'building') });
 }
 
 const NM_KIND = {
@@ -141,13 +171,13 @@ const NM_KIND = {
   dnet: ['Docker network', 'nm-dnet'], ctr: ['Container', 'nm-ctr'], more: ['More containers', 'nm-ctr'],
 };
 
-function deckRenderNetMap(sec) {
+function deckRenderNetMap(sec, mode = 'building') {
   const cap = deckCap('net.snapshot');
   if (!cap || cap.status === 'unsupported') {
     sec.innerHTML = deckNote("This PC doesn't share its network view", (cap && cap.note) || 'Its agent has no net module yet. Update GlassDeck on the PC.');
     return null;
   }
-  let snap = null, g = null, pos = null, picked = store.get('deckNetPick', 'self'), prev = new Map();
+  let snap = null, g = null, pos = null, picked = store.get(`deckNetPick-${mode}`, mode === 'building' ? '' : 'self'), prev = new Map();
   let view = { x: 0, y: 0, k: 1 };
   sec.innerHTML = `
     <div class="nm-wrap">
@@ -175,7 +205,7 @@ function deckRenderNetMap(sec) {
   }
   function draw() {
     size();
-    g = netGraph(snap, host);
+    g = netGraph(snap, host, mode, DECK.hosts || []);
     pos = netLayout(g, W, H);
     const P = (id) => pos[id] || { x: 500, y: 300 };
     const sig = (n) => JSON.stringify(n.data);
@@ -205,7 +235,7 @@ function deckRenderNetMap(sec) {
   }
 
   function side() {
-    const n = g.nodes.find((x) => x.id === picked) || g.nodes[0];
+    const n = g.nodes.find((x) => x.id === picked) || g.nodes.find((x) => x.kind === (mode === 'building' ? 'gateway' : 'self')) || g.nodes[0];
     if (!n) { panel.innerHTML = ''; return; }
     const kv = (k, v) => (v == null || v === '' ? '' : `<div class="deck-kv"><span>${esc(k)}</span><b>${esc(v)}</b></div>`);
     const ls = g.links.filter((l) => l.a === n.id || l.b === n.id);
@@ -215,7 +245,7 @@ function deckRenderNetMap(sec) {
       <div class="nm-if"><b>${esc(i.name)}</b> <span class="hint">${esc(i.kind)} · ${i.up ? 'up' : 'down'}</span>
         ${i.addrs.filter((a) => !a.addr.startsWith('fe80')).map((a) => `<code>${esc(a.addr)}/${a.prefix}</code>`).join('')}</div>`).join('');
     if (n.kind === 'gateway') body = kv('Address', d.route.gateway) + kv('Through', d.route.dev) + kv('MAC', d.neighbour && d.neighbour.mac) + kv('This PC as', d.route.src);
-    if (n.kind === 'device') body = kv('Address', d.neighbour.ip) + kv('MAC', d.neighbour.mac) + kv('Seen on', d.neighbour.dev) + kv('State', d.neighbour.state) + kv('Name', 'unknown (no name source yet)');
+    if (n.kind === 'device') body = kv('Address', d.neighbour.ip) + kv('MAC', d.neighbour.mac) + kv('Seen on', d.neighbour.dev) + kv('State', d.neighbour.state) + kv('Name', d.own ? d.own.name : 'unknown (no name source yet)');
     if (n.kind === 'peer') body = kv('Tailscale name', d.peer.dns) + kv('Addresses', (d.peer.ips || []).join(', ')) + kv('System', d.peer.os) + kv('Online', d.peer.online ? 'yes' : 'no')
       + kv('Path', d.peer.path === 'relay' ? `relayed through ${d.peer.relay || 'DERP'}` : d.peer.path) + kv('Last seen', d.peer.last_seen && new Date(d.peer.last_seen).toLocaleString());
     if (n.kind === 'dnet') body = kv('Driver', d.network.driver) + kv('Subnets', d.network.subnets.join(', ')) + kv('Gateway', d.network.gateway)
@@ -270,7 +300,7 @@ function deckRenderNetMap(sec) {
   const up = (e) => {
     pts.delete(e.pointerId);
     if (!moved && !pts.size) {
-      if (downOn) { picked = downOn.dataset.id; store.set('deckNetPick', picked); draw(); }
+      if (downOn) { picked = downOn.dataset.id; store.set(`deckNetPick-${mode}`, picked); draw(); }
     }
     start = { view: { ...view }, pts: new Map(pts) };
   };
