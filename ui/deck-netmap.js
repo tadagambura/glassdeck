@@ -95,12 +95,20 @@ function netLayout(g, W = 1000, H = 640) {
   const gw = by('lan').filter((n) => n.kind === 'gateway');
   const devs = by('lan').filter((n) => n.kind !== 'gateway');
   // the router to the left, LAN devices fanned above it, the tailnet to the right
-  arc(gw, Math.PI, Math.PI, R * 0.4);
-  arc(devs, Math.PI * 1.06, Math.PI * 1.47, Math.min(R * 0.42, cy - 30));
+  // the router low on the left; devices fan over the upper left, in two
+  // staggered rings when there are many, so labels don't stack
+  arc(gw, Math.PI, Math.PI, R * 0.46);
+  arc(devs, Math.PI * 1.09, Math.PI * 1.5, Math.min(R * 0.44, cy - 30));
+  if (devs.length > 6) devs.forEach((n, i) => {
+    if (i % 2) {
+      const p = pos[n.id], k = 0.66;
+      pos[n.id] = { x: cx + (p.x - cx) * k, y: cy + (p.y - cy) * k };
+    }
+  });
   arc(by('tailnet'), -Math.PI * 0.3, Math.PI * 0.12, R * 0.4);
   // Docker networks below, their containers fanned out further down
   const dn = by('docker');
-  arc(dn, Math.PI * 0.72, Math.PI * 0.28, H * 0.3);
+  arc(dn, Math.PI * 0.66, Math.PI * 0.34, H * 0.3);
   for (const d of dn) {
     const kids = g.nodes.filter((n) => n.parent === d.id);
     const p = pos[d.id], a = Math.atan2(p.y - cy, p.x - cx);
@@ -163,7 +171,7 @@ function deckRenderNetMap(sec) {
     const sig = (n) => JSON.stringify(n.data);
     const linkSvg = g.links.map((l) => {
       const a = P(l.a), b = P(l.b), mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
-      const toCtr = /^(ct|more):/.test(l.b);
+      const toCtr = /^(ct|more):/.test(l.b) || /^dev:/.test(l.b);
       const cls = `nm-link ${l.confirmed ? '' : 'inferred'} ${/relay/.test(l.how) ? 'relay' : ''} ${/offline/.test(l.how) ? 'off' : ''} ${toCtr ? 'to-ctr' : ''}`;
       return `<g class="${cls}" data-la="${esc(l.a)}" data-lb="${esc(l.b)}"><line x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}"/>
         ${l.how ? `<text x="${mx}" y="${my - 4}" class="nm-lt">${esc(l.how)}</text>` : ''}</g>`;
