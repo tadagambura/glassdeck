@@ -917,6 +917,7 @@ dependencies = [
  "async-trait",
  "clap",
  "futures",
+ "gd-client",
  "gd-core",
  "gd-mod-apps",
  "gd-mod-audio",
