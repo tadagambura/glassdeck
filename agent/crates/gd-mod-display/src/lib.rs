@@ -217,6 +217,35 @@ async fn run(
     input.release_all(vm).await;
 }
 
+/// Why this desktop can't have an Extra Display, in words for the deck's page,
+/// or `None` on GNOME Wayland (where Mutter is still asked). Only GNOME's
+/// Mutter can make a virtual monitor today; the others are reported honestly.
+fn desktop_problem(kind: &str, server: &str) -> Option<&'static str> {
+    Some(match (kind, server) {
+        ("gnome", "wayland") => return None,
+        ("gnome", _) => {
+            "Extra Display needs GNOME on Wayland, and this PC is running GNOME on X11 (Xorg). \
+             Log out and choose \"GNOME\" rather than \"GNOME on Xorg\" at the login screen."
+        }
+        ("kde", _) => {
+            "Extra Display doesn't work on KDE Plasma yet. For now it needs GNOME on Wayland, \
+             whose virtual monitors it uses."
+        }
+        ("sway", _) => {
+            "Extra Display doesn't work on Sway yet. For now it needs GNOME on Wayland, \
+             whose virtual monitors it uses."
+        }
+        ("windows", _) => {
+            "Extra Display on Windows needs a virtual display driver, which this version doesn't have yet."
+        }
+        ("none", _) | (_, "none") => {
+            "Extra Display needs a desktop session, and the agent isn't running inside one. Start it from your desktop login."
+        }
+        (_, "x11") => "Extra Display doesn't work on X11 desktops. It needs GNOME on Wayland.",
+        _ => "Extra Display doesn't work on this desktop yet. It needs GNOME on Wayland.",
+    })
+}
+
 /// The deck sends `stats` every 2 s. Silence this long means the link is
 /// probably gone (Wi-Fi dropped mid-drag): let go of held input at once...
 const RELEASE_AFTER: Duration = Duration::from_secs(5);
@@ -327,8 +356,8 @@ impl Module for DisplayModule {
     async fn probe(&self, host: &Host) -> Vec<Capability> {
         let cap = Capability::available(CAPABILITY, 1, &["start", "stop", "list"]);
         let bus = host.session_bus.clone();
-        let problem = if host.facts.desktop.kind != "gnome" || host.facts.desktop.server != "wayland" {
-            Some("Extra Display needs GNOME on Wayland.".to_string())
+        let problem = if let Some(p) = desktop_problem(&host.facts.desktop.kind, &host.facts.desktop.server) {
+            Some(p.to_string())
         } else {
             match &bus {
                 None => Some("Extra Display needs a desktop session.".to_string()),
@@ -395,6 +424,25 @@ impl Module for DisplayModule {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_desktop_gets_an_honest_reason() {
+        assert_eq!(desktop_problem("gnome", "wayland"), None);
+        for (kind, server, says) in [
+            ("gnome", "x11", "GNOME on Xorg"),
+            ("kde", "wayland", "KDE Plasma"),
+            ("kde", "x11", "KDE Plasma"),
+            ("sway", "wayland", "Sway"),
+            ("other", "x11", "X11"),
+            ("other", "wayland", "this desktop"),
+            ("windows", "windows", "virtual display driver"),
+            ("none", "none", "desktop session"),
+            ("hyprland", "wayland", "this desktop"),
+        ] {
+            let p = desktop_problem(kind, server).unwrap_or_default();
+            assert!(p.contains(says), "{kind}/{server}: {p}");
+        }
+    }
 
     #[test]
     fn a_silent_deck_lets_go_then_ends() {
