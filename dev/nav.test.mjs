@@ -50,10 +50,10 @@ test('a swipe is long, sideways and quick', () => {
   assert.equal(deckIsSwipe(150, 0, 1500), false);  // too slow (a drag)
 });
 
-test('Cyber Networking: My Network first, then My Building Network; no Services page', () => {
+test('Cyber Networking: My Network first, then My Network Map; no Services page', () => {
   const X = load();
   const tabs = X.DECK_PAGES.filter((p) => p.parent === 'cyber' && !p.more).map((p) => p.label);
   assert.equal(tabs[0], 'My Network');
-  assert.equal(tabs[1], 'My Building Network');
+  assert.equal(tabs[1], 'My Network Map');
   assert.ok(!X.DECK_PAGES.some((p) => p.id === 'services'));
 });
