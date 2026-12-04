@@ -1,0 +1,673 @@
+[
+ {
+  "Id": "00000000000000000000000000000000000000000000000000000000000003e8",
+  "Names": [
+   "/app-worker-fast"
+  ],
+  "Image": "app-worker-fast",
+  "State": "running",
+  "Status": "Up About an hour",
+  "Ports": [
+   {
+    "IP": "",
+    "PrivatePort": 8000,
+    "Type": "tcp"
+   }
+  ],
+  "NetworkSettings": {
+   "Networks": {
+    "app-network": {
+     "NetworkID": "0000000000000000000000000000000000000000000000000000000000000002",
+     "IPAddress": "172.19.0.13"
+    }
+   }
+  }
+ },
+ {
+  "Id": "00000000000000000000000000000000000000000000000000000000000003e9",
+  "Names": [
+   "/app-api"
+  ],
+  "Image": "app-api",
+  "State": "running",
+  "Status": "Up About an hour (healthy)",
+  "Ports": [
+   {
+    "IP": "127.0.0.1",
+    "PrivatePort": 8000,
+    "PublicPort": 8000,
+    "Type": "tcp"
+   }
+  ],
+  "NetworkSettings": {
+   "Networks": {
+    "app-network": {
+     "NetworkID": "0000000000000000000000000000000000000000000000000000000000000002",
+     "IPAddress": "172.19.0.4"
+    }
+   }
+  }
+ },
+ {
+  "Id": "00000000000000000000000000000000000000000000000000000000000003ea",
+  "Names": [
+   "/app-worker-heavy"
+  ],
+  "Image": "app-worker-heavy",
+  "State": "running",
+  "Status": "Up About an hour",
+  "Ports": [
+   {
+    "IP": "",
+    "PrivatePort": 8000,
+    "Type": "tcp"
+   }
+  ],
+  "NetworkSettings": {
+   "Networks": {
+    "app-network": {
+     "NetworkID": "0000000000000000000000000000000000000000000000000000000000000002",
+     "IPAddress": "172.19.0.3"
+    }
+   }
+  }
+ },
+ {
+  "Id": "00000000000000000000000000000000000000000000000000000000000003eb",
+  "Names": [
+   "/app-beat"
+  ],
+  "Image": "app-beat",
+  "State": "running",
+  "Status": "Up About an hour",
+  "Ports": [
+   {
+    "IP": "",
+    "PrivatePort": 8000,
+    "Type": "tcp"
+   }
+  ],
+  "NetworkSettings": {
+   "Networks": {
+    "app-network": {
+     "NetworkID": "0000000000000000000000000000000000000000000000000000000000000002",
+     "IPAddress": "172.19.0.6"
+    }
+   }
+  }
+ },
+ {
+  "Id": "00000000000000000000000000000000000000000000000000000000000003ec",
+  "Names": [
+   "/app-sharp-processor"
+  ],
+  "Image": "app-sharp-processor",
+  "State": "running",
+  "Status": "Up About an hour (healthy)",
+  "Ports": [
+   {
+    "IP": "",
+    "PrivatePort": 3001,
+    "Type": "tcp"
+   }
+  ],
+  "NetworkSettings": {
+   "Networks": {
+    "app-network": {
+     "NetworkID": "0000000000000000000000000000000000000000000000000000000000000002",
+     "IPAddress": "172.19.0.11"
+    }
+   }
+  }
+ },
+ {
+  "Id": "00000000000000000000000000000000000000000000000000000000000003ed",
+  "Names": [
+   "/app-stitcher"
+  ],
+  "Image": "app-stitcher",
+  "State": "running",
+  "Status": "Up About an hour (healthy)",
+  "Ports": [
+   {
+    "IP": "",
+    "PrivatePort": 3002,
+    "Type": "tcp"
+   }
+  ],
+  "NetworkSettings": {
+   "Networks": {
+    "app-network": {
+     "NetworkID": "0000000000000000000000000000000000000000000000000000000000000002",
+     "IPAddress": "172.19.0.9"
+    }
+   }
+  }
+ },
+ {
+  "Id": "00000000000000000000000000000000000000000000000000000000000003ee",
+  "Names": [
+   "/app-frontend"
+  ],
+  "Image": "app-frontend",
+  "State": "running",
+  "Status": "Up About an hour",
+  "Ports": [
+   {
+    "IP": "",
+    "PrivatePort": 3000,
+    "Type": "tcp"
+   },
+   {
+    "IP": "",
+    "PrivatePort": 80,
+    "Type": "tcp"
+   }
+  ],
+  "NetworkSettings": {
+   "Networks": {
+    "app-network": {
+     "NetworkID": "0000000000000000000000000000000000000000000000000000000000000002",
+     "IPAddress": "172.19.0.2"
+    }
+   }
+  }
+ },
+ {
+  "Id": "00000000000000000000000000000000000000000000000000000000000003ef",
+  "Names": [
+   "/app-preprocessor"
+  ],
+  "Image": "app-preprocessor",
+  "State": "running",
+  "Status": "Up About an hour (healthy)",
+  "Ports": [
+   {
+    "IP": "",
+    "PrivatePort": 3003,
+    "Type": "tcp"
+   }
+  ],
+  "NetworkSettings": {
+   "Networks": {
+    "app-network": {
+     "NetworkID": "0000000000000000000000000000000000000000000000000000000000000002",
+     "IPAddress": "172.19.0.5"
+    }
+   }
+  }
+ },
+ {
+  "Id": "00000000000000000000000000000000000000000000000000000000000003f0",
+  "Names": [
+   "/app-admin-worker-fast"
+  ],
+  "Image": "app-admin-worker-fast",
+  "State": "running",
+  "Status": "Up About an hour",
+  "Ports": [
+   {
+    "IP": "",
+    "PrivatePort": 8000,
+    "Type": "tcp"
+   }
+  ],
+  "NetworkSettings": {
+   "Networks": {
+    "app-admin-network": {
+     "NetworkID": "0000000000000000000000000000000000000000000000000000000000000000",
+     "IPAddress": "172.18.0.13"
+    }
+   }
+  }
+ },
+ {
+  "Id": "00000000000000000000000000000000000000000000000000000000000003f1",
+  "Names": [
+   "/app-admin-api"
+  ],
+  "Image": "app-admin-api",
+  "State": "running",
+  "Status": "Up About an hour (healthy)",
+  "Ports": [
+   {
+    "IP": "127.0.0.1",
+    "PrivatePort": 8000,
+    "PublicPort": 8001,
+    "Type": "tcp"
+   }
+  ],
+  "NetworkSettings": {
+   "Networks": {
+    "app-admin-network": {
+     "NetworkID": "0000000000000000000000000000000000000000000000000000000000000000",
+     "IPAddress": "172.18.0.8"
+    }
+   }
+  }
+ },
+ {
+  "Id": "00000000000000000000000000000000000000000000000000000000000003f2",
+  "Names": [
+   "/app-admin-worker-heavy"
+  ],
+  "Image": "app-admin-worker-heavy",
+  "State": "running",
+  "Status": "Up About an hour",
+  "Ports": [
+   {
+    "IP": "",
+    "PrivatePort": 8000,
+    "Type": "tcp"
+   }
+  ],
+  "NetworkSettings": {
+   "Networks": {
+    "app-admin-network": {
+     "NetworkID": "0000000000000000000000000000000000000000000000000000000000000000",
+     "IPAddress": "172.18.0.10"
+    }
+   }
+  }
+ },
+ {
+  "Id": "00000000000000000000000000000000000000000000000000000000000003f3",
+  "Names": [
+   "/app-admin-beat"
+  ],
+  "Image": "app-admin-beat",
+  "State": "running",
+  "Status": "Up About an hour",
+  "Ports": [
+   {
+    "IP": "",
+    "PrivatePort": 8000,
+    "Type": "tcp"
+   }
+  ],
+  "NetworkSettings": {
+   "Networks": {
+    "app-admin-network": {
+     "NetworkID": "0000000000000000000000000000000000000000000000000000000000000000",
+     "IPAddress": "172.18.0.6"
+    }
+   }
+  }
+ },
+ {
+  "Id": "00000000000000000000000000000000000000000000000000000000000003f4",
+  "Names": [
+   "/app-admin-frontend"
+  ],
+  "Image": "app-admin-frontend",
+  "State": "running",
+  "Status": "Up About an hour",
+  "Ports": [
+   {
+    "IP": "",
+    "PrivatePort": 80,
+    "Type": "tcp"
+   },
+   {
+    "IP": "",
+    "PrivatePort": 3000,
+    "Type": "tcp"
+   }
+  ],
+  "NetworkSettings": {
+   "Networks": {
+    "app-admin-network": {
+     "NetworkID": "0000000000000000000000000000000000000000000000000000000000000000",
+     "IPAddress": "172.18.0.9"
+    }
+   }
+  }
+ },
+ {
+  "Id": "00000000000000000000000000000000000000000000000000000000000003f5",
+  "Names": [
+   "/app-admin-nginx"
+  ],
+  "Image": "nginx:1.27-alpine",
+  "State": "running",
+  "Status": "Up About an hour (healthy)",
+  "Ports": [
+   {
+    "IP": "127.0.0.1",
+    "PrivatePort": 80,
+    "PublicPort": 8080,
+    "Type": "tcp"
+   }
+  ],
+  "NetworkSettings": {
+   "Networks": {
+    "app-admin-network": {
+     "NetworkID": "0000000000000000000000000000000000000000000000000000000000000000",
+     "IPAddress": "172.18.0.2"
+    }
+   }
+  }
+ },
+ {
+  "Id": "00000000000000000000000000000000000000000000000000000000000003f6",
+  "Names": [
+   "/app-admin-flower"
+  ],
+  "Image": "mher/flower:2.0",
+  "State": "running",
+  "Status": "Up About an hour",
+  "Ports": [
+   {
+    "IP": "127.0.0.1",
+    "PrivatePort": 5555,
+    "PublicPort": 5556,
+    "Type": "tcp"
+   }
+  ],
+  "NetworkSettings": {
+   "Networks": {
+    "app-admin-network": {
+     "NetworkID": "0000000000000000000000000000000000000000000000000000000000000000",
+     "IPAddress": "172.18.0.4"
+    }
+   }
+  }
+ },
+ {
+  "Id": "00000000000000000000000000000000000000000000000000000000000003f7",
+  "Names": [
+   "/app-admin-db"
+  ],
+  "Image": "postgres:16",
+  "State": "running",
+  "Status": "Up About an hour (healthy)",
+  "Ports": [
+   {
+    "IP": "",
+    "PrivatePort": 5432,
+    "Type": "tcp"
+   }
+  ],
+  "NetworkSettings": {
+   "Networks": {
+    "app-admin-network": {
+     "NetworkID": "0000000000000000000000000000000000000000000000000000000000000000",
+     "IPAddress": "172.18.0.12"
+    }
+   }
+  }
+ },
+ {
+  "Id": "00000000000000000000000000000000000000000000000000000000000003f8",
+  "Names": [
+   "/app-admin-redis"
+  ],
+  "Image": "redis:7-alpine",
+  "State": "running",
+  "Status": "Up About an hour (healthy)",
+  "Ports": [
+   {
+    "IP": "",
+    "PrivatePort": 6379,
+    "Type": "tcp"
+   }
+  ],
+  "NetworkSettings": {
+   "Networks": {
+    "app-admin-network": {
+     "NetworkID": "0000000000000000000000000000000000000000000000000000000000000000",
+     "IPAddress": "172.18.0.3"
+    }
+   }
+  }
+ },
+ {
+  "Id": "00000000000000000000000000000000000000000000000000000000000003f9",
+  "Names": [
+   "/app-admin-sharp-processor"
+  ],
+  "Image": "sha256:5e857a33ea60dd7974335b0f17e3df7571f0b08ebdde616228658f236e6bef9a",
+  "State": "running",
+  "Status": "Up About an hour (healthy)",
+  "Ports": [
+   {
+    "IP": "",
+    "PrivatePort": 3001,
+    "Type": "tcp"
+   }
+  ],
+  "NetworkSettings": {
+   "Networks": {
+    "app-admin-network": {
+     "NetworkID": "0000000000000000000000000000000000000000000000000000000000000000",
+     "IPAddress": "172.18.0.7"
+    }
+   }
+  }
+ },
+ {
+  "Id": "00000000000000000000000000000000000000000000000000000000000003fa",
+  "Names": [
+   "/app-admin-preprocessor"
+  ],
+  "Image": "sha256:2888158a51e214d979496a4a3038128834476301cc30947340b37167f2639bf1",
+  "State": "running",
+  "Status": "Up About an hour (healthy)",
+  "Ports": [
+   {
+    "IP": "",
+    "PrivatePort": 3003,
+    "Type": "tcp"
+   }
+  ],
+  "NetworkSettings": {
+   "Networks": {
+    "app-admin-network": {
+     "NetworkID": "0000000000000000000000000000000000000000000000000000000000000000",
+     "IPAddress": "172.18.0.5"
+    }
+   }
+  }
+ },
+ {
+  "Id": "00000000000000000000000000000000000000000000000000000000000003fb",
+  "Names": [
+   "/app-admin-stitcher"
+  ],
+  "Image": "sha256:a5ff51bd5e3bfd1275b0b222de38366f158ab29f06546f1ad5f6b543d39aeefd",
+  "State": "running",
+  "Status": "Up About an hour (healthy)",
+  "Ports": [
+   {
+    "IP": "",
+    "PrivatePort": 3002,
+    "Type": "tcp"
+   }
+  ],
+  "NetworkSettings": {
+   "Networks": {
+    "app-admin-network": {
+     "NetworkID": "0000000000000000000000000000000000000000000000000000000000000000",
+     "IPAddress": "172.18.0.11"
+    }
+   }
+  }
+ },
+ {
+  "Id": "00000000000000000000000000000000000000000000000000000000000003fc",
+  "Names": [
+   "/app-nginx"
+  ],
+  "Image": "nginx:1.27-alpine",
+  "State": "running",
+  "Status": "Up About an hour (healthy)",
+  "Ports": [
+   {
+    "IP": "0.0.0.0",
+    "PrivatePort": 80,
+    "PublicPort": 80,
+    "Type": "tcp"
+   },
+   {
+    "IP": "::",
+    "PrivatePort": 80,
+    "PublicPort": 80,
+    "Type": "tcp"
+   }
+  ],
+  "NetworkSettings": {
+   "Networks": {
+    "app-network": {
+     "NetworkID": "0000000000000000000000000000000000000000000000000000000000000002",
+     "IPAddress": "172.19.0.7"
+    }
+   }
+  }
+ },
+ {
+  "Id": "00000000000000000000000000000000000000000000000000000000000003fd",
+  "Names": [
+   "/app-flower"
+  ],
+  "Image": "mher/flower:2.0",
+  "State": "running",
+  "Status": "Up About an hour",
+  "Ports": [
+   {
+    "IP": "127.0.0.1",
+    "PrivatePort": 5555,
+    "PublicPort": 5555,
+    "Type": "tcp"
+   }
+  ],
+  "NetworkSettings": {
+   "Networks": {
+    "app-network": {
+     "NetworkID": "0000000000000000000000000000000000000000000000000000000000000002",
+     "IPAddress": "172.19.0.15"
+    }
+   }
+  }
+ },
+ {
+  "Id": "00000000000000000000000000000000000000000000000000000000000003fe",
+  "Names": [
+   "/app-potree-converter"
+  ],
+  "Image": "app-potree-converter",
+  "State": "running",
+  "Status": "Up About an hour (healthy)",
+  "Ports": [
+   {
+    "IP": "",
+    "PrivatePort": 3006,
+    "Type": "tcp"
+   }
+  ],
+  "NetworkSettings": {
+   "Networks": {
+    "app-network": {
+     "NetworkID": "0000000000000000000000000000000000000000000000000000000000000002",
+     "IPAddress": "172.19.0.10"
+    }
+   }
+  }
+ },
+ {
+  "Id": "00000000000000000000000000000000000000000000000000000000000003ff",
+  "Names": [
+   "/app-nodeodm"
+  ],
+  "Image": "opendronemap/nodeodm:3.5.5",
+  "State": "running",
+  "Status": "Up About an hour (healthy)",
+  "Ports": [
+   {
+    "IP": "",
+    "PrivatePort": 3000,
+    "Type": "tcp"
+   }
+  ],
+  "NetworkSettings": {
+   "Networks": {
+    "app-network": {
+     "NetworkID": "0000000000000000000000000000000000000000000000000000000000000002",
+     "IPAddress": "172.19.0.8"
+    }
+   }
+  }
+ },
+ {
+  "Id": "0000000000000000000000000000000000000000000000000000000000000400",
+  "Names": [
+   "/app-db"
+  ],
+  "Image": "postgres:16",
+  "State": "running",
+  "Status": "Up About an hour (healthy)",
+  "Ports": [
+   {
+    "IP": "",
+    "PrivatePort": 5432,
+    "Type": "tcp"
+   }
+  ],
+  "NetworkSettings": {
+   "Networks": {
+    "app-network": {
+     "NetworkID": "0000000000000000000000000000000000000000000000000000000000000002",
+     "IPAddress": "172.19.0.14"
+    }
+   }
+  }
+ },
+ {
+  "Id": "0000000000000000000000000000000000000000000000000000000000000401",
+  "Names": [
+   "/app-redis"
+  ],
+  "Image": "redis:7-alpine",
+  "State": "running",
+  "Status": "Up About an hour (healthy)",
+  "Ports": [
+   {
+    "IP": "",
+    "PrivatePort": 6379,
+    "Type": "tcp"
+   }
+  ],
+  "NetworkSettings": {
+   "Networks": {
+    "app-network": {
+     "NetworkID": "0000000000000000000000000000000000000000000000000000000000000002",
+     "IPAddress": "172.19.0.12"
+    }
+   }
+  }
+ },
+ {
+  "Id": "0000000000000000000000000000000000000000000000000000000000000402",
+  "Names": [
+   "/searxng"
+  ],
+  "Image": "searxng/searxng:latest",
+  "State": "running",
+  "Status": "Up About an hour",
+  "Ports": [
+   {
+    "IP": "127.0.0.1",
+    "PrivatePort": 8080,
+    "PublicPort": 8888,
+    "Type": "tcp"
+   }
+  ],
+  "NetworkSettings": {
+   "Networks": {
+    "bridge": {
+     "NetworkID": "0000000000000000000000000000000000000000000000000000000000000001",
+     "IPAddress": "172.17.0.2"
+    }
+   }
+  }
+ }
+]

@@ -345,6 +345,295 @@
       ],
       "additionalProperties": false
     },
+    "DockerNetwork": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:net:DockerNetwork",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "driver": {
+          "type": "string"
+        },
+        "subnets": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "gateway": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 2,
+          "maxLength": 64
+        }
+      },
+      "required": [
+        "driver",
+        "gateway",
+        "id",
+        "name",
+        "subnets"
+      ],
+      "additionalProperties": false
+    },
+    "Container": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:net:Container",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "image": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "ports": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "private": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "public": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0
+              },
+              "proto": {
+                "type": "string"
+              },
+              "ip": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "minLength": 2,
+                "maxLength": 64
+              }
+            },
+            "required": [
+              "ip",
+              "private",
+              "proto",
+              "public"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "networks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "ip": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "minLength": 2,
+                "maxLength": 64
+              }
+            },
+            "required": [
+              "ip",
+              "name"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "id",
+        "image",
+        "name",
+        "networks",
+        "ports",
+        "state",
+        "status"
+      ],
+      "additionalProperties": false
+    },
+    "Docker": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:net:Docker",
+      "type": "object",
+      "properties": {
+        "networks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "driver": {
+                "type": "string"
+              },
+              "subnets": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "gateway": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "minLength": 2,
+                "maxLength": 64
+              }
+            },
+            "required": [
+              "driver",
+              "gateway",
+              "id",
+              "name",
+              "subnets"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "containers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "image": {
+                "type": "string"
+              },
+              "state": {
+                "type": "string"
+              },
+              "status": {
+                "type": "string"
+              },
+              "ports": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "private": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "public": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "minimum": 0
+                    },
+                    "proto": {
+                      "type": "string"
+                    },
+                    "ip": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "minLength": 2,
+                      "maxLength": 64
+                    }
+                  },
+                  "required": [
+                    "ip",
+                    "private",
+                    "proto",
+                    "public"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "networks": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
+                    },
+                    "ip": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "minLength": 2,
+                      "maxLength": 64
+                    }
+                  },
+                  "required": [
+                    "ip",
+                    "name"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "id",
+              "image",
+              "name",
+              "networks",
+              "ports",
+              "state",
+              "status"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "containers",
+        "networks"
+      ],
+      "additionalProperties": false,
+      "description": "Read-only, from the Docker Engine API on the local socket."
+    },
     "SnapshotResult": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "$id": "urn:glassdeck:v1:net:SnapshotResult",
@@ -631,6 +920,163 @@
             }
           ]
         },
+        "docker": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "networks": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200
+                      },
+                      "driver": {
+                        "type": "string"
+                      },
+                      "subnets": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "gateway": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "minLength": 2,
+                        "maxLength": 64
+                      }
+                    },
+                    "required": [
+                      "driver",
+                      "gateway",
+                      "id",
+                      "name",
+                      "subnets"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "containers": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200
+                      },
+                      "image": {
+                        "type": "string"
+                      },
+                      "state": {
+                        "type": "string"
+                      },
+                      "status": {
+                        "type": "string"
+                      },
+                      "ports": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "private": {
+                              "type": "integer",
+                              "minimum": 0
+                            },
+                            "public": {
+                              "type": [
+                                "integer",
+                                "null"
+                              ],
+                              "minimum": 0
+                            },
+                            "proto": {
+                              "type": "string"
+                            },
+                            "ip": {
+                              "type": [
+                                "string",
+                                "null"
+                              ],
+                              "minLength": 2,
+                              "maxLength": 64
+                            }
+                          },
+                          "required": [
+                            "ip",
+                            "private",
+                            "proto",
+                            "public"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "networks": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "name": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 200
+                            },
+                            "ip": {
+                              "type": [
+                                "string",
+                                "null"
+                              ],
+                              "minLength": 2,
+                              "maxLength": 64
+                            }
+                          },
+                          "required": [
+                            "ip",
+                            "name"
+                          ],
+                          "additionalProperties": false
+                        }
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "image",
+                      "name",
+                      "networks",
+                      "ports",
+                      "state",
+                      "status"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              },
+              "required": [
+                "containers",
+                "networks"
+              ],
+              "additionalProperties": false,
+              "description": "Read-only, from the Docker Engine API on the local socket."
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "notes": {
           "type": "array",
           "items": {
@@ -644,6 +1090,7 @@
         }
       },
       "required": [
+        "docker",
         "interfaces",
         "neighbours",
         "notes",

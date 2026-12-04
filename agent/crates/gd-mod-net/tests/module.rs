@@ -14,6 +14,8 @@ const ADDR: &str = include_str!("fixtures/ip-addr.json");
 const ROUTE: &str = include_str!("fixtures/ip-route.json");
 const NEIGH: &str = include_str!("fixtures/ip-neigh.json");
 const TS: &str = include_str!("fixtures/tailscale.json");
+const DNETS: &str = include_str!("fixtures/docker-networks.json");
+const DCTRS: &str = include_str!("fixtures/docker-containers.json");
 
 struct Fixed {
     tailscale: bool,
@@ -28,6 +30,14 @@ impl Source for Fixed {
             a if a == IP_NEIGH => NEIGH,
             a if a == TS_STATUS && self.tailscale => TS,
             _ => return Err("tailscale isn't installed".into()),
+        }
+        .to_string())
+    }
+    async fn docker(&self, path: &'static str) -> Result<String, String> {
+        Ok(match path {
+            DOCKER_NETWORKS => DNETS,
+            DOCKER_CONTAINERS => DCTRS,
+            _ => return Err("unexpected path".into()),
         }
         .to_string())
     }
@@ -74,6 +84,33 @@ async fn snapshot_from_the_i7_matches_the_schema() {
     assert_eq!(v["tailscale"]["self"]["host"], "Archie-MS-7D46");
     assert!(v["tailscale"]["peers"].as_array().unwrap().iter().any(|p| p["host"] == "archie-n95"));
     assert_eq!(v["notes"], json!([]));
+    let d = &v["docker"];
+    let nets: Vec<_> = d["networks"].as_array().unwrap().iter().map(|n| n["name"].as_str().unwrap()).collect();
+    assert!(nets.contains(&"app-network") && nets.contains(&"bridge") && !nets.contains(&"none"), "{nets:?}");
+    let api = d["containers"].as_array().unwrap().iter().find(|c| c["name"] == "app-api").unwrap();
+    assert_eq!(api["state"], "running");
+    assert_eq!(api["networks"][0]["name"], "app-network");
+    assert!(api["networks"][0]["ip"].as_str().unwrap().starts_with("172.19."));
+    assert_eq!(api["id"].as_str().unwrap().len(), 12);
+}
+
+#[tokio::test]
+async fn docker_missing_is_a_note() {
+    struct NoDocker;
+    #[async_trait]
+    impl Source for NoDocker {
+        async fn run(&self, argv: &'static [&'static str]) -> Result<String, String> {
+            Fixed { tailscale: true }.run(argv).await
+        }
+        async fn docker(&self, _: &'static str) -> Result<String, String> {
+            Err("Docker isn't running here".into())
+        }
+    }
+    let m = NetModule::new(Arc::new(NoDocker));
+    let v = m.call(&CallCtx::for_test(), "snapshot", json!({})).await.unwrap();
+    store().check(&schema_id("SnapshotResult"), &v).unwrap();
+    assert_eq!(v["docker"], Value::Null);
+    assert_eq!(v["notes"], json!(["Docker: Docker isn't running here"]));
 }
 
 #[tokio::test]
@@ -126,6 +163,9 @@ async fn bad_output_is_an_error_not_a_panic() {
         async fn run(&self, _: &'static [&'static str]) -> Result<String, String> {
             Ok("not json".into())
         }
+        async fn docker(&self, _: &'static str) -> Result<String, String> {
+            Ok("not json".into())
+        }
     }
     let m = NetModule::new(Arc::new(Junk));
     let e = m.call(&CallCtx::for_test(), "snapshot", json!({})).await.unwrap_err();
@@ -140,9 +180,11 @@ async fn live_snapshot() {
     let v = m.call(&CallCtx::for_test(), "snapshot", json!({})).await.unwrap();
     store().check(&schema_id("SnapshotResult"), &v).unwrap();
     eprintln!(
-        "{} interfaces, {} neighbours, tailscale {}",
+        "{} interfaces, {} neighbours, tailscale {}, {} containers, notes {}",
         v["interfaces"].as_array().unwrap().len(),
         v["neighbours"].as_array().unwrap().len(),
-        v["tailscale"]["state"]
+        v["tailscale"]["state"],
+        v["docker"]["containers"].as_array().map_or(0, Vec::len),
+        v["notes"]
     );
 }

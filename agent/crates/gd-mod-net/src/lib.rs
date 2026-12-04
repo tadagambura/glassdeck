@@ -2,9 +2,10 @@
 //! Cyber Networking map (docs/CYBER.md).
 //!
 //! `net.snapshot` (Read, `monitor.read`) returns interfaces, routes, the
-//! kernel's neighbour table and Tailscale's view of the tailnet. Everything
-//! comes from fixed commands with fixed arguments (`ip -j ...`,
-//! `tailscale status --json`), never from deck input. A source that's missing
+//! kernel's neighbour table, Tailscale's view of the tailnet and Docker's
+//! networks and containers. Everything comes from fixed commands with fixed
+//! arguments (`ip -j ...`, `tailscale status --json`) or fixed read-only GETs
+//! on the Docker socket, never from deck input. A source that's missing
 //! shows up in `notes`, never as made-up data. Schemas: `protocol/v1/net.schema.json`.
 
 use std::sync::Arc;
@@ -30,7 +31,12 @@ static METHODS: &[MethodSpec] = &[MethodSpec {
 #[async_trait]
 pub trait Source: Send + Sync {
     async fn run(&self, argv: &'static [&'static str]) -> Result<String, String>;
+    /// GET `path` from the Docker Engine API; the body on 200.
+    async fn docker(&self, path: &'static str) -> Result<String, String>;
 }
+
+pub const DOCKER_NETWORKS: &str = "/networks";
+pub const DOCKER_CONTAINERS: &str = "/containers/json?all=1";
 
 pub const IP_ADDR: &[&str] = &["ip", "-j", "addr", "show"];
 pub const IP_ROUTE: &[&str] = &["ip", "-j", "route", "show"];
@@ -58,6 +64,42 @@ impl Source for Commands {
             return Err(if err.is_empty() { format!("{} failed", argv.join(" ")) } else { err });
         }
         String::from_utf8(out.stdout).map_err(|e| e.to_string())
+    }
+
+    #[cfg(unix)]
+    async fn docker(&self, path: &'static str) -> Result<String, String> {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let sock = std::env::var("DOCKER_HOST")
+            .ok()
+            .and_then(|h| h.strip_prefix("unix://").map(str::to_string))
+            .unwrap_or_else(|| "/var/run/docker.sock".into());
+        let io = async {
+            let mut s = tokio::net::UnixStream::connect(&sock).await.map_err(|e| match e.kind() {
+                std::io::ErrorKind::NotFound => "Docker isn't running here".to_string(),
+                std::io::ErrorKind::PermissionDenied => "this user can't read the Docker socket".to_string(),
+                _ => e.to_string(),
+            })?;
+            s.write_all(format!("GET {path} HTTP/1.0\r\nHost: docker\r\n\r\n").as_bytes())
+                .await
+                .map_err(|e| e.to_string())?;
+            let mut buf = Vec::new();
+            s.take(8 * 1024 * 1024).read_to_end(&mut buf).await.map_err(|e| e.to_string())?;
+            Ok::<_, String>(buf)
+        };
+        let buf = tokio::time::timeout(std::time::Duration::from_secs(5), io)
+            .await
+            .map_err(|_| "Docker didn't answer".to_string())??;
+        let text = String::from_utf8(buf).map_err(|e| e.to_string())?;
+        let (head, body) = text.split_once("\r\n\r\n").ok_or("Docker sent a broken reply")?;
+        if !head.starts_with("HTTP/1.0 200") && !head.starts_with("HTTP/1.1 200") {
+            return Err(format!("Docker said {}", head.lines().next().unwrap_or("")));
+        }
+        Ok(body.to_string())
+    }
+
+    #[cfg(not(unix))]
+    async fn docker(&self, _path: &'static str) -> Result<String, String> {
+        Err("reading Docker isn't built for this OS yet".into())
     }
 }
 
@@ -187,6 +229,58 @@ pub fn tailscale(text: &str) -> Result<Value, String> {
     Ok(json!({ "state": s(&v, "BackendState").unwrap_or_default(), "self": me, "peers": peers }))
 }
 
+fn short(id: &str) -> String {
+    id.chars().take(12).collect()
+}
+
+/// Docker's /networks and /containers/json → the map's view of Docker.
+pub fn docker(networks: &str, containers: &str) -> Result<Value, String> {
+    let n: Vec<Value> = serde_json::from_str(networks).map_err(|e| format!("docker networks: {e}"))?;
+    let c: Vec<Value> = serde_json::from_str(containers).map_err(|e| format!("docker containers: {e}"))?;
+    let nets: Vec<Value> = n
+        .iter()
+        .filter(|x| !matches!(s(x, "Driver").as_deref(), Some("null")))
+        .filter_map(|x| {
+            let cfg = x.pointer("/IPAM/Config").and_then(Value::as_array).cloned().unwrap_or_default();
+            Some(json!({
+                "id": short(&s(x, "Id")?), "name": s(x, "Name")?, "driver": s(x, "Driver").unwrap_or_default(),
+                "subnets": cfg.iter().filter_map(|c| s(c, "Subnet")).collect::<Vec<_>>(),
+                "gateway": cfg.iter().find_map(|c| s(c, "Gateway")),
+            }))
+        })
+        .collect();
+    let mut ctrs: Vec<Value> = c
+        .iter()
+        .filter_map(|x| {
+            let name = x.get("Names").and_then(Value::as_array)?.first()?.as_str()?.trim_start_matches('/').to_string();
+            let ports: Vec<Value> = x
+                .get("Ports")
+                .and_then(Value::as_array)
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|p| {
+                            Some(json!({ "private": p.get("PrivatePort")?.as_u64()?, "public": p.get("PublicPort").and_then(Value::as_u64),
+                                         "proto": s(p, "Type").unwrap_or_else(|| "tcp".into()), "ip": s(p, "IP") }))
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            let networks: Vec<Value> = x
+                .pointer("/NetworkSettings/Networks")
+                .and_then(Value::as_object)
+                .map(|m| m.iter().map(|(k, v)| json!({ "name": k, "ip": s(v, "IPAddress") })).collect())
+                .unwrap_or_default();
+            Some(json!({
+                "id": short(&s(x, "Id")?), "name": name, "image": s(x, "Image").unwrap_or_default(),
+                "state": s(x, "State").unwrap_or_default(), "status": s(x, "Status").unwrap_or_default(),
+                "ports": ports, "networks": networks,
+            }))
+        })
+        .collect();
+    ctrs.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
+    Ok(json!({ "networks": nets, "containers": ctrs }))
+}
+
 impl NetModule {
     pub fn new(src: Arc<dyn Source>) -> Self {
         Self { src }
@@ -215,6 +309,19 @@ impl NetModule {
                 Value::Null
             }
         };
+        let dk = match self.src.docker(DOCKER_NETWORKS).await {
+            Ok(n) => match self.src.docker(DOCKER_CONTAINERS).await.and_then(|c| docker(&n, &c)) {
+                Ok(d) => d,
+                Err(e) => {
+                    notes.push(format!("Docker: {e}"));
+                    Value::Null
+                }
+            },
+            Err(e) => {
+                notes.push(format!("Docker: {e}"));
+                Value::Null
+            }
+        };
         let now = time::OffsetDateTime::now_utc();
         let at = now
             .replace_nanosecond(0)
@@ -222,7 +329,7 @@ impl NetModule {
             .format(&time::format_description::well_known::Rfc3339)
             .map_err(|e| RpcError::backend(e.to_string()))?;
         Ok(
-            json!({ "interfaces": ifs, "routes": rts, "neighbours": nbs, "tailscale": ts, "notes": notes, "taken_at": at }),
+            json!({ "interfaces": ifs, "routes": rts, "neighbours": nbs, "tailscale": ts, "docker": dk, "notes": notes, "taken_at": at }),
         )
     }
 }
