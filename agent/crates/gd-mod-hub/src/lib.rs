@@ -9,7 +9,12 @@
 //!   recorded about the homelab, from SQLite (`store`, `<state>/hub/hub.db`).
 //!   `ingest_snapshot` and `ingest_telemetry` feed it.
 //!
-//! All use the `hub.sync` scope. The module is off unless the agent config
+//! - `hub.report` (Benign, scope `hub.report`): batches an agent pushes over
+//!   its uplink. They're recorded under the caller's device id, never a name
+//!   the agent claims; entries already taken are skipped.
+//!
+//! The rest use the `hub.sync` scope. History is keyed by host id: a
+//! reporting agent's device fingerprint, or this PC's own host id. The module is off unless the agent config
 //! turns it on (`modules.hub.enabled`); while it's off, the capability is
 //! unsupported and calls say so. The document lives in `<state>/hub/boards.json`,
 //! written atomically (a temp file, then a rename). Schemas: `protocol/v1/hub.schema.json`.
@@ -27,6 +32,9 @@ use std::sync::Mutex;
 
 /// This module's schema bundle, for `SchemaStore::add_bundle`.
 pub const SCHEMAS: &str = include_str!("../../../../protocol/v1/hub.schema.json");
+
+/// The most entries one `hub.report` may carry.
+pub const MAX_REPORT: usize = 120;
 
 /// The largest document the hub keeps (docs/HUB.md §3).
 pub const MAX_BYTES: usize = 256 * 1024;
@@ -65,6 +73,13 @@ static METHODS: &[MethodSpec] = &[
         result_schema: "urn:glassdeck:v1:hub:HistoryResult",
     },
     MethodSpec {
+        name: "report",
+        scope: "hub.report",
+        risk: Risk::Benign,
+        params_schema: "urn:glassdeck:v1:hub:ReportParams",
+        result_schema: "urn:glassdeck:v1:hub:ReportResult",
+    },
+    MethodSpec {
         name: "events",
         scope: "hub.sync",
         risk: Risk::Read,
@@ -72,6 +87,26 @@ static METHODS: &[MethodSpec] = &[
         result_schema: "urn:glassdeck:v1:hub:EventsResult",
     },
 ];
+
+/// Records a `net.snapshot` into `db`: only what changed becomes events.
+pub fn ingest_snapshot(db: &store::Store, host: &str, ts: i64, snap: &Value) -> Result<usize, RpcError> {
+    let items = store::snapshot_items(snap);
+    let empty = BTreeMap::new();
+    let mut n = 0;
+    for kind in store::SNAPSHOT_KINDS {
+        n += db.record_set(ts, host, kind, items.get(kind).unwrap_or(&empty)).map_err(RpcError::backend)?;
+    }
+    Ok(n)
+}
+
+/// Records a telemetry reading into `db` as samples.
+pub fn ingest_telemetry(db: &store::Store, host: &str, ts: i64, t: &Value) -> Result<usize, RpcError> {
+    let m = telemetry_metrics(t);
+    for (k, v) in &m {
+        db.sample(ts, host, k, *v).map_err(RpcError::backend)?;
+    }
+    Ok(m.len())
+}
 
 /// Unix milliseconds now.
 pub fn now_ms() -> i64 {
@@ -148,24 +183,12 @@ impl HubModule {
 
     /// Records one host's `net.snapshot`: only what changed becomes events.
     pub fn ingest_snapshot(&self, host: &str, ts: i64, snap: &Value) -> Result<usize, RpcError> {
-        let db = self.store()?;
-        let items = store::snapshot_items(snap);
-        let empty = BTreeMap::new();
-        let mut n = 0;
-        for kind in store::SNAPSHOT_KINDS {
-            n += db.record_set(ts, host, kind, items.get(kind).unwrap_or(&empty)).map_err(RpcError::backend)?;
-        }
-        Ok(n)
+        ingest_snapshot(&*self.store()?, host, ts, snap)
     }
 
     /// Records one host's telemetry reading as samples.
     pub fn ingest_telemetry(&self, host: &str, ts: i64, t: &Value) -> Result<usize, RpcError> {
-        let db = self.store()?;
-        let m = telemetry_metrics(t);
-        for (k, v) in &m {
-            db.sample(ts, host, k, *v).map_err(RpcError::backend)?;
-        }
-        Ok(m.len())
+        ingest_telemetry(&*self.store()?, host, ts, t)
     }
 
     async fn blocking<T: Send + 'static>(
@@ -198,6 +221,42 @@ impl HubModule {
             return Err(RpcError::invalid_params("/from", "from is after to."));
         }
         self.blocking(move |db| db.history(&host, &metric, from, to, now)).await
+    }
+
+    /// One batch from a reporting agent, recorded under its device id.
+    async fn report(&self, ctx: &CallCtx, p: &Value) -> Result<Value, RpcError> {
+        let host = ctx.device.0.clone();
+        let batch = p.get("batch").and_then(Value::as_array).cloned().unwrap_or_default();
+        if batch.len() > MAX_REPORT {
+            return Err(RpcError::invalid_params("/batch", format!("At most {MAX_REPORT} entries per report.")));
+        }
+        let db = self.store()?;
+        tokio::task::spawn_blocking(move || {
+            let mut accepted = 0u64;
+            for e in &batch {
+                let (Some(ts), Some(kind), Some(data)) =
+                    (e.get("ts").and_then(Value::as_i64), e.get("kind").and_then(Value::as_str), e.get("data"))
+                else {
+                    continue;
+                };
+                if !db.first_report(&host, kind, ts).map_err(RpcError::backend)? {
+                    continue;
+                }
+                match kind {
+                    "snapshot" => {
+                        ingest_snapshot(&db, &host, ts, data)?;
+                    }
+                    "telemetry" => {
+                        ingest_telemetry(&db, &host, ts, data)?;
+                    }
+                    _ => continue,
+                }
+                accepted += 1;
+            }
+            Ok::<_, RpcError>(json!({ "accepted": accepted }))
+        })
+        .await
+        .map_err(|e| RpcError::backend(e.to_string()))?
     }
 
     async fn events(&self, p: &Value) -> Result<Value, RpcError> {
@@ -275,7 +334,7 @@ impl Module for HubModule {
         if self.enabled {
             vec![
                 Capability::available("hub.boards", 1, &["boards_get", "boards_put"]),
-                Capability::available("hub.history", 1, &["inventory", "history", "events"]),
+                Capability::available("hub.history", 1, &["inventory", "history", "events", "report"]),
             ]
         } else {
             vec![
@@ -301,6 +360,7 @@ impl Module for HubModule {
             "inventory" => self.inventory(&params).await,
             "history" => self.history(&params).await,
             "events" => self.events(&params).await,
+            "report" => self.report(ctx, &params).await,
             _ => Err(RpcError::method_not_found()),
         }
     }
