@@ -81,3 +81,9 @@
 .deck-app .head .pill-toggle { display: none; }
 .deck-app .trow { flex: 1 1 auto; min-width: 0; }
 .deck-app .deck-subtabs { overflow-x: auto; scrollbar-width: none; flex-wrap: nowrap; }
+
+.vdisplay-tools { position: absolute; top: 10px; left: 10px; display: flex; gap: 6px; z-index: 2; }
+.vdisplay-tools button { padding: 8px 14px; border-radius: 999px; border: 1px solid rgba(255,255,255,.18); background: rgba(0,0,0,.55);
+  color: #fff; font: inherit; font-size: 13px; opacity: .55; }
+.vdisplay-tools button:hover, .vdisplay-tools button.on { opacity: 1; }
+.vdisplay-tools button.on { background: rgba(37, 99, 235, .85); }
