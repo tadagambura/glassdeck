@@ -252,3 +252,15 @@
 .nc-trace { display: flex; flex-direction: column; gap: 2px; }
 .nc-hop { display: flex; flex-direction: column; padding: 8px 12px; border-left: 2px solid rgba(74, 222, 128, .5); }
 .nc-hop.nc-arrow::before { content: '↓'; color: #64748b; font-size: 12px; }
+
+/* Cyber Networking › Hosts (deck-hosts.js) */
+.hs-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; }
+.hs-card { display: flex; flex-direction: column; gap: 10px; }
+.hs-card.cur { border-color: rgba(74, 222, 128, .45); }
+.hs-top { display: grid; grid-template-columns: auto 1fr auto; gap: 10px; align-items: center; }
+.hs-top b { display: block; font-size: 16px; }
+.hs-state { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: #94a3b8; }
+.hs-card.cur .hs-state { color: #4ade80; }
+.hs-health { margin: 0; }
+.hs-acts { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.hs-acts .btn { min-height: 44px; }
