@@ -12,10 +12,10 @@ const H = [
 ];
 
 test('the PC in use comes first with its tools; others can be used', () => {
-  const c = hostCards(H, 'a', ['health', 'power', 'services', 'network']);
+  const c = hostCards(H, 'a', ['health', 'power', 'network']);
   assert.deepEqual(c.map((x) => x.name), ['i7', 'Desk', 'Inspiron', 'N95']);
   assert.equal(c[0].state, 'in use');
-  assert.deepEqual(c[0].tools.map((t) => t[0]), ['health', 'power', 'services'], 'only pages this PC offers');
+  assert.deepEqual(c[0].tools.map((t) => t[0]), ['health', 'power'], 'only pages this PC offers');
   assert.equal(c[0].use, false);
   assert.ok(c.slice(1).every((x) => x.use && x.tools.length === 0));
 });

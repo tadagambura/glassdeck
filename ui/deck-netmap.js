@@ -133,7 +133,7 @@ if (typeof module !== 'undefined') module.exports = { netGraph, netLayout, NM_MA
 /* ---- the page ------------------------------------------------------------ */
 
 if (typeof deckPage === 'function') {
-  deckPage({ id: 'network', label: 'Network Map', parent: 'cyber', icon: SVG.monitor, cap: 'net.snapshot', showUnsupported: true, order: 20, render: deckRenderNetMap });
+  deckPage({ id: 'network', label: 'My Building Network', parent: 'cyber', icon: SVG.monitor, cap: 'net.snapshot', showUnsupported: true, order: 10, render: deckRenderNetMap });
 }
 
 const NM_KIND = {

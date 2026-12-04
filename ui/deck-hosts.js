@@ -5,9 +5,9 @@
    hub's inventory comes later (docs/CYBER.md step 6). */
 'use strict';
 
-if (typeof deckPage === 'function') deckPage({ id: 'hosts', label: 'Hosts', parent: 'cyber', icon: SVG.gear, order: 5, render: deckRenderHosts });
+if (typeof deckPage === 'function') deckPage({ id: 'hosts', label: 'Hosts', parent: 'cyber', icon: SVG.gear, order: 30, render: deckRenderHosts });
 
-const HOST_TOOLS = [['health', 'Health'], ['power', 'Power'], ['services', 'Services'], ['processes', 'Processes']];
+const HOST_TOOLS = [['health', 'Health'], ['power', 'Power'], ['processes', 'Processes']];
 
 /** hosts (GD.hosts()) → cards: { id, name, addr, state, wake, use, tools }.
     pages are the page ids this PC offers (deckPages()), for the one in use. */
