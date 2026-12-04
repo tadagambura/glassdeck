@@ -1,18 +1,48 @@
 {
-  "title": "display: Extra Display, a virtual monitor streamed to the deck (display.extend, Consequential)",
+  "title": "display: Extra Display (display.extend, Consequential) and the PC's monitors (monitor.read; arranging: display.configure, Consequential)",
   "$comment": "A gd-core SchemaStore bundle. Hand-written; owned by the core session. See docs/DISPLAY.md.",
   "$defs": {
     "StartParams": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "$id": "urn:glassdeck:v1:display:StartParams",
       "type": "object",
-      "required": ["width", "height"],
+      "required": [
+        "width",
+        "height"
+      ],
       "properties": {
-        "width": { "type": "integer", "minimum": 640, "maximum": 3840, "description": "Physical pixels." },
-        "height": { "type": "integer", "minimum": 480, "maximum": 2160, "description": "Physical pixels." },
-        "scale": { "type": "number", "minimum": 1, "maximum": 4, "description": "The deck's devicePixelRatio." },
-        "max_fps": { "type": "integer", "minimum": 1, "maximum": 60 },
-        "codecs": { "type": "array", "maxItems": 8, "items": { "type": "string", "maxLength": 64 }, "description": "What the deck decodes in hardware, best first." }
+        "width": {
+          "type": "integer",
+          "minimum": 640,
+          "maximum": 3840,
+          "description": "Physical pixels."
+        },
+        "height": {
+          "type": "integer",
+          "minimum": 480,
+          "maximum": 2160,
+          "description": "Physical pixels."
+        },
+        "scale": {
+          "type": "number",
+          "minimum": 1,
+          "maximum": 4,
+          "description": "The deck's devicePixelRatio."
+        },
+        "max_fps": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 60
+        },
+        "codecs": {
+          "type": "array",
+          "maxItems": 8,
+          "items": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "description": "What the deck decodes in hardware, best first."
+        }
       },
       "additionalProperties": false
     },
@@ -20,18 +50,43 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "$id": "urn:glassdeck:v1:display:StartResult",
       "type": "object",
-      "required": ["id", "stream", "width", "height", "codec"],
+      "required": [
+        "id",
+        "stream",
+        "width",
+        "height",
+        "codec"
+      ],
       "properties": {
-        "id": { "type": "string" },
+        "id": {
+          "type": "string"
+        },
         "stream": {
           "type": "object",
-          "required": ["path", "expires_s"],
-          "properties": { "path": { "type": "string" }, "expires_s": { "type": "integer" } },
+          "required": [
+            "path",
+            "expires_s"
+          ],
+          "properties": {
+            "path": {
+              "type": "string"
+            },
+            "expires_s": {
+              "type": "integer"
+            }
+          },
           "additionalProperties": false
         },
-        "width": { "type": "integer" },
-        "height": { "type": "integer" },
-        "codec": { "type": "string", "description": "Codec family. The exact WebCodecs string comes in the stream's 0x01 config message." }
+        "width": {
+          "type": "integer"
+        },
+        "height": {
+          "type": "integer"
+        },
+        "codec": {
+          "type": "string",
+          "description": "Codec family. The exact WebCodecs string comes in the stream's 0x01 config message."
+        }
       },
       "additionalProperties": false
     },
@@ -39,8 +94,15 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "$id": "urn:glassdeck:v1:display:StopParams",
       "type": "object",
-      "required": ["id"],
-      "properties": { "id": { "type": "string", "maxLength": 64 } },
+      "required": [
+        "id"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 64
+        }
+      },
       "additionalProperties": false
     },
     "ListParams": {
@@ -54,19 +116,37 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "$id": "urn:glassdeck:v1:display:ListResult",
       "type": "object",
-      "required": ["displays"],
+      "required": [
+        "displays"
+      ],
       "properties": {
         "displays": {
           "type": "array",
           "items": {
             "type": "object",
-            "required": ["id", "width", "height", "since", "connected"],
+            "required": [
+              "id",
+              "width",
+              "height",
+              "since",
+              "connected"
+            ],
             "properties": {
-              "id": { "type": "string" },
-              "width": { "type": "integer" },
-              "height": { "type": "integer" },
-              "since": { "type": "string" },
-              "connected": { "type": "boolean" }
+              "id": {
+                "type": "string"
+              },
+              "width": {
+                "type": "integer"
+              },
+              "height": {
+                "type": "integer"
+              },
+              "since": {
+                "type": "string"
+              },
+              "connected": {
+                "type": "boolean"
+              }
             },
             "additionalProperties": false
           }
@@ -79,6 +159,277 @@
       "$id": "urn:glassdeck:v1:display:Empty",
       "type": "object",
       "properties": {},
+      "additionalProperties": false
+    },
+    "MonitorsResult": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:display:MonitorsResult",
+      "type": "object",
+      "properties": {
+        "monitors": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "connector": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "vendor": {
+                "type": "string"
+              },
+              "product": {
+                "type": "string"
+              },
+              "serial": {
+                "type": "string"
+              },
+              "builtin": {
+                "type": "boolean"
+              },
+              "virtual": {
+                "type": "boolean",
+                "description": "An Extra Display monitor: listed, never arranged here."
+              },
+              "modes": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "width": {
+                      "type": "integer"
+                    },
+                    "height": {
+                      "type": "integer"
+                    },
+                    "refresh": {
+                      "type": "number"
+                    },
+                    "preferred_scale": {
+                      "type": "number"
+                    },
+                    "scales": {
+                      "type": "array",
+                      "items": {
+                        "type": "number"
+                      }
+                    },
+                    "current": {
+                      "type": "boolean"
+                    },
+                    "preferred": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "current",
+                    "height",
+                    "id",
+                    "preferred",
+                    "preferred_scale",
+                    "refresh",
+                    "scales",
+                    "width"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "builtin",
+              "connector",
+              "modes",
+              "name",
+              "product",
+              "serial",
+              "vendor",
+              "virtual"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "logical": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "integer"
+              },
+              "y": {
+                "type": "integer"
+              },
+              "scale": {
+                "type": "number"
+              },
+              "transform": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 7,
+                "description": "0 normal, 1 90°, 2 180°, 3 270°, 4–7 the same flipped."
+              },
+              "primary": {
+                "type": "boolean"
+              },
+              "monitors": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "connector": {
+                      "type": "string"
+                    },
+                    "mode": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "connector",
+                    "mode"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "monitors",
+              "primary",
+              "scale",
+              "transform",
+              "x",
+              "y"
+            ],
+            "additionalProperties": false
+          },
+          "description": "Screens as GNOME arranges them; x/y are in layout units (see layout_mode)."
+        },
+        "layout_mode": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "1: logical (scaled) pixels, 2: physical pixels; null if GNOME doesn't say."
+        },
+        "can_change": {
+          "type": "boolean"
+        },
+        "revert_after_s": {
+          "type": "integer"
+        },
+        "pending": {
+          "type": "boolean",
+          "description": "A trial layout is waiting for keep or revert."
+        }
+      },
+      "required": [
+        "can_change",
+        "layout_mode",
+        "logical",
+        "monitors",
+        "pending",
+        "revert_after_s"
+      ],
+      "additionalProperties": false,
+      "description": "The PC's real monitors (display.monitors)."
+    },
+    "ArrangeParams": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:display:ArrangeParams",
+      "type": "object",
+      "properties": {
+        "logical": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "integer",
+                "minimum": -32768,
+                "maximum": 32767
+              },
+              "y": {
+                "type": "integer",
+                "minimum": -32768,
+                "maximum": 32767
+              },
+              "scale": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "maximum": 4
+              },
+              "transform": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 7,
+                "description": "0 normal, 1 90°, 2 180°, 3 270°, 4–7 the same flipped."
+              },
+              "primary": {
+                "type": "boolean"
+              },
+              "monitors": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "connector": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64
+                    },
+                    "mode": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64
+                    }
+                  },
+                  "required": [
+                    "connector",
+                    "mode"
+                  ],
+                  "additionalProperties": false
+                },
+                "minItems": 1,
+                "maxItems": 4
+              }
+            },
+            "required": [
+              "monitors",
+              "scale",
+              "x",
+              "y"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 1,
+          "maxItems": 16
+        }
+      },
+      "required": [
+        "logical"
+      ],
+      "additionalProperties": false,
+      "description": "A whole new layout. Applied for a trial: it reverts after revert_after_s unless display.keep is called."
+    },
+    "ArrangeResult": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:display:ArrangeResult",
+      "type": "object",
+      "properties": {
+        "revert_after_s": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "revert_after_s"
+      ],
       "additionalProperties": false
     }
   }

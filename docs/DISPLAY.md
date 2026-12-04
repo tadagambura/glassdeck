@@ -97,3 +97,21 @@ i7 (RTX 3060, NVENC via ffmpeg, GNOME Wayland) → deck app on Tada's HP EliteBo
 - **Deck killed mid-drag** (process ended, TCP reset): the monitor disappeared in **0.9 s**. Held input is released on every stream exit (PR #60).
 - **Not yet done:** physically pulling the EliteBook's Wi-Fi. Turning the adapter off remotely needs an admin task on Tada's laptop, which wasn't authorised, so Tada should run that one by hand: start a drag, switch Wi-Fi off for about 20 s, then check that the monitor is gone and nothing is stuck.
 - **Open:** in the first run, one stream closed by itself about 12 s after it started, before any drop. The cause isn't known yet: it matched the 10 s heartbeat, as if the deck's 2 s stats hadn't reached the PC. Later runs held steady.
+
+## 8. Displays › Monitors: the PC's own monitors
+
+Capability `display.monitors` (same module). On GNOME, Wayland or X11, it reads `org.gnome.Mutter.DisplayConfig.GetCurrentState`, which GNOME Settings uses too. Other desktops get `unsupported` with a plain reason (KDE, Sway, Windows, no session). It is `degraded` (read only) when GNOME sets `ApplyMonitorsConfigAllowed` false.
+
+| Method | Scope / risk | |
+|---|---|---|
+| `display.monitors` | `monitor.read`, read | Monitors (connector, name, every mode with refresh and allowed scales, built-in, `virtual` for Extra Display), logical screens (x, y, scale, rotation 0–7, main), `layout_mode`, `can_change`, `revert_after_s`, `pending` |
+| `display.arrange` | **`display.configure`**, consequential | A whole new layout of the real monitors, checked against what the PC has (modes, scales, one main screen, no Extra Display monitors), then `ApplyMonitorsConfig` method 1 (**temporary**) |
+| `display.keep` | `display.configure`, benign | Applies the same layout again with method 2 (persistent, so GNOME remembers it) |
+| `display.revert` | `display.configure`, benign | Puts the old layout back now |
+
+A trial reverts by itself after **15 s** unless `keep` arrives, whatever happens to the deck, just like GNOME's own "Keep changes?". Only one trial at a time; only the deck that started it can settle it. `display.configure` isn't a default scope. The owner grants it on the PC: `glassdeck devices grant "<deck>" display.configure`.
+
+The deck's **Displays › Monitors** tab draws the real arrangement to scale. Rotated screens are turned, and Extra Display screens are dashed and fixed. Drag a screen and it snaps against the nearest side of another without overlapping. Each monitor has resolution (with refresh rate), scale, rotation and main-screen controls. Apply asks first, then shows **Keep these settings?** with the countdown and Keep / Undo. Without the scope, the page shows the exact grant command and stays read-only.
+
+Read live from the i7 (2026-12-04): DP-1 Lenovo 24" main, at 1920×1080@60. It also offers 99.93 Hz. HDMI-1 RTK 27" turned 90° on its right. Changing the layout hasn't been tried on the real PC yet; that waits for Tada.
+

@@ -8,6 +8,7 @@
 pub mod encoder;
 pub mod h264;
 pub mod input;
+pub mod layout;
 pub mod mutter;
 
 use std::collections::HashMap;
@@ -29,6 +30,10 @@ pub fn schema_id(name: &str) -> String {
 }
 
 pub const CAPABILITY: &str = "display.virtual";
+/// Displays › Monitors: the PC's real monitors and their arrangement.
+pub const MONITORS: &str = "display.monitors";
+/// Changing the PC's monitor layout. Not granted by default: Tada grants it.
+pub const CONFIGURE: &str = "display.configure";
 pub const SCOPE: &str = "display.extend";
 /// Virtual displays at once on one PC.
 pub const MAX_DISPLAYS: usize = 2;
@@ -55,7 +60,43 @@ static METHODS: &[MethodSpec] = &[
         params_schema: "urn:glassdeck:v1:display:ListParams",
         result_schema: "urn:glassdeck:v1:display:ListResult",
     },
+    MethodSpec {
+        name: "monitors",
+        scope: "monitor.read",
+        risk: Risk::Read,
+        params_schema: "urn:glassdeck:v1:display:ListParams",
+        result_schema: "urn:glassdeck:v1:display:MonitorsResult",
+    },
+    MethodSpec {
+        name: "arrange",
+        scope: CONFIGURE,
+        risk: Risk::Consequential,
+        params_schema: "urn:glassdeck:v1:display:ArrangeParams",
+        result_schema: "urn:glassdeck:v1:display:ArrangeResult",
+    },
+    MethodSpec {
+        name: "keep",
+        scope: CONFIGURE,
+        risk: Risk::Benign,
+        params_schema: "urn:glassdeck:v1:display:ListParams",
+        result_schema: "urn:glassdeck:v1:display:Empty",
+    },
+    MethodSpec {
+        name: "revert",
+        scope: CONFIGURE,
+        risk: Risk::Benign,
+        params_schema: "urn:glassdeck:v1:display:ListParams",
+        result_schema: "urn:glassdeck:v1:display:Empty",
+    },
 ];
+
+/// A layout applied for a trial: back to `prev` unless kept in time.
+struct Pending {
+    device: String,
+    prev: Vec<layout::ApplyLogical>,
+    new: Vec<layout::ApplyLogical>,
+    done: CancellationToken,
+}
 
 /// Message types, host → deck (docs/DISPLAY.md §2).
 pub mod msg {
@@ -79,11 +120,13 @@ struct State {
     bus: Option<zbus::Connection>,
     encoder: Option<Result<encoder::Kind, String>>,
     problem: Option<String>,
+    monitors_problem: Option<String>,
 }
 
 #[derive(Default)]
 pub struct DisplayModule {
     state: Mutex<State>,
+    pending: Arc<Mutex<Option<Pending>>>,
     displays: Arc<Mutex<HashMap<String, Arc<Entry>>>>,
 }
 
@@ -106,6 +149,86 @@ fn json_msg(kind: u8, v: &Value) -> Vec<u8> {
 }
 
 impl DisplayModule {
+    async fn dc(&self) -> Result<layout::DisplayConfig, RpcError> {
+        let (bus, problem) = {
+            let s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            (s.bus.clone(), s.monitors_problem.clone())
+        };
+        if let Some(p) = problem {
+            return Err(RpcError::unsupported(MONITORS, p));
+        }
+        let bus = bus.ok_or_else(|| RpcError::unsupported(MONITORS, "Monitor info needs a desktop session."))?;
+        layout::DisplayConfig::new(&bus).await.map_err(|e| RpcError::backend(e.to_string()))
+    }
+
+    async fn monitors(&self) -> Result<Value, RpcError> {
+        let dc = self.dc().await?;
+        let st = dc.state().await.map_err(|e| RpcError::backend(e.to_string()))?;
+        let mut v = layout::describe(&st, dc.can_change().await);
+        v["pending"] = json!(self.pending.lock().unwrap_or_else(|e| e.into_inner()).is_some());
+        Ok(v)
+    }
+
+    async fn arrange(&self, ctx: &CallCtx, p: &Value) -> Result<Value, RpcError> {
+        let dc = self.dc().await?;
+        if !dc.can_change().await {
+            return Err(RpcError::unsupported(MONITORS, "GNOME doesn't allow changing the monitor layout on this PC."));
+        }
+        if self.pending.lock().unwrap_or_else(|e| e.into_inner()).is_some() {
+            return Err(RpcError::invalid_params("/", "Keep or undo the last layout change first."));
+        }
+        let req: Vec<layout::ReqLogical> = serde_json::from_value(p["logical"].clone())
+            .map_err(|e| RpcError::invalid_params("/logical", e.to_string()))?;
+        let st = dc.state().await.map_err(|e| RpcError::backend(e.to_string()))?;
+        let new = layout::validate(&st, &req).map_err(|e| RpcError::invalid_params("/logical", e))?;
+        let prev = layout::current_layout(&st);
+        dc.apply(&new, false).await.map_err(RpcError::backend)?;
+        let done = CancellationToken::new();
+        *self.pending.lock().unwrap_or_else(|e| e.into_inner()) =
+            Some(Pending { device: ctx.device.0.clone(), prev, new, done: done.clone() });
+        tracing::info!(device = %ctx.device.0, "monitor layout changed for a trial");
+        // nobody confirmed in time (or the deck went away): put the old layout back
+        let pending = self.pending.clone();
+        tokio::spawn(async move {
+            tokio::select! {
+                _ = done.cancelled() => {}
+                _ = tokio::time::sleep(layout::REVERT_AFTER) => {
+                    let p = pending.lock().unwrap_or_else(|e| e.into_inner()).take();
+                    if let Some(p) = p {
+                        match dc.apply(&p.prev, false).await {
+                            Ok(()) => tracing::info!("monitor layout not kept: reverted"),
+                            Err(e) => tracing::warn!(%e, "couldn't revert the monitor layout"),
+                        }
+                    }
+                }
+            }
+        });
+        Ok(json!({ "revert_after_s": layout::REVERT_AFTER.as_secs() }))
+    }
+
+    /// `keep`: make the trial layout permanent. `revert`: go back now.
+    async fn settle(&self, ctx: &CallCtx, keep: bool) -> Result<Value, RpcError> {
+        let dc = self.dc().await?;
+        let p = {
+            let mut g = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+            match g.as_ref() {
+                Some(p) if p.device == ctx.device.0 => g.take(),
+                Some(_) => return Err(RpcError::not_found("Another deck is trying a layout.")),
+                None => {
+                    return Err(RpcError::not_found(
+                        "There's no layout change waiting. It may have been undone already.",
+                    ));
+                }
+            }
+        };
+        let Some(p) = p else { return Err(RpcError::not_found("There's no layout change waiting.")) };
+        p.done.cancel();
+        let r = if keep { dc.apply(&p.new, true).await } else { dc.apply(&p.prev, false).await };
+        r.map_err(RpcError::backend)?;
+        tracing::info!(device = %ctx.device.0, keep, "monitor layout settled");
+        Ok(json!({}))
+    }
+
     fn ready(&self) -> Result<(zbus::Connection, encoder::Kind), RpcError> {
         let s = self.state.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(p) = &s.problem {
@@ -246,6 +369,19 @@ fn desktop_problem(kind: &str, server: &str) -> Option<&'static str> {
     })
 }
 
+/// Why this desktop has no monitor info, or `None` on GNOME (Wayland or X11:
+/// Mutter's DisplayConfig serves both).
+fn monitors_problem(kind: &str) -> Option<&'static str> {
+    match kind {
+        "gnome" => None,
+        "kde" => Some("Monitor info and arrangement aren't on KDE Plasma yet. They need GNOME for now."),
+        "sway" => Some("Monitor info and arrangement aren't on Sway yet. They need GNOME for now."),
+        "windows" => Some("Monitor info and arrangement aren't on Windows yet."),
+        "none" => Some("Monitor info needs a desktop session, and the agent isn't running inside one."),
+        _ => Some("Monitor info and arrangement aren't on this desktop yet. They need GNOME for now."),
+    }
+}
+
 /// The deck sends `stats` every 2 s. Silence this long means the link is
 /// probably gone (Wi-Fi dropped mid-drag): let go of held input at once...
 const RELEASE_AFTER: Duration = Duration::from_secs(5);
@@ -368,19 +504,46 @@ impl Module for DisplayModule {
             }
         };
         let enc = if problem.is_none() { Some(encoder::detect().await) } else { None };
+        let mon_problem = match (monitors_problem(&host.facts.desktop.kind), &bus) {
+            (Some(p), _) => Some(p.to_string()),
+            (None, None) => Some("Monitor info needs a desktop session.".to_string()),
+            (None, Some(b)) => match layout::DisplayConfig::new(b).await {
+                Ok(dc) => dc.state().await.err().map(|e| format!("GNOME didn't list the monitors: {e}")),
+                Err(e) => Some(format!("GNOME's display settings aren't reachable: {e}")),
+            },
+        };
+        let can_change = match (&mon_problem, &bus) {
+            (None, Some(b)) => match layout::DisplayConfig::new(b).await {
+                Ok(dc) => dc.can_change().await,
+                Err(_) => false,
+            },
+            _ => false,
+        };
         let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
         s.bus = bus;
         s.problem = problem.clone();
+        s.monitors_problem = mon_problem.clone();
         s.encoder = enc.clone();
         drop(s);
-        vec![match (problem, enc) {
-            (Some(p), _) => cap.with_status(CapStatus::Unsupported, p),
-            (None, Some(Err(why))) => cap.with_status(CapStatus::Unsupported, why),
-            (None, Some(Ok(k))) if !k.hardware() => {
-                cap.with_status(CapStatus::Degraded, "No hardware video encoder: Extra Display uses the CPU.")
+        let mon = Capability::available(MONITORS, 1, &["monitors", "arrange", "keep", "revert"]);
+        let mon = match mon_problem {
+            Some(p) => mon.with_status(CapStatus::Unsupported, p),
+            None if !can_change => {
+                mon.with_status(CapStatus::Degraded, "GNOME lets GlassDeck read the monitors but not rearrange them.")
             }
-            _ => cap,
-        }]
+            None => mon,
+        };
+        vec![
+            mon,
+            match (problem, enc) {
+                (Some(p), _) => cap.with_status(CapStatus::Unsupported, p),
+                (None, Some(Err(why))) => cap.with_status(CapStatus::Unsupported, why),
+                (None, Some(Ok(k))) if !k.hardware() => {
+                    cap.with_status(CapStatus::Degraded, "No hardware video encoder: Extra Display uses the CPU.")
+                }
+                _ => cap,
+            },
+        ]
     }
 
     fn methods(&self) -> &'static [MethodSpec] {
@@ -390,6 +553,10 @@ impl Module for DisplayModule {
     async fn call(&self, ctx: &CallCtx, method: &str, params: Value) -> Result<Value, RpcError> {
         match method {
             "start" => self.start(ctx, &params).await,
+            "monitors" => self.monitors().await,
+            "arrange" => self.arrange(ctx, &params).await,
+            "keep" => self.settle(ctx, true).await,
+            "revert" => self.settle(ctx, false).await,
             "stop" => {
                 let id = params["id"].as_str().unwrap_or_default();
                 let d = self.displays.lock().unwrap_or_else(|e| e.into_inner());
@@ -444,6 +611,14 @@ mod tests {
         ] {
             let p = desktop_problem(kind, server).unwrap_or_default();
             assert!(p.contains(says), "{kind}/{server}: {p}");
+        }
+    }
+
+    #[test]
+    fn monitors_work_on_gnome_only_for_now() {
+        assert_eq!(monitors_problem("gnome"), None);
+        for k in ["kde", "sway", "windows", "none", "other"] {
+            assert!(monitors_problem(k).is_some(), "{k}");
         }
     }
 

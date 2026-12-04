@@ -24,7 +24,7 @@ test('the main navigation is exactly the five pages of the brief', () => {
 });
 
 test('every page shipped in ui/ is a tab of a main page', () => {
-  for (const f of ['deck-apps.js', 'deck-health.js', 'deck-media.js', 'deck-processes.js', 'deck-sound.js', 'deck-power.js', 'deck-services.js', 'deck-widgets.js', 'deck-display.js']) {
+  for (const f of ['deck-apps.js', 'deck-health.js', 'deck-media.js', 'deck-processes.js', 'deck-sound.js', 'deck-power.js', 'deck-services.js', 'deck-widgets.js', 'deck-display.js', 'deck-monitors.js']) {
     const m = read(f).match(/deckPage\(\{[\s\S]*?parent:\s*'(\w+)'/);
     assert.ok(m, `${f} has no parent`);
     assert.ok(['home', 'media', 'apps', 'displays', 'cyber'].includes(m[1]), `${f}: ${m[1]}`);
@@ -37,7 +37,6 @@ test('pages map to their main page; one without a parent goes under More', () =>
   assert.equal(X.DECK_PAGES.find((p) => p.id === 'extra').more, true);
   assert.equal(X.deckMainOf('overview'), 'home');
   assert.equal(X.deckMainOf('network'), 'cyber');
-  assert.equal(X.deckMainOf('monitors'), 'displays');
   assert.equal(X.deckMainOf('nope'), 'home');
   assert.throws(() => X.deckPage({ id: 'bad', parent: 'health', render() {} }));
 });
