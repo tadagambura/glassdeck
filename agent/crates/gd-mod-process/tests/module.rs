@@ -113,10 +113,12 @@ async fn list_streams_until_cancelled() {
 
 // ---- real processes: children this test spawns, nothing else ----
 
+#[cfg(unix)]
 fn live() -> ProcessModule {
     ProcessModule::default()
 }
 
+#[cfg(unix)]
 async fn row_for(m: &ProcessModule, pid: u32) -> Value {
     let v = m.call(&ctx(), "list", json!({"sort": "name", "limit": 500})).await.unwrap();
     store().check(&schema_id("ListResult"), &v).unwrap();
