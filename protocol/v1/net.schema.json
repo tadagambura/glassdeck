@@ -300,12 +300,28 @@
         },
         "state": {
           "type": "string"
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name_src": {
+          "enum": [
+            "reverse-dns",
+            "mdns",
+            null
+          ],
+          "description": "Where name came from; a name is a hint, not an identity."
         }
       },
       "required": [
         "dev",
         "ip",
         "mac",
+        "name",
+        "name_src",
         "state"
       ],
       "additionalProperties": false,
@@ -930,12 +946,28 @@
               },
               "state": {
                 "type": "string"
+              },
+              "name": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "name_src": {
+                "enum": [
+                  "reverse-dns",
+                  "mdns",
+                  null
+                ],
+                "description": "Where name came from; a name is a hint, not an identity."
               }
             },
             "required": [
               "dev",
               "ip",
               "mac",
+              "name",
+              "name_src",
               "state"
             ],
             "additionalProperties": false,

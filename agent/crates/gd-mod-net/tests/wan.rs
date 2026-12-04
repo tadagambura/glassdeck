@@ -145,3 +145,32 @@ async fn live_wan() {
         v["evidence"]
     );
 }
+
+struct Counting(std::sync::Mutex<u32>);
+
+#[gd_core::async_trait]
+impl gd_mod_net::names::Resolver for Counting {
+    async fn name(&self, ip: IpAddr) -> Option<(String, &'static str)> {
+        *self.0.lock().unwrap() += 1;
+        (ip.to_string() == "192.168.1.126").then(|| ("archibald.lan".to_string(), "reverse-dns"))
+    }
+}
+
+#[tokio::test]
+async fn neighbour_names_are_hints_and_cached() {
+    let r = Arc::new(Counting(std::sync::Mutex::new(0)));
+    let c = gd_mod_net::names::Cache::new(r.clone());
+    let mut nbs = vec![json!({ "ip": "192.168.1.126" }), json!({ "ip": "192.168.1.50" })];
+    c.name_all(&mut nbs).await;
+    assert_eq!((&nbs[0]["name"], &nbs[0]["name_src"]), (&json!("archibald.lan"), &json!("reverse-dns")));
+    assert!(nbs[1]["name"].is_null() && nbs[1]["name_src"].is_null());
+    c.name_all(&mut nbs).await;
+    assert_eq!(*r.0.lock().unwrap(), 2, "second snapshot is served from the cache, misses too");
+}
+
+#[tokio::test]
+#[ignore]
+async fn live_reverse_dns() {
+    use gd_mod_net::names::Resolver;
+    eprintln!("{:?}", gd_mod_net::names::ReverseDns.name("192.168.1.126".parse().unwrap()).await);
+}

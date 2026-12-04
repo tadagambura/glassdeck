@@ -8,6 +8,7 @@
 //! on the Docker socket, never from deck input. A source that's missing
 //! shows up in `notes`, never as made-up data. Schemas: `protocol/v1/net.schema.json`.
 
+pub mod names;
 pub mod wan;
 
 use std::sync::Arc;
@@ -241,13 +242,14 @@ impl Source for Commands {
 }
 
 pub fn module() -> Arc<dyn Module> {
-    Arc::new(NetModule::new(Arc::new(Commands)).with_sockets(Arc::new(Proc)))
+    Arc::new(NetModule::new(Arc::new(Commands)).with_sockets(Arc::new(Proc)).with_names(Arc::new(names::ReverseDns)))
 }
 
 pub struct NetModule {
     src: Arc<dyn Source>,
     socks: Arc<dyn Sockets>,
     wan: Arc<dyn wan::Prober>,
+    names: Arc<names::Cache>,
 }
 
 fn kind(name: &str, link_type: &str) -> &'static str {
@@ -432,11 +434,21 @@ impl NetModule {
                 Default::default()
             }
         }
-        Self { src, socks: Arc::new(None_), wan: Arc::new(wan::System) }
+        Self {
+            src,
+            socks: Arc::new(None_),
+            wan: Arc::new(wan::System),
+            names: Arc::new(names::Cache::new(Arc::new(names::NoNames))),
+        }
     }
 
     pub fn with_sockets(mut self, socks: Arc<dyn Sockets>) -> Self {
         self.socks = socks;
+        self
+    }
+
+    pub fn with_names(mut self, n: Arc<dyn names::Resolver>) -> Self {
+        self.names = Arc::new(names::Cache::new(n));
         self
     }
 
@@ -495,10 +507,11 @@ impl NetModule {
             notes.push(format!("No routes: {e}"));
             vec![]
         });
-        let nbs = self.src.run(IP_NEIGH).await.and_then(|t| neighbours(&t)).unwrap_or_else(|e| {
+        let mut nbs = self.src.run(IP_NEIGH).await.and_then(|t| neighbours(&t)).unwrap_or_else(|e| {
             notes.push(format!("No neighbours: {e}"));
             vec![]
         });
+        self.names.name_all(&mut nbs).await;
         let ts = match self.src.run(TS_STATUS).await.and_then(|t| tailscale(&t)) {
             Ok(t) => t,
             Err(e) => {
