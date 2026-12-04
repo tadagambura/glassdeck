@@ -181,9 +181,18 @@ async fn run(paths: Paths) -> Result<(), String> {
         tokio::spawn(server.clone().serve(l, stop.clone()));
     }
 
-    let ctl = control::bind(&paths.control_socket()).map_err(|e| format!("control socket: {e}"))?;
-    let ctx = Arc::new(control::Ctx { server: server.clone(), devices, pairing, name: name.clone(), port: cfg.port() });
-    tokio::spawn(control::serve(ctl, ctx, stop.clone()));
+    #[cfg(unix)]
+    {
+        let ctl = control::bind(&paths.control_socket()).map_err(|e| format!("control socket: {e}"))?;
+        let ctx =
+            Arc::new(control::Ctx { server: server.clone(), devices, pairing, name: name.clone(), port: cfg.port() });
+        tokio::spawn(control::serve(ctl, ctx, stop.clone()));
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (devices, pairing);
+        tracing::warn!("no control socket on Windows yet: `glassdeck pair` and `devices` won't reach this agent");
+    }
 
     let _advert = match (cfg.advertise, system_bus) {
         (true, Some(bus)) => match advertise::start(&bus, &name, cfg.port(), server.host_id()).await {
@@ -206,6 +215,12 @@ async fn run(paths: Paths) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(not(unix))]
+async fn wait_for_signal() {
+    let _ = tokio::signal::ctrl_c().await;
+}
+
+#[cfg(unix)]
 async fn wait_for_signal() {
     use tokio::signal::unix::{SignalKind, signal};
     match signal(SignalKind::terminate()) {

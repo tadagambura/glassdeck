@@ -229,21 +229,18 @@ impl ProcessModule {
                 format!("{} keeps the system or your session running, so GlassDeck won't end it.", p.name),
             ));
         }
-        let target = rustix::process::Pid::from_raw(pid as i32)
-            .ok_or_else(|| RpcError::invalid_params("/pid", "That isn't a valid process id."))?;
-        let send = |sig| match rustix::process::kill_process(target, sig) {
+        let send = |hard| match signal(pid, hard) {
             Ok(()) => Ok(()),
-            Err(rustix::io::Errno::SRCH) => Ok(()),
             Err(e) => Err(RpcError::backend(format!("Couldn't signal {}: {e}", p.name))),
         };
-        send(rustix::process::Signal::TERM)?;
+        send(false)?;
         if self.wait_gone(ctx, pid, start, TERM_GRACE).await? {
             return Ok(json!({ "how": "terminated" }));
         }
         // re-check identity right before the hard kill: the pid can't have been reused
         // while the old process still exists, but be exact anyway
         if self.alive(pid, start) {
-            send(rustix::process::Signal::KILL)?;
+            send(true)?;
         }
         if self.wait_gone(ctx, pid, start, KILL_GRACE).await? {
             Ok(json!({ "how": "killed" }))
@@ -251,6 +248,23 @@ impl ProcessModule {
             Err(RpcError::backend(format!("{} didn't end, even after SIGKILL.", p.name)))
         }
     }
+}
+
+/// SIGTERM, or SIGKILL when `hard`. A process that's already gone is fine.
+#[cfg(unix)]
+fn signal(pid: u32, hard: bool) -> Result<(), String> {
+    use rustix::process::{Pid, Signal, kill_process};
+    let target = i32::try_from(pid).ok().and_then(Pid::from_raw).ok_or("not a valid process id")?;
+    match kill_process(target, if hard { Signal::KILL } else { Signal::TERM }) {
+        Ok(()) | Err(rustix::io::Errno::SRCH) => Ok(()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+/// Windows has no procfs, so the module reports unsupported and never gets here.
+#[cfg(not(unix))]
+fn signal(_pid: u32, _hard: bool) -> Result<(), String> {
+    Err("ending processes isn't supported on this system".into())
 }
 
 #[async_trait]
@@ -262,7 +276,14 @@ impl Module for ProcessModule {
     async fn probe(&self, _host: &Host) -> Vec<Capability> {
         let ok = std::fs::metadata(self.proc_dir().join("stat")).is_ok();
         let cap = Capability::available("process.list", 1, &["list", "end"]);
-        vec![if ok { cap } else { cap.with_status(gd_core::CapStatus::Unsupported, "/proc isn't readable.") }]
+        vec![if ok {
+            cap
+        } else {
+            cap.with_status(
+                gd_core::CapStatus::Unsupported,
+                if cfg!(windows) { "The process list isn't on Windows yet." } else { "/proc isn't readable." },
+            )
+        }]
     }
 
     fn methods(&self) -> &'static [MethodSpec] {
