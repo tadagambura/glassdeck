@@ -783,6 +783,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "gd-mod-registry"
+version = "0.1.0"
+dependencies = [
+ "gd-core",
+ "rusqlite",
+ "serde_json",
+ "tempfile",
+ "time",
+ "tokio",
+ "tokio-util",
+]
+
+[[package]]
 name = "gd-mod-services"
 version = "0.1.0"
 dependencies = [
@@ -913,6 +926,7 @@ dependencies = [
  "gd-mod-net",
  "gd-mod-power",
  "gd-mod-process",
+ "gd-mod-registry",
  "gd-mod-services",
  "gd-mod-soundboard",
  "gd-mod-system",
