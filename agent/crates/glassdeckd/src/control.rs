@@ -3,6 +3,8 @@
 //! `$XDG_RUNTIME_DIR/glassdeck` (0700), and only processes of the agent's own
 //! user are served (checked with SO_PEERCRED).
 
+#![cfg_attr(not(unix), allow(dead_code, unused_imports))] // the socket side is Unix-only for now
+
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
