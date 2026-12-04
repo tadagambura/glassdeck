@@ -200,7 +200,8 @@ pub struct Known {
     pub ip: std::net::Ipv4Addr,
     /// For Wake-on-LAN from this agent.
     pub mac: Option<[u8; 6]>,
-    /// `ssh -i key user@ip` with a key the host restricts to powering off.
+    /// `ssh -i key user@ip poweroff`: the host restricts the key to a forced
+    /// command that accepts only `poweroff` (like archie-remote-poweroff).
     pub shutdown: Option<(String, String)>,
 }
 
@@ -661,6 +662,7 @@ impl NetModule {
                 "-o",
                 "IdentitiesOnly=yes",
                 &format!("{user}@{}", k.ip),
+                "poweroff",
             ])
             .stdin(std::process::Stdio::null())
             .kill_on_drop(true)
