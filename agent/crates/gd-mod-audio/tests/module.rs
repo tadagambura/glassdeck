@@ -19,16 +19,43 @@ fn dump() -> String {
 #[derive(Default)]
 struct Fake {
     fail: bool,
+    /// adds a second output (id 900, "USB Headset") to the i7's graph
+    two_outputs: bool,
     calls: Mutex<Vec<String>>,
+}
+
+fn dump_two() -> String {
+    let mut v: Vec<Value> = serde_json::from_str(&dump()).unwrap();
+    v.push(json!({
+        "id": 900, "type": "PipeWire:Interface:Node",
+        "info": { "state": "suspended", "props": { "media.class": "Audio/Sink", "node.name": "alsa_output.usb-headset", "node.description": "USB Headset" },
+                  "params": { "Props": [{ "channelVolumes": [1.0, 1.0], "mute": false }] } }
+    }));
+    v.push(json!({
+        "id": 901, "type": "PipeWire:Interface:Node",
+        "info": { "state": "suspended", "props": { "media.class": "Audio/Source", "node.name": "alsa_input.usb-headset", "node.description": "USB Headset Mic" },
+                  "params": { "Props": [{ "channelVolumes": [1.0], "mute": false }] } }
+    }));
+    serde_json::to_string(&v).unwrap()
 }
 
 #[async_trait]
 impl Backend for Fake {
     async fn dump(&self) -> Result<String, String> {
-        if self.fail { Err("Host is down".into()) } else { Ok(dump()) }
+        if self.fail {
+            Err("Host is down".into())
+        } else if self.two_outputs {
+            Ok(dump_two())
+        } else {
+            Ok(dump())
+        }
     }
     async fn wpctl(&self, args: &[String]) -> Result<(), String> {
         self.calls.lock().unwrap().push(args.join(" "));
+        Ok(())
+    }
+    async fn metadata(&self, args: &[String]) -> Result<(), String> {
+        self.calls.lock().unwrap().push(format!("pw-metadata {}", args.join(" ")));
         Ok(())
     }
 }
@@ -162,4 +189,55 @@ async fn live_mixer() {
     let v = m.call(&ctx(), "mixer", json!({})).await.unwrap();
     store().check(&schema_id("MixerResult"), &v).unwrap();
     eprintln!("{}", serde_json::to_string_pretty(&v).unwrap());
+}
+
+#[tokio::test]
+async fn streams_are_listed_with_the_device_they_use() {
+    let (m, _) = with(Fake::default());
+    let v = m.call(&ctx(), "mixer", json!({})).await.unwrap();
+    store().check(&schema_id("MixerResult"), &v).unwrap();
+    let st = v["streams"].as_array().unwrap();
+    assert_eq!(st.len(), 5);
+    let play: Vec<_> = st.iter().filter(|s| s["kind"] == "playback").collect();
+    assert_eq!(play.len(), 2);
+    assert!(play.iter().all(|s| s["device"] == 135), "both play to the HDMI output: {play:?}");
+    // recordings of the HDMI output's monitor: linked from 135
+    assert!(st.iter().filter(|s| s["kind"] == "record").all(|s| s["device"] == 135));
+}
+
+#[tokio::test]
+async fn one_stream_volume_and_mute() {
+    let (m, f) = with(Fake::default());
+    m.call(&ctx(), "stream_set", json!({ "id": 71, "volume_pct": 50, "muted": true })).await.unwrap();
+    assert_eq!(*f.calls.lock().unwrap(), vec!["set-volume --limit 1.5 71 0.5000", "set-mute 71 1"]);
+    let e = m.call(&ctx(), "stream_set", json!({ "id": 135, "muted": true })).await.unwrap_err();
+    assert_eq!(e.code, error::NOT_FOUND, "a device isn't a stream");
+    let e = m.call(&ctx(), "stream_set", json!({ "id": 71 })).await.unwrap_err();
+    assert_eq!(e.code, error::INVALID_PARAMS);
+}
+
+#[tokio::test]
+async fn moving_a_stream_uses_target_object_and_checks_direction() {
+    let (m, f) = with(Fake { two_outputs: true, ..Default::default() });
+    m.call(&ctx(), "move_stream", json!({ "id": 71, "device": 900 })).await.unwrap();
+    assert_eq!(*f.calls.lock().unwrap(), vec!["pw-metadata 71 target.object alsa_output.usb-headset"]);
+    // a playback stream can't go to an input, and a recording can't go to an output
+    let e = m.call(&ctx(), "move_stream", json!({ "id": 71, "device": 901 })).await.unwrap_err();
+    assert_eq!(e.code, error::NOT_FOUND);
+    let e = m.call(&ctx(), "move_stream", json!({ "id": 98, "device": 900 })).await.unwrap_err();
+    assert_eq!(e.code, error::NOT_FOUND);
+    m.call(&ctx(), "move_stream", json!({ "id": 98, "device": 901 })).await.unwrap();
+    let e = m.call(&ctx(), "move_stream", json!({ "id": 5555, "device": 900 })).await.unwrap_err();
+    assert_eq!(e.code, error::NOT_FOUND, "an ended stream");
+    assert_eq!(f.calls.lock().unwrap().len(), 2, "nothing ran for the refused moves");
+}
+
+#[test]
+fn switching_and_moving_are_consequential() {
+    let (m, _) = with(Fake::default());
+    let risk = |n: &str| m.methods().iter().find(|s| s.name == n).unwrap().risk;
+    assert_eq!(risk("set_default"), Risk::Consequential);
+    assert_eq!(risk("move_stream"), Risk::Consequential);
+    assert_eq!(risk("stream_set"), Risk::Benign);
+    assert_eq!(risk("set_volume"), Risk::Benign);
 }
