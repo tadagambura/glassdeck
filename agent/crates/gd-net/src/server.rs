@@ -297,7 +297,10 @@ impl Server {
                 tokio::select! {
                     _ = c.cancelled() => break,
                     m = out_rx.recv() => match m {
-                        Some(bytes) => if sink.send(Message::Binary(bytes.into())).await.is_err() { break },
+                        Some(bytes) => if let Err(e) = sink.send(Message::Binary(bytes.into())).await {
+                            tracing::info!(stream = id, error = %e, "stream: write error");
+                            break;
+                        },
                         None => break, // the module finished
                     }
                 }
@@ -312,7 +315,10 @@ impl Server {
                     _ = c.cancelled() => break,
                     m = source.next() => match m {
                         Some(Ok(Message::Text(t))) => { let _ = in_tx.try_send(t.as_str().to_string()); }
-                        Some(Ok(Message::Binary(_))) | Some(Ok(Message::Close(_))) | Some(Err(_)) | None => break,
+                        Some(Ok(Message::Binary(_))) => { tracing::info!(stream = id, "stream: the deck sent binary; closing"); break }
+                        Some(Ok(Message::Close(f))) => { tracing::info!(stream = id, frame = ?f, "stream: the deck closed it"); break }
+                        Some(Err(e)) => { tracing::info!(stream = id, error = %e, "stream: read error"); break }
+                        None => { tracing::info!(stream = id, "stream: the connection ended"); break }
                         Some(Ok(_)) => {}
                     }
                 }

@@ -303,10 +303,13 @@ impl DisplayModule {
         let handler: gd_core::StreamHandler = Box::new(move |conn: StreamConn| {
             Box::pin(async move {
                 e2.connected.store(true, Ordering::SeqCst);
+                // only once frames flow: changing the layout while the encoder
+                // is still connecting to the new monitor ends the stream
+                let live = CancellationToken::new();
                 if let Some((dc, prev)) = keep.clone() {
-                    tokio::spawn(place_virtual(dc, prev, side));
+                    tokio::spawn(when_live(live.clone(), e2.stop.clone(), place_virtual(dc, prev, side)));
                 }
-                run(conn, &vm2, kind, width, height, max_fps, &e2.stop).await;
+                run(conn, &vm2, kind, width, height, max_fps, &e2.stop, &live).await;
                 e2.stop.cancel();
                 vm2.stop().await;
                 if let Some((dc, prev)) = keep {
@@ -347,6 +350,7 @@ impl DisplayModule {
 
 /// Streams one display until the deck hangs up, the display is stopped or the
 /// encoder dies, then lets go of any button, touch or key the deck still held.
+#[allow(clippy::too_many_arguments)]
 async fn run(
     conn: StreamConn,
     vm: &mutter::VirtualMonitor,
@@ -355,9 +359,10 @@ async fn run(
     height: u32,
     max_fps: u32,
     stop: &CancellationToken,
+    live: &CancellationToken,
 ) {
     let mut input = input::Input::new(width, height);
-    stream(conn, vm, &mut input, kind, width, height, max_fps, stop).await;
+    stream(conn, vm, &mut input, kind, width, height, max_fps, stop, live).await;
     input.release_all(vm).await;
 }
 
@@ -388,6 +393,32 @@ fn desktop_problem(kind: &str, server: &str) -> Option<&'static str> {
         (_, "x11") => "Extra Display doesn't work on X11 desktops. It needs GNOME on Wayland.",
         _ => "Extra Display doesn't work on this desktop yet. It needs GNOME on Wayland.",
     })
+}
+
+const SETTLE_BEFORE_PLACING: Duration = Duration::from_secs(1);
+
+/// Runs `then` once the first frame has gone to the deck (`live`); never if
+/// the display ends first. Returns whether it ran.
+async fn when_live(
+    live: CancellationToken,
+    ended: CancellationToken,
+    then: impl std::future::Future<Output = ()>,
+) -> bool {
+    tokio::select! {
+        biased;
+        () = ended.cancelled() => false,
+        () = live.cancelled() => {
+            // and a moment longer: a layout change in the stream's first
+            // instants ended it; once video has flowed for a while it holds
+            tokio::select! {
+                biased;
+                () = ended.cancelled() => return false,
+                () = tokio::time::sleep(SETTLE_BEFORE_PLACING) => {}
+            }
+            then.await;
+            true
+        }
+    }
 }
 
 /// Once GNOME shows the Extra Display monitor, lays the screens out again:
@@ -475,6 +506,7 @@ async fn stream(
     height: u32,
     max_fps: u32,
     stop: &CancellationToken,
+    live: &CancellationToken,
 ) {
     let bye = |reason: &str| json_msg(msg::BYE, &json!({ "reason": reason }));
     let mut enc = match encoder::Encoder::spawn(kind, vm.node, width, height, max_fps) {
@@ -495,7 +527,10 @@ async fn stream(
         let mut aus = Vec::new();
         tokio::select! {
             _ = stop.cancelled() => break Some("The extra display was turned off on the PC."),
-            _ = conn.closed.cancelled() => break None,
+            _ = conn.closed.cancelled() => {
+                tracing::info!("extra display stream: the connection closed");
+                break None;
+            }
             _ = tick.tick() => match liveness(heard.elapsed()) {
                 Liveness::Fine => {}
                 Liveness::Release => input.release_all(vm).await,
@@ -506,7 +541,10 @@ async fn stream(
                     heard = Instant::now();
                     input.handle(vm, &text).await
                 }
-                None => break None,
+                None => {
+                    tracing::info!("extra display stream: the deck's input ended");
+                    break None;
+                }
             },
             r = enc.out.read(&mut buf) => match r {
                 Ok(0) | Err(_) => break Some("The video encoder stopped."),
@@ -531,14 +569,18 @@ async fn stream(
             }
             let m = frame(if key { msg::KEY } else { msg::DELTA }, t0.elapsed().as_micros() as u64, &au);
             match conn.out.try_send(m) {
-                Ok(()) => {}
+                Ok(()) => live.cancel(),
                 // the deck is behind: drop frames until the next key frame
                 Err(tokio::sync::mpsc::error::TrySendError::Full(_)) => need_key = true,
-                Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) => return,
+                Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) => {
+                    tracing::info!("extra display stream: the connection's sender closed");
+                    return;
+                }
             }
         }
     };
     if let Some(r) = reason {
+        tracing::info!(reason = r, "extra display stream ended");
         let _ = tokio::time::timeout(Duration::from_secs(1), conn.out.send(bye(r))).await;
     }
 }
@@ -654,6 +696,29 @@ impl Module for DisplayModule {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The layout must not change before the first frame is out: doing it
+    /// while the encoder connects ended every stream after 0.7 s (#80).
+    #[tokio::test]
+    async fn placement_waits_for_the_first_frame() {
+        use std::sync::atomic::AtomicBool;
+        let (live, ended) = (CancellationToken::new(), CancellationToken::new());
+        let placed = Arc::new(AtomicBool::new(false));
+        let p = placed.clone();
+        let task = tokio::spawn(when_live(live.clone(), ended.clone(), async move { p.store(true, Ordering::SeqCst) }));
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(!placed.load(Ordering::SeqCst), "placed before any frame was sent");
+        live.cancel();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(!placed.load(Ordering::SeqCst), "placed right on the first frame, without settling");
+        assert!(task.await.expect("placement task"));
+        assert!(placed.load(Ordering::SeqCst));
+        // a display that ends before its first frame never touches the layout
+        let (live, ended) = (CancellationToken::new(), CancellationToken::new());
+        let task = tokio::spawn(when_live(live, ended.clone(), async { panic!("placed after the end") }));
+        ended.cancel();
+        assert!(!task.await.expect("placement task"));
+    }
 
     #[test]
     fn every_desktop_gets_an_honest_reason() {
