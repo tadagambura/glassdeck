@@ -31,6 +31,7 @@ gd-mod-media = { path = "../gd-mod-media" }
 gd-mod-power = { path = "../gd-mod-power" }
 gd-mod-services = { path = "../gd-mod-services" }
 gd-mod-hub = { path = "../gd-mod-hub" }
+gd-mod-net = { path = "../gd-mod-net" }
 gd-mod-process = { path = "../gd-mod-process" }
 gd-mod-soundboard = { path = "../gd-mod-soundboard" }
 gd-mod-system = { path = "../gd-mod-system" }

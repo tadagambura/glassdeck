@@ -1,0 +1,657 @@
+{
+  "title": "net: this host's interfaces, routes, LAN neighbours and Tailscale peers for the Cyber Networking map (scope monitor.read, Read). See docs/CYBER.md.",
+  "$comment": "A gd-core SchemaStore bundle; see gen_modules.py.",
+  "$defs": {
+    "SnapshotParams": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:net:SnapshotParams",
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false,
+      "description": "No parameters."
+    },
+    "Interface": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:net:Interface",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "kind": {
+          "enum": [
+            "ethernet",
+            "wifi",
+            "tailscale",
+            "docker",
+            "bridge",
+            "veth",
+            "loopback",
+            "other"
+          ]
+        },
+        "up": {
+          "type": "boolean"
+        },
+        "mac": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "addrs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "addr": {
+                "type": "string",
+                "minLength": 2,
+                "maxLength": 64
+              },
+              "prefix": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 128
+              }
+            },
+            "required": [
+              "addr",
+              "prefix"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "addrs",
+        "kind",
+        "mac",
+        "name",
+        "up"
+      ],
+      "additionalProperties": false
+    },
+    "Route": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:net:Route",
+      "type": "object",
+      "properties": {
+        "dst": {
+          "type": "string"
+        },
+        "gateway": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 2,
+          "maxLength": 64
+        },
+        "dev": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "src": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 2,
+          "maxLength": 64
+        }
+      },
+      "required": [
+        "dev",
+        "dst",
+        "gateway",
+        "src"
+      ],
+      "additionalProperties": false
+    },
+    "Neighbour": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:net:Neighbour",
+      "type": "object",
+      "properties": {
+        "ip": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 64
+        },
+        "mac": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "dev": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "state": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "dev",
+        "ip",
+        "mac",
+        "state"
+      ],
+      "additionalProperties": false,
+      "description": "From the kernel's neighbour table: confirmed on that link."
+    },
+    "Peer": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:net:Peer",
+      "type": "object",
+      "properties": {
+        "host": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "dns": {
+          "type": "string"
+        },
+        "os": {
+          "type": "string"
+        },
+        "ips": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 64
+          }
+        },
+        "online": {
+          "type": "boolean"
+        },
+        "path": {
+          "enum": [
+            "direct",
+            "relay",
+            "idle"
+          ],
+          "description": "direct: a direct connection now; relay: through DERP; idle: no traffic, so no path yet."
+        },
+        "relay": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "last_seen": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "dns",
+        "host",
+        "ips",
+        "last_seen",
+        "online",
+        "os",
+        "path",
+        "relay"
+      ],
+      "additionalProperties": false
+    },
+    "Tailscale": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:net:Tailscale",
+      "type": "object",
+      "properties": {
+        "state": {
+          "type": "string"
+        },
+        "self": {
+          "type": "object",
+          "properties": {
+            "host": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "dns": {
+              "type": "string"
+            },
+            "os": {
+              "type": "string"
+            },
+            "ips": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 2,
+                "maxLength": 64
+              }
+            },
+            "online": {
+              "type": "boolean"
+            },
+            "path": {
+              "enum": [
+                "direct",
+                "relay",
+                "idle"
+              ],
+              "description": "direct: a direct connection now; relay: through DERP; idle: no traffic, so no path yet."
+            },
+            "relay": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "last_seen": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "date-time"
+            }
+          },
+          "required": [
+            "dns",
+            "host",
+            "ips",
+            "last_seen",
+            "online",
+            "os",
+            "path",
+            "relay"
+          ],
+          "additionalProperties": false
+        },
+        "peers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "host": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "dns": {
+                "type": "string"
+              },
+              "os": {
+                "type": "string"
+              },
+              "ips": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 2,
+                  "maxLength": 64
+                }
+              },
+              "online": {
+                "type": "boolean"
+              },
+              "path": {
+                "enum": [
+                  "direct",
+                  "relay",
+                  "idle"
+                ],
+                "description": "direct: a direct connection now; relay: through DERP; idle: no traffic, so no path yet."
+              },
+              "relay": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "last_seen": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              }
+            },
+            "required": [
+              "dns",
+              "host",
+              "ips",
+              "last_seen",
+              "online",
+              "os",
+              "path",
+              "relay"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "peers",
+        "self",
+        "state"
+      ],
+      "additionalProperties": false
+    },
+    "SnapshotResult": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:net:SnapshotResult",
+      "type": "object",
+      "properties": {
+        "interfaces": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "kind": {
+                "enum": [
+                  "ethernet",
+                  "wifi",
+                  "tailscale",
+                  "docker",
+                  "bridge",
+                  "veth",
+                  "loopback",
+                  "other"
+                ]
+              },
+              "up": {
+                "type": "boolean"
+              },
+              "mac": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "addrs": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "addr": {
+                      "type": "string",
+                      "minLength": 2,
+                      "maxLength": 64
+                    },
+                    "prefix": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 128
+                    }
+                  },
+                  "required": [
+                    "addr",
+                    "prefix"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "addrs",
+              "kind",
+              "mac",
+              "name",
+              "up"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "routes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "dst": {
+                "type": "string"
+              },
+              "gateway": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "minLength": 2,
+                "maxLength": 64
+              },
+              "dev": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "src": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "minLength": 2,
+                "maxLength": 64
+              }
+            },
+            "required": [
+              "dev",
+              "dst",
+              "gateway",
+              "src"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "neighbours": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "ip": {
+                "type": "string",
+                "minLength": 2,
+                "maxLength": 64
+              },
+              "mac": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "dev": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "state": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "dev",
+              "ip",
+              "mac",
+              "state"
+            ],
+            "additionalProperties": false,
+            "description": "From the kernel's neighbour table: confirmed on that link."
+          }
+        },
+        "tailscale": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "state": {
+                  "type": "string"
+                },
+                "self": {
+                  "type": "object",
+                  "properties": {
+                    "host": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
+                    },
+                    "dns": {
+                      "type": "string"
+                    },
+                    "os": {
+                      "type": "string"
+                    },
+                    "ips": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 2,
+                        "maxLength": 64
+                      }
+                    },
+                    "online": {
+                      "type": "boolean"
+                    },
+                    "path": {
+                      "enum": [
+                        "direct",
+                        "relay",
+                        "idle"
+                      ],
+                      "description": "direct: a direct connection now; relay: through DERP; idle: no traffic, so no path yet."
+                    },
+                    "relay": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "last_seen": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time"
+                    }
+                  },
+                  "required": [
+                    "dns",
+                    "host",
+                    "ips",
+                    "last_seen",
+                    "online",
+                    "os",
+                    "path",
+                    "relay"
+                  ],
+                  "additionalProperties": false
+                },
+                "peers": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "host": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200
+                      },
+                      "dns": {
+                        "type": "string"
+                      },
+                      "os": {
+                        "type": "string"
+                      },
+                      "ips": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 2,
+                          "maxLength": 64
+                        }
+                      },
+                      "online": {
+                        "type": "boolean"
+                      },
+                      "path": {
+                        "enum": [
+                          "direct",
+                          "relay",
+                          "idle"
+                        ],
+                        "description": "direct: a direct connection now; relay: through DERP; idle: no traffic, so no path yet."
+                      },
+                      "relay": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "last_seen": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "format": "date-time"
+                      }
+                    },
+                    "required": [
+                      "dns",
+                      "host",
+                      "ips",
+                      "last_seen",
+                      "online",
+                      "os",
+                      "path",
+                      "relay"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              },
+              "required": [
+                "peers",
+                "self",
+                "state"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "notes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Plain reasons for anything missing, e.g. Tailscale isn't running."
+        },
+        "taken_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "interfaces",
+        "neighbours",
+        "notes",
+        "routes",
+        "tailscale",
+        "taken_at"
+      ],
+      "additionalProperties": false
+    }
+  }
+}
