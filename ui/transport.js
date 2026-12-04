@@ -99,6 +99,8 @@
       /** Wake-on-LAN to a paired PC that's off. Works once the deck has
           connected to it while it was on (hosts()[].can_wake). */
       wake: (host) => invoke('gd_wake', { host }),
+      /** This deck's own network: [{ name, network, ip, gateway }] (Windows decks). */
+      localNet: () => invoke('gd_local_net'),
       /** Opens a stream a method handed out ({ path: '/v1/stream/<token>' },
           e.g. display.start). onData(ArrayBuffer) gets each binary message;
           onEnd(err) once, when the PC or the network ends it (err null if

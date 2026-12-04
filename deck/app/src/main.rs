@@ -5,6 +5,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod kiosk;
+mod localnet;
 
 use std::sync::Arc;
 
@@ -45,6 +46,11 @@ fn computer_name() -> String {
 #[tauri::command]
 fn gd_device_name() -> String {
     computer_name()
+}
+
+#[tauri::command]
+async fn gd_local_net() -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(localnet::read).await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -188,6 +194,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             gd_device_name,
+            gd_local_net,
             gd_hosts,
             gd_hello,
             gd_call,

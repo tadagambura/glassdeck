@@ -12,7 +12,7 @@ const NM_MAX_CTR = 8; // containers drawn per Docker network; the rest are one "
 
 /** Turns a net.snapshot into { nodes, links }. A node is { id, kind, label,
     sub, group, src, data }; a link is { a, b, how, src, confirmed, why }. */
-function netGraph(snap, hostName = 'This PC', view = 'building', paired = [], deckAddr = '') {
+function netGraph(snap, hostName = 'This PC', view = 'building', paired = [], deckAddr = '', local = null) {
   const nodes = [], links = [];
   const add = (n) => { nodes.push(n); return n.id; };
   // kind: route (IP routing), lan (same layer-2 network, physical path unknown),
@@ -103,6 +103,14 @@ function netGraph(snap, hostName = 'This PC', view = 'building', paired = [], de
     if (p) out.push(nodes.find((n) => n.id === `ts:${p.host}`)), ol.push(...links.filter((l) => l.b === `ts:${p.host}`));
     const r = nodes.find((n) => n.kind === 'gateway');
     if (r) out.push(r), ol.push(...links.filter((l) => l.b === r.id && l.a === 'self'));
+    // the deck's own side, from the deck itself: each network it's on and that network's router
+    const deckId = p ? `ts:${p.host}` : null;
+    for (const i of local || []) {
+      const id = `dgw:${i.gateway}`;
+      if (out.some((n) => n && n.id === id)) continue;
+      out.push({ id, kind: 'gateway', label: i.network || i.name || 'Router', sub: i.gateway, group: 'mobile', src: "this deck's own network settings", data: { route: { gateway: i.gateway, dev: i.name, src: i.ip }, neighbour: null } });
+      if (deckId) ol.push({ a: deckId, b: id, how: i.name || '', src: "this deck's routing", confirmed: true, why: '', kind: 'route' });
+    }
     return { nodes: out.filter(Boolean), links: ol, view, away: isAway(deckAddr) };
   }
   if (view === 'mine') {
@@ -172,6 +180,8 @@ function netLayout(g, W = 1000, H = 640) {
     const spread = Math.min(1.1, 0.16 * Math.max(kids.length - 1, 1));
     arc(kids, a - spread, a + spread, Math.min(120, R * 0.16), p.x, p.y);
   }
+  // the deck's own networks (Mobile map) fan out beyond the deck, on the far right
+  arc(g.nodes.filter((n) => n.group === 'mobile'), -Math.PI * 0.25, Math.PI * 0.25, Math.min(W * 0.45, R * 0.7));
   return pos;
 }
 
@@ -202,7 +212,7 @@ function deckRenderNetMap(sec, mode = 'building') {
     sec.innerHTML = deckNote("This PC doesn't share its network view", (cap && cap.note) || 'Its agent has no net module yet. Update GlassDeck on the PC.');
     return null;
   }
-  let snap = null, g = null, pos = null, picked = store.get(`deckNetPick-${mode}`, mode === 'building' ? '' : 'self'), prev = new Map();
+  let snap = null, local = null, g = null, pos = null, picked = store.get(`deckNetPick-${mode}`, mode === 'building' ? '' : 'self'), prev = new Map();
   let view = { x: 0, y: 0, k: 1 };
   sec.innerHTML = `
     <div class="nm-wrap">
@@ -230,7 +240,7 @@ function deckRenderNetMap(sec, mode = 'building') {
   }
   function draw() {
     size();
-    g = netGraph(snap, host, mode, DECK.hosts || [], DECK.host && DECK.host.addr);
+    g = netGraph(snap, host, mode, DECK.hosts || [], DECK.host && DECK.host.addr, local);
     pos = netLayout(g, W, H);
     const P = (id) => pos[id] || { x: 500, y: 300 };
     const sig = (n) => JSON.stringify(n.data);
@@ -347,6 +357,7 @@ function deckRenderNetMap(sec, mode = 'building') {
   async function load() {
     try {
       snap = await deckCall('net.snapshot');
+      if (mode === 'mobile' && GD.localNet) local = await GD.localNet().catch(() => null);
       if (alive) draw();
     } catch (e) {
       if (alive && !snap) sec.querySelector('.nm-stage').innerHTML = `<p class="deck-p">${esc(deckErrText(e))}</p>`;

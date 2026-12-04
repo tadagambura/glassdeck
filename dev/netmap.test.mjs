@@ -132,3 +132,13 @@ test('Mobile Network Map: on only when the deck comes in over Tailscale', () => 
   assert.ok(g.nodes.some((n) => n.kind === 'gateway') && g.nodes.some((n) => n.kind === 'self'));
   assert.ok(!g.nodes.some((n) => n.kind === 'device'), 'no home LAN strangers');
 });
+
+test("Mobile Network Map: the deck's own network hangs off the deck", () => {
+  const peer = SNAP.tailscale.peers[0];
+  const g = netGraph(SNAP, 'i7', 'mobile', [], `${peer.ips[0]}:8788`, [{ name: 'Wi-Fi', network: 'Cafe', ip: '10.1.2.3', gateway: '10.1.2.1' }]);
+  const gw = g.nodes.find((n) => n.id === 'dgw:10.1.2.1');
+  assert.equal(gw.label, 'Cafe');
+  assert.ok(g.links.some((l) => l.a === `ts:${peer.host}` && l.b === gw.id && l.confirmed));
+  const pos = netLayout(g);
+  for (const n of g.nodes) assert.ok(pos[n.id], n.id);
+});
