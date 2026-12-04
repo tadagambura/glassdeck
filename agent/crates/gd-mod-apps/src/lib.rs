@@ -13,6 +13,7 @@
 pub mod desktop;
 
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -29,7 +30,7 @@ pub fn schema_id(name: &str) -> String {
 
 /// The module as glassdeckd registers it: the user's XDG dirs, launched with gio.
 pub fn module() -> Arc<dyn Module> {
-    Arc::new(AppsModule::new(Sources::from_env(), Arc::new(Gio)))
+    Arc::new(AppsModule::new(Sources::from_env(), Arc::new(Gio::default())))
 }
 
 static METHODS: &[MethodSpec] = &[
@@ -111,19 +112,36 @@ pub trait Launcher: Send + Sync {
     async fn launch(&self, desktop_file: &Path) -> Result<(), String>;
 }
 
-pub struct Gio;
+/// Launches through `gio launch`; `program` is replaceable for tests.
+pub struct Gio {
+    program: std::ffi::OsString,
+}
+
+impl Default for Gio {
+    fn default() -> Self {
+        Self { program: "gio".into() }
+    }
+}
 
 #[async_trait]
 impl Launcher for Gio {
     async fn launch(&self, desktop_file: &Path) -> Result<(), String> {
-        let out = tokio::time::timeout(
-            Duration::from_secs(10),
-            tokio::process::Command::new("gio").arg("launch").arg(desktop_file).kill_on_drop(true).output(),
-        )
-        .await
-        .map_err(|_| "gio didn't answer in time".to_string())?
-        .map_err(|e| format!("can't run gio: {e}"))?;
-        if out.status.success() { Ok(()) } else { Err(String::from_utf8_lossy(&out.stderr).trim().to_string()) }
+        // Wait for gio's exit status only. The app it starts inherits gio's
+        // stdio, so waiting for output (EOF) would wait for the app to quit.
+        let mut child = tokio::process::Command::new(&self.program)
+            .arg("launch")
+            .arg(desktop_file)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .kill_on_drop(true)
+            .spawn()
+            .map_err(|e| format!("can't run gio: {e}"))?;
+        let status = tokio::time::timeout(Duration::from_secs(10), child.wait())
+            .await
+            .map_err(|_| "gio didn't answer in time".to_string())?
+            .map_err(|e| format!("gio failed: {e}"))?;
+        if status.success() { Ok(()) } else { Err(format!("gio launch failed ({status})")) }
     }
 }
 
@@ -230,5 +248,29 @@ impl Module for AppsModule {
             }
             _ => Err(RpcError::method_not_found()),
         }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod launch_tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    /// A fake gio that leaves a long-lived child holding its stdout and stderr,
+    /// like a real app does: launch must return as soon as gio itself exits.
+    #[tokio::test]
+    async fn does_not_wait_for_the_launched_app() {
+        let dir = std::env::temp_dir().join(format!("gd-apps-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let fake = dir.join("gio");
+        std::fs::write(&fake, "#!/bin/sh\nsleep 30 &\nexit 0\n").unwrap();
+        std::fs::set_permissions(&fake, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        let t = std::time::Instant::now();
+        let r = Gio { program: fake.clone().into() }.launch(Path::new("x.desktop")).await;
+        assert_eq!(r, Ok(()));
+        assert!(t.elapsed() < Duration::from_secs(5), "waited {:?}", t.elapsed());
+        std::fs::write(&fake, "#!/bin/sh\nexit 3\n").unwrap();
+        assert!(Gio { program: fake.into() }.launch(Path::new("x.desktop")).await.is_err());
+        let _ = std::fs::remove_dir_all(dir);
     }
 }
