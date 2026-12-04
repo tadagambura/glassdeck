@@ -240,3 +240,5 @@
 .nm-world.zoomed .nm-link.to-ctr .nm-lt { display: block; }
 .nm-node:focus { outline: none; }
 .nm-node:focus-visible .nm-dot { stroke-width: 4; stroke: #fff; }
+.nm-dev .nm-sub { display: none; }
+.nm-world.zoomed .nm-dev .nm-sub, .nm-dev.on .nm-sub { display: block; }
