@@ -175,6 +175,46 @@
       "additionalProperties": false,
       "description": "No parameters."
     },
+    "HostParams": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:net:HostParams",
+      "type": "object",
+      "properties": {
+        "host": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        }
+      },
+      "required": [
+        "host"
+      ],
+      "additionalProperties": false
+    },
+    "HostActionResult": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:net:HostActionResult",
+      "type": "object",
+      "properties": {
+        "host": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "done": {
+          "type": "boolean"
+        },
+        "detail": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "detail",
+        "done",
+        "host"
+      ],
+      "additionalProperties": false
+    },
     "Interface": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "$id": "urn:glassdeck:v1:net:Interface",
@@ -1269,9 +1309,17 @@
               },
               "source": {
                 "type": "string"
+              },
+              "can_wake": {
+                "type": "boolean"
+              },
+              "can_shutdown": {
+                "type": "boolean"
               }
             },
             "required": [
+              "can_shutdown",
+              "can_wake",
               "host",
               "ip",
               "source"

@@ -25,6 +25,20 @@ pub fn schema_id(name: &str) -> String {
 
 static METHODS: &[MethodSpec] = &[
     MethodSpec {
+        name: "wake",
+        scope: "power.shutdown",
+        risk: Risk::Consequential,
+        params_schema: "urn:glassdeck:v1:net:HostParams",
+        result_schema: "urn:glassdeck:v1:net:HostActionResult",
+    },
+    MethodSpec {
+        name: "shutdown",
+        scope: "power.shutdown",
+        risk: Risk::Destructive,
+        params_schema: "urn:glassdeck:v1:net:HostParams",
+        result_schema: "urn:glassdeck:v1:net:HostActionResult",
+    },
+    MethodSpec {
         name: "snapshot",
         scope: "monitor.read",
         risk: Risk::Read,
@@ -184,6 +198,24 @@ pub trait Source: Send + Sync {
 pub struct Known {
     pub host: String,
     pub ip: std::net::Ipv4Addr,
+    /// For Wake-on-LAN from this agent.
+    pub mac: Option<[u8; 6]>,
+    /// `ssh -i key user@ip` with a key the host restricts to powering off.
+    pub shutdown: Option<(String, String)>,
+}
+
+fn parse_mac(t: &str) -> Option<[u8; 6]> {
+    let b: Vec<u8> = t.split([':', '-']).filter_map(|x| u8::from_str_radix(x, 16).ok()).collect();
+    <[u8; 6]>::try_from(b).ok().filter(|m| *m != [0; 6] && *m != [0xff; 6])
+}
+
+/// One magic packet (6 x 0xff, then the MAC 16 times).
+pub fn magic_packet(mac: [u8; 6]) -> Vec<u8> {
+    let mut p = vec![0xffu8; 6];
+    for _ in 0..16 {
+        p.extend_from_slice(&mac);
+    }
+    p
 }
 
 /// Reads `known_hosts` from the module's config. Bad or public entries are skipped.
@@ -195,7 +227,16 @@ pub fn known_hosts(cfg: Option<&Value>) -> Vec<Known> {
                 .filter_map(|k| {
                     let host = s(k, "host").filter(|h| !h.is_empty() && h.len() <= 200)?;
                     let ip: std::net::Ipv4Addr = s(k, "ip")?.parse().ok()?;
-                    ip.is_private().then_some(Known { host, ip })
+                    let mac = s(k, "mac").and_then(|m| parse_mac(&m));
+                    let shutdown = match (s(k, "shutdown_user"), s(k, "shutdown_key")) {
+                        (Some(u), Some(key))
+                            if u.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') =>
+                        {
+                            Some((u, key))
+                        }
+                        _ => None,
+                    };
+                    ip.is_private().then_some(Known { host, ip, mac, shutdown })
                 })
                 .take(32)
                 .collect()
@@ -577,6 +618,70 @@ impl NetModule {
         });
     }
 
+    /// Wake or shut down one of Tada's known hosts (config-defined only).
+    async fn host_action(&self, what: &str, params: &Value) -> Result<Value, RpcError> {
+        let name = params.get("host").and_then(Value::as_str).unwrap_or("");
+        let k =
+            self.known.iter().find(|k| k.host.eq_ignore_ascii_case(name)).ok_or_else(|| {
+                RpcError::invalid_params("host", format!("{name} isn't one of this PC's known hosts"))
+            })?;
+        if what == "wake" {
+            let mac = k.mac.ok_or_else(|| {
+                RpcError::unsupported("net.wake", format!("No MAC for {} in this PC's config.", k.host))
+            })?;
+            let [a, b, c, _] = k.ip.octets();
+            let p = magic_packet(mac);
+            let sock = std::net::UdpSocket::bind((std::net::Ipv4Addr::UNSPECIFIED, 0))
+                .map_err(|e| RpcError::backend(e.to_string()))?;
+            sock.set_broadcast(true).map_err(|e| RpcError::backend(e.to_string()))?;
+            let mut sent = 0;
+            for _ in 0..3 {
+                for to in [std::net::Ipv4Addr::BROADCAST, std::net::Ipv4Addr::new(a, b, c, 255)] {
+                    sent += usize::from(sock.send_to(&p, (to, 9)).is_ok());
+                }
+            }
+            if sent == 0 {
+                return Err(RpcError::backend("couldn't send the wake packet"));
+            }
+            return Ok(
+                json!({ "host": k.host, "done": true, "detail": format!("Wake packet sent from this PC to {}", k.host) }),
+            );
+        }
+        let (user, key) = k.shutdown.clone().ok_or_else(|| {
+            RpcError::unsupported("net.shutdown", format!("No shutdown key for {} in this PC's config.", k.host))
+        })?;
+        let out = tokio::process::Command::new("ssh")
+            .args([
+                "-i",
+                &key,
+                "-o",
+                "BatchMode=yes",
+                "-o",
+                "ConnectTimeout=5",
+                "-o",
+                "IdentitiesOnly=yes",
+                &format!("{user}@{}", k.ip),
+            ])
+            .stdin(std::process::Stdio::null())
+            .kill_on_drop(true)
+            .output();
+        let out = tokio::time::timeout(Duration::from_secs(15), out)
+            .await
+            .map_err(|_| RpcError::backend(format!("{} didn't answer", k.host)))?
+            .map_err(|e| RpcError::backend(e.to_string()))?;
+        // the link drops as the host powers off, so 255 after connecting is normal
+        let ok =
+            out.status.success() || out.status.code() == Some(255) && out.stderr.windows(6).any(|w| w == b"closed");
+        if !ok {
+            return Err(RpcError::backend(format!(
+                "{} refused: {}",
+                k.host,
+                String::from_utf8_lossy(&out.stderr).trim()
+            )));
+        }
+        Ok(json!({ "host": k.host, "done": true, "detail": format!("{} is shutting down", k.host) }))
+    }
+
     pub fn with_known(mut self, k: Vec<Known>) -> Self {
         self.known = k;
         self
@@ -687,7 +792,7 @@ impl NetModule {
             .map_err(|e| RpcError::backend(e.to_string()))?;
         Ok(
             json!({ "interfaces": ifs, "routes": rts, "neighbours": nbs, "tailscale": ts, "docker": dk, "notes": notes, "taken_at": at,
-                "known": self.known.iter().map(|k| json!({ "host": k.host, "ip": k.ip.to_string(), "source": "agent config" })).collect::<Vec<_>>() }),
+                "known": self.known.iter().map(|k| json!({ "host": k.host, "ip": k.ip.to_string(), "source": "agent config", "can_wake": k.mac.is_some(), "can_shutdown": k.shutdown.is_some() })).collect::<Vec<_>>() }),
         )
     }
 }
@@ -756,6 +861,7 @@ impl Module for NetModule {
             "snapshot" => self.snapshot().await,
             "connections" => self.connections(&_params).await,
             "wan" => Ok(wan::reading(self.wan.as_ref(), now_ms()).await),
+            "wake" | "shutdown" => self.host_action(method, &_params).await,
             _ => Err(RpcError::method_not_found()),
         }
     }

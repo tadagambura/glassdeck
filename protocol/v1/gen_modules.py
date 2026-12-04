@@ -335,6 +335,8 @@ net = module("net", "net: this host's interfaces, routes, LAN neighbours and Tai
         "evidence": arr({"type": "string"}, maxItems=8),
     }),
     "SnapshotParams": EMPTY,
+    "HostParams": obj({"host": NAME}),
+    "HostActionResult": obj({"host": NAME, "done": BOOL, "detail": STR}),
     "Interface": obj({
         "name": NAME, "kind": {"enum": ["ethernet", "wifi", "tailscale", "docker", "bridge", "veth", "loopback", "other"]},
         "up": BOOL, "mac": nul(STR), "addrs": arr(obj({"addr": IP, "prefix": {"type": "integer", "minimum": 0, "maximum": 128}})),
@@ -360,7 +362,7 @@ net = module("net", "net: this host's interfaces, routes, LAN neighbours and Tai
         "docker": {"anyOf": [ref("Docker"), {"type": "null"}]},
         "notes": arr(STR, description="Plain reasons for anything missing, e.g. Tailscale isn't running."),
         "taken_at": TIME,
-        "known": arr(obj({"host": NAME, "ip": IP, "source": STR}), maxItems=32,
+        "known": arr(obj({"host": NAME, "ip": IP, "source": STR, "can_wake": BOOL, "can_shutdown": BOOL}), maxItems=32,
                      description="Tada's own hosts from modules.net.known_hosts, pinged so the neighbour table has them."),
     }, required=["interfaces", "routes", "neighbours", "tailscale", "docker", "notes", "taken_at"]),
     "ConnectionsParams": obj({"listening": {"type": "boolean", "default": True}}, required=[]),
