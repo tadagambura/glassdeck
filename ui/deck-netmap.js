@@ -42,7 +42,7 @@ function netGraph(snap, hostName = 'This PC', view = 'building', paired = [], de
     if (!lanDevs.has(n.dev) || (gw && n.ip === gw.gateway) || !/^\d+\.\d+\.\d+\.\d+$/.test(n.ip)) continue;
     if (nodes.some((x) => x.id === `ip:${n.ip}`)) continue; // seen on Wi-Fi and Ethernet both
     const o = own.get(n.ip);
-    add({ id: `ip:${n.ip}`, kind: 'device', label: o ? o.name : n.ip, sub: o ? n.ip : n.mac || 'no MAC', group: 'lan', mine: !!o || tsIps.has(n.ip), src: `neighbour table on ${n.dev} (${n.state || 'seen'})${o ? `; named by ${o.src}` : ''}`, data: { neighbour: n, own: o || null } });
+    add({ id: `ip:${n.ip}`, kind: 'device', label: o ? o.name : n.ip, sub: o ? n.ip : n.mac || 'no MAC', group: 'lan', mine: !!o || tsIps.has(n.ip), src: `neighbour table on ${n.dev} (${n.state || 'seen'})${o ? `; named by ${o.src}` : ''}`, data: { neighbour: n, own: o || null, known: (snap.known || []).find((k) => k.ip === n.ip) || null } });
     // seen in this PC's neighbour table proves it shares the LAN, not that it
     // connects through this PC: it hangs off the router, as an inferred LAN link
     const hub = gw ? `ip:${gw.gateway}` : me;
@@ -50,7 +50,14 @@ function netGraph(snap, hostName = 'This PC', view = 'building', paired = [], de
       `in this PC's neighbour table on ${n.dev}; how it physically connects (cable, Wi-Fi, booster) isn't discoverable`, 'lan');
   }
 
-  // the tailnet
+  // Tada's known hosts the neighbour table doesn't have right now: kept in
+  // place, greyed (offline or not answering), never dropped from the map
+  for (const k of snap.known || []) {
+    if (nodes.some((x) => x.id === `ip:${k.ip}`)) continue;
+    add({ id: `ip:${k.ip}`, kind: 'device', label: k.host, sub: k.ip, group: 'lan', mine: true, off: true,
+      src: `known hosts (${k.source || 'agent config'}); not answering now`, data: { neighbour: { ip: k.ip, mac: null, dev: '', state: 'not seen' }, own: { name: k.host, src: 'known hosts' }, known: k } });
+    if (gw) link(`ip:${gw.gateway}`, `ip:${k.ip}`, 'offline', 'known hosts', false, `${k.host} is in this PC's known hosts but isn't answering`, 'lan');
+  }
   const ts = snap.tailscale;
   if (ts && ts.self) {
     for (const p of ts.peers || []) {
@@ -255,7 +262,7 @@ function deckRenderNetMap(sec, mode = 'building') {
       const p = P(n.id), r = n.kind === 'self' ? 30 : n.kind === 'ctr' || n.kind === 'more' ? 9 : 16;
       const changed = prev.has(n.id) && prev.get(n.id) !== sig(n);
       const off = n.kind === 'peer' && !n.data.peer.online;
-      const down = n.kind === 'ctr' && n.data.container.state !== 'running';
+      const down = (n.kind === 'ctr' && n.data.container.state !== 'running') || !!n.off;
       return `<g class="nm-node ${NM_KIND[n.kind][1]}${n.id === picked ? ' on' : ''}${changed ? ' pulse' : ''}${off || down ? ' off' : ''}" data-id="${esc(n.id)}" transform="translate(${p.x} ${p.y})" tabindex="0" role="button" aria-label="${esc(`${NM_KIND[n.kind][0]} ${n.label}`)}">
         <circle class="nm-hit" r="${Math.max(r, 22)}"/><circle class="nm-dot" r="${r}"/>
         <text class="nm-name" y="${r + 17}">${esc(n.label.length > 22 ? `${n.label.slice(0, 21)}…` : n.label)}</text>
@@ -280,7 +287,10 @@ function deckRenderNetMap(sec, mode = 'building') {
       <div class="nm-if"><b>${esc(i.name)}</b> <span class="hint">${esc(i.kind)} · ${i.up ? 'up' : 'down'}</span>
         ${i.addrs.filter((a) => !a.addr.startsWith('fe80')).map((a) => `<code>${esc(a.addr)}/${a.prefix}</code>`).join('')}</div>`).join('');
     if (n.kind === 'gateway') body = kv('Address', d.route.gateway) + kv('Through', d.route.dev) + kv('MAC', d.neighbour && d.neighbour.mac) + kv('This PC as', d.route.src);
-    if (n.kind === 'device') body = kv('Address', d.neighbour.ip) + kv('MAC', d.neighbour.mac) + kv('Seen on', d.neighbour.dev) + kv('State', d.neighbour.state) + kv('Name', d.own ? d.own.name : 'unknown (no name source yet)');
+    if (n.kind === 'device' && d.known && (d.known.can_wake || d.known.can_shutdown)) body += `<div class="hs-acts nm-acts">
+      ${d.known.can_wake ? `<button type="button" class="btn" data-act="wake" data-host="${esc(d.known.host)}">Power on</button>` : ''}
+      ${d.known.can_shutdown ? `<button type="button" class="btn ghost" data-act="shutdown" data-host="${esc(d.known.host)}">Shut down</button>` : ''}</div>`;
+    if (n.kind === 'device') body += kv('Address', d.neighbour.ip) + kv('MAC', d.neighbour.mac) + kv('Seen on', d.neighbour.dev) + kv('State', d.neighbour.state) + kv('Name', d.own ? d.own.name : 'unknown (no name source yet)');
     if (n.kind === 'peer') body = kv('Tailscale name', d.peer.dns) + kv('Addresses', (d.peer.ips || []).join(', ')) + kv('System', d.peer.os) + kv('Online', d.peer.online ? 'yes' : 'no')
       + kv('Path', d.peer.path === 'relay' ? `relayed through ${d.peer.relay || 'DERP'}` : d.peer.path) + kv('Last seen', d.peer.last_seen && new Date(d.peer.last_seen).toLocaleString());
     if (n.kind === 'dnet') body = kv('Driver', d.network.driver) + kv('Subnets', d.network.subnets.join(', ')) + kv('Gateway', d.network.gateway)
@@ -298,6 +308,22 @@ function deckRenderNetMap(sec, mode = 'building') {
           <span>${esc(other ? other.label : '?')}${l.how ? ` · ${esc(l.how)}` : ''}</span><em class="hint">${esc(l.confirmed ? l.src : l.why)}</em></div>`;
       }).join('')}</div>` : ''}`;
   }
+
+  panel.addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-act]');
+    if (!b) return;
+    const what = b.dataset.act, host = b.dataset.host;
+    // shutting down takes a second tap within four seconds
+    if (what === 'shutdown' && !b.dataset.armed) {
+      b.dataset.armed = '1'; b.textContent = `Tap again to shut down ${host}`;
+      setTimeout(() => { delete b.dataset.armed; b.textContent = 'Shut down'; }, 4000);
+      return;
+    }
+    b.disabled = true;
+    try { const r = await deckCall(`net.${what}`, { host }); toast(r.detail || 'Done'); }
+    catch (err) { toast(`${host}: ${deckErrText(err)}`, true); }
+    b.disabled = false;
+  });
 
   // tap to pick, drag to pan, pinch or wheel to zoom
   const pts = new Map();

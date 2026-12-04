@@ -142,3 +142,14 @@ test("Mobile Network Map: the deck's own network hangs off the deck", () => {
   const pos = netLayout(g);
   for (const n of g.nodes) assert.ok(pos[n.id], n.id);
 });
+
+test('Device Network Map: a known host that is offline stays, greyed, and keeps its actions', () => {
+  const snap = structuredClone(SNAP);
+  snap.known = [{ host: 'inspiron', ip: '192.168.1.126', source: 'agent config', can_wake: true, can_shutdown: true }];
+  const g = netGraph(snap, 'i7', 'mine');
+  const n = g.nodes.find((x) => x.id === 'ip:192.168.1.126');
+  assert.ok(n && n.off && n.label === 'inspiron');
+  assert.equal(n.data.known.can_wake, true);
+  assert.ok(g.links.some((l) => l.b === n.id && !l.confirmed));
+  assert.ok(netGraph(snap, 'i7', 'building').nodes.some((x) => x.id === n.id), 'on the Home map too');
+});
