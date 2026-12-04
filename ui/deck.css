@@ -58,3 +58,6 @@
   background: rgba(20,20,20,.55); color: #eee; font: inherit; font-size: 12.5px; opacity: .35; transition: opacity .2s, background 1s; }
 .vdisplay-end:hover, .vdisplay-end.holding { opacity: 1; }
 .vdisplay-end.holding { background: rgba(220, 38, 38, .8); }
+.deck-subtabs { margin-left: 16px; align-self: center; }
+.deck-subtabs button { padding: 0 14px; }
+.trow:has(.deck-subtabs) h1 { flex: none; }

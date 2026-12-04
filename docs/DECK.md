@@ -32,11 +32,21 @@ Not built yet: `blobUrl(host, token)` and `upload(host, method, params, file)` (
 In the deck app, `app.js` starts `deckBoot()` (`ui/deck.js`) instead of `boot()`, once every script has loaded. `deck.js` holds the deck's own screens: adding a PC (address and code, the four words, approval on the PC), the paired-PC list, and a first Home. That Home shows the PC's capabilities with their notes and live `system.telemetry`. Linux pages use `GD` and `deckCall(method, params, ask)`. That asks before a destructive call and retries it with `$confirm`; it resolves to `null` if the person says no. Each page is its own file, `ui/deck-<page>.js`, listed in `index.html` after `deck.js`, and registers itself:
 
 ```js
-deckPage({ id: 'health', label: 'Health', icon: SVG.heart, cap: 'system.telemetry', order: 10,
+deckPage({ id: 'health', label: 'Health', parent: 'home', cap: 'system.telemetry', order: 10,
   render(section) { /* fill it */ return () => { /* stop subscriptions and timers */ }; } });
 ```
 
-A page shows in the sidebar only when its `cap` isn't `unsupported` on the PC. Order: Home 0, Health 10, Processes 20, Sound 30, Media 40, Apps 50, Power 60. `deckOnTele(fn)` shares the one `system.telemetry` subscription, and `deckCap(id)` reads a capability.
+**Navigation.** The sidebar has exactly five main pages, from Tada's brief: **Home, Media, My Apps, Displays, Cyber Networking** (`DECK_MAIN`). Nothing else goes in the main navigation. Every page is a tab inside one of them, named by its `parent`. A main page with more than one tab shows a tab strip and remembers the last tab used. A tab shows only when its `cap` isn't `unsupported` on the PC; `showUnsupported: true` keeps it, so it can say why. A page with no `parent` is an optional module: it is listed under **More** in the sidebar, never among the five.
+
+| Main page | Tabs |
+|---|---|
+| Home | Overview, Dashboards (the widget layout), Health, Processes, Power |
+| Media | Now playing, Sound |
+| My Apps | My Apps |
+| Displays | Monitors (not built yet: info and arrangement), Extra display |
+| Cyber Networking | Network (not built yet), Services |
+
+A tab that isn't built says so, with no made-up data. A horizontal swipe on the page area (at least 80 px, mostly sideways, under 0.7 s) moves to the next or previous main page, wrapping around. Swiping is off on the Extra display tab and while it runs, while a dashboard is in edit mode, with a sheet open, and when the finger starts on an input, slider, canvas or `[data-noswipe]`. `deckOnTele(fn)` shares the one `system.telemetry` subscription, and `deckCap(id)` reads a capability.
 
 Rules:
 - **Pages only use `T`.** No `fetch`, no PIN and no host address in page code, so the PIN-handling code lives in `legacy-http` alone.

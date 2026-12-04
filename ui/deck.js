@@ -8,7 +8,7 @@
    Other pages live in their own files (ui/deck-<page>.js, listed in
    index.html after this one) and register themselves:
 
-     deckPage({ id, label, icon, cap, order, render })
+     deckPage({ id, label, icon, cap, order, parent, render })
 
      id      'health'; the page's section gets class "deck-page deck-health"
      label   shown in the sidebar and as the page title
@@ -17,7 +17,10 @@
              show (null: always). Without a connection only cap-less pages show.
      showUnsupported  true: show the page even when cap is 'unsupported', so
              it can say why (it still hides if the PC lacks the module)
-     order   Home 0, Health 10, Processes 20, Sound 30, Media 40, Apps 50, Power 60
+     parent  the main page it is a tab of: 'home', 'media', 'apps', 'displays'
+             or 'cyber' (DECK_MAIN). Without one it is an optional module,
+             listed under More and never in the main navigation.
+     order   tab order inside its main page
      render  render(section): fill the section. May return (or resolve to) a
              cleanup function, run when the page is left or the PC changes:
              stop subscriptions and timers there.
@@ -43,12 +46,26 @@ const DECK = {
 
 const DECK_PAGES = [];
 
+/* The deck's main navigation is exactly these five (Tada's brief). Every
+   page registered with deckPage() lives inside one of them as a tab, by its
+   `parent`; swiping sideways moves between them. Optional modules go under
+   "More", never in the main list. */
+const DECK_MAIN = [
+  { id: 'home', label: 'Home', icon: SVG.home },
+  { id: 'media', label: 'Media', icon: SVG.volup },
+  { id: 'apps', label: 'My Apps', icon: SVG.task },
+  { id: 'displays', label: 'Displays', icon: SVG.monitor },
+  { id: 'cyber', label: 'Cyber Networking', icon: SVG.gear },
+];
+
 /** Adds a page to the sidebar (see the top of this file). */
 function deckPage(p) {
   if (!p || !p.id || typeof p.render !== 'function') throw new Error('deckPage needs { id, label, render }');
   const i = DECK_PAGES.findIndex((x) => x.id === p.id);
   if (i >= 0) DECK_PAGES.splice(i, 1);
-  DECK_PAGES.push(Object.assign({ label: p.id, icon: '', cap: null, order: 100 }, p));
+  if (p.parent && !DECK_MAIN.some((m) => m.id === p.parent)) throw new Error(`deckPage ${p.id}: parent must be one of ${DECK_MAIN.map((m) => m.id).join(', ')}`);
+  // a page with no parent is an optional module: it goes under More
+  DECK_PAGES.push(Object.assign({ label: p.id, icon: '', cap: null, order: 100, parent: null }, p, { more: !p.parent || !!p.more }));
   DECK_PAGES.sort((a, b) => a.order - b.order);
   if (DECK.booted) deckNav();
 }
@@ -126,6 +143,7 @@ async function deckBoot() {
   if (S.prefs.homeOnStart) DECK.page = 'home';
   deckKiosk();
   deckNav();
+  deckSwipe($('#pager'));
   deckShow('connecting');
   try {
     await deckLoadHosts();
@@ -137,23 +155,48 @@ async function deckBoot() {
   else { deckShow('none'); deckPairSheet(true); }
 }
 
+/** The tabs of main page `mainId` that can show for this PC, in order. */
+function deckTabs(mainId) {
+  return deckPages().filter((p) => p.parent === mainId && !p.more);
+}
+
+/** The main page a page id belongs to ('home' for anything unknown). */
+function deckMainOf(id) {
+  if (DECK_MAIN.some((m) => m.id === id)) return id;
+  const p = DECK_PAGES.find((x) => x.id === id);
+  return (p && p.parent) || 'home';
+}
+
 function deckNav() {
   const nav = $('#tabs');
-  nav.innerHTML = deckPages().map((p) => `<button class="ni" type="button" role="tab" data-page="${esc(p.id)}">${p.icon}<span>${esc(p.label)}</span></button>`).join('')
+  const more = deckPages().filter((p) => p.more);
+  nav.innerHTML = DECK_MAIN.map((m) => `<button class="ni" type="button" role="tab" data-page="${esc(m.id)}">${m.icon}<span>${esc(m.label)}</span></button>`).join('')
+    + (more.length ? `<button class="ni" type="button" data-more>${SVG.gear}<span>More</span></button>` : '')
     + `<div class="sec">PCs</div>
     <button class="ni" type="button" data-pcs>${SVG.monitor}<span>Paired PCs</span></button>
     <button class="ni" type="button" data-add><span class="deck-plus">+</span><span>Add a PC</span></button>
     <button class="ni" type="button" data-this>${SVG.gear}<span>This deck</span></button>`;
   nav.querySelectorAll('[data-page]').forEach((b) => b.addEventListener('click', () => deckGo(b.dataset.page)));
+  const mb = nav.querySelector('[data-more]');
+  if (mb) mb.addEventListener('click', deckMoreSheet);
   nav.querySelector('[data-pcs]').addEventListener('click', deckHostsSheet);
   nav.querySelector('[data-add]').addEventListener('click', () => deckPairSheet(false));
   nav.querySelector('[data-this]').addEventListener('click', deckSettingsSheet);
   deckMarkNav();
 }
 
+/** Optional modules: listed here, never in the main navigation. */
+function deckMoreSheet() {
+  const more = deckPages().filter((p) => p.more);
+  const sh = openSheet(`<h3>More</h3><div class="list">${more.map((p) => `<button class="btn" type="button" data-go="${esc(p.id)}">${esc(p.label)}</button>`).join('')}</div>`);
+  if (!sh) return;
+  sh.querySelectorAll('[data-go]').forEach((b) => b.addEventListener('click', () => { closeSheet(); deckGo(b.dataset.go); }));
+}
+
 function deckMarkNav() {
+  const main = deckMainOf(DECK.page);
   $('#tabs').querySelectorAll('[data-page]').forEach((b) => {
-    const on = b.dataset.page === DECK.page;
+    const on = b.dataset.page === main;
     b.classList.toggle('on', on);
     b.setAttribute('aria-selected', String(on));
   });
@@ -165,21 +208,40 @@ function deckLeave() {
   if (f) { try { f(); } catch (e) { console.error(e); } }
 }
 
-/** Shows page `id`, or the first page if it can't show for this PC. */
+/** Shows a main page (its last-used tab) or a tab by id. */
 function deckGo(id) {
-  const pages = deckPages();
-  const p = pages.find((x) => x.id === id) || pages[0];
-  if (!p) return;
+  const main = DECK_MAIN.find((m) => m.id === deckMainOf(id)) || DECK_MAIN[0];
+  const tabs = deckTabs(main.id);
+  const more = deckPages().find((p) => p.id === id && p.more);
+  const p = more || tabs.find((x) => x.id === id) || tabs.find((x) => x.id === store.get('deckTab:' + main.id, '')) || tabs[0] || null;
   deckLeave();
-  DECK.page = p.id;
-  store.set('deckPage', p.id);
-  $('#pageTitle').textContent = p.label;
+  DECK.page = p ? p.id : main.id;
+  store.set('deckPage', DECK.page);
+  if (p && !more) store.set('deckTab:' + main.id, p.id);
+  $('#pageTitle').textContent = more ? p.label : main.label;
   deckMarkNav();
   const pager = $('#pager');
   pager.innerHTML = '';
+  // the main page's tabs sit in the header, next to its title (the pager
+  // scrolls sideways, so it can only hold the page itself)
+  let strip = document.getElementById('deckSubtabs');
+  if (strip) strip.remove();
+  if (!more && tabs.length > 1) {
+    strip = document.createElement('div');
+    strip.id = 'deckSubtabs';
+    strip.className = 'seg deck-subtabs';
+    strip.setAttribute('role', 'tablist');
+    strip.innerHTML = tabs.map((t) => `<button type="button" role="tab" data-tab="${esc(t.id)}" class="${t === p ? 'on' : ''}" aria-selected="${t === p}">${esc(t.label)}</button>`).join('');
+    strip.querySelectorAll('[data-tab]').forEach((b) => b.addEventListener('click', () => deckGo(b.dataset.tab)));
+    $('#pageTitle').insertAdjacentElement('afterend', strip);
+  }
   const sec = document.createElement('section');
-  sec.className = `page deck-page deck-${p.id}`;
+  sec.className = `page deck-page deck-${p ? p.id : main.id}`;
   pager.appendChild(sec);
+  if (!p) {
+    sec.innerHTML = `<div class="card deck-card deck-wide"><b class="c-title">${esc(main.label)}</b><p class="deck-p">${DECK.hello ? 'This PC offers nothing here yet.' : 'Connect to a PC to use this page.'}</p></div>`;
+    return;
+  }
   const failed = (e) => { sec.innerHTML = `<div class="card deck-card deck-wide"><b class="c-title">This page couldn't load</b><p class="deck-p">${esc(e && e.message ? e.message : e)}</p></div>`; };
   let out;
   try { out = p.render(sec); } catch (e) { failed(e); return; }
@@ -188,6 +250,41 @@ function deckGo(id) {
     if (DECK.page === p.id && sec.isConnected) DECK.cleanup = f;
     else f();
   }, failed);
+}
+
+/** Next (+1) or previous (-1) main page, wrapping. */
+function deckStep(dir) {
+  const i = DECK_MAIN.findIndex((m) => m.id === deckMainOf(DECK.page));
+  deckGo(DECK_MAIN[(i + dir + DECK_MAIN.length) % DECK_MAIN.length].id);
+}
+
+/** Swiping isn't page navigation while the deck is a monitor, a dashboard is
+    being edited, or the finger started on something that drags. */
+function deckSwipeOff(target) {
+  if (DECK.page === 'display' || (typeof deckDisplayOn !== 'undefined' && deckDisplayOn)) return true;
+  if (document.querySelector('.wg-grid.editing')) return true;
+  if (document.querySelector('.sheet.open, #scrim.on')) return true;
+  return !!(target && target.closest && target.closest('input, textarea, select, [data-noswipe], .slider, .wg-grid, canvas'));
+}
+
+/** Horizontal swipe on the page area moves between the five main pages. */
+function deckSwipe(el) {
+  let s = null;
+  el.addEventListener('pointerdown', (e) => {
+    s = e.isPrimary && !deckSwipeOff(e.target) ? { x: e.clientX, y: e.clientY, t: e.timeStamp } : null;
+  });
+  el.addEventListener('pointercancel', () => { s = null; });
+  el.addEventListener('pointerup', (e) => {
+    if (!s) return;
+    const dx = e.clientX - s.x, dy = e.clientY - s.y, dt = e.timeStamp - s.t;
+    s = null;
+    if (deckIsSwipe(dx, dy, dt)) deckStep(dx < 0 ? 1 : -1);
+  });
+}
+
+/** Far enough, mostly sideways, and quick. */
+function deckIsSwipe(dx, dy, dt) {
+  return Math.abs(dx) >= 80 && Math.abs(dx) > 2 * Math.abs(dy) && dt <= 700;
 }
 
 async function deckLoadHosts() {
@@ -303,7 +400,14 @@ function deckRenderEmpty(state, why) {
   if (add) add.addEventListener('click', () => deckPairSheet(false));
 }
 
-deckPage({ id: 'home', label: 'Home', icon: SVG.home, cap: null, order: 0, render: deckRenderHome });
+/** A tab that says plainly it isn't built yet: no made-up data. */
+function deckNotYet(title, text) {
+  return (sec) => { sec.innerHTML = `<div class="card deck-card deck-wide"><b class="c-title">${esc(title)}</b><p class="deck-p">${esc(text)}</p><span class="hint">Not built yet.</span></div>`; return null; };
+}
+deckPage({ id: 'monitors', label: 'Monitors', parent: 'displays', cap: null, order: 0, render: deckNotYet('Monitors', 'Monitor info and arrangement for this PC will show here.') });
+deckPage({ id: 'network', label: 'Network', parent: 'cyber', cap: null, order: 0, render: deckNotYet('Cyber Networking', 'Network tools for this PC will show here.') });
+
+deckPage({ id: 'overview', label: 'Overview', parent: 'home', cap: null, order: 0, render: deckRenderHome });
 
 function deckRenderHome(sec) {
   const hello = DECK.hello;
