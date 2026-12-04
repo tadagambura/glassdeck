@@ -1,0 +1,85 @@
+{
+  "title": "display: Extra Display, a virtual monitor streamed to the deck (display.extend, Consequential)",
+  "$comment": "A gd-core SchemaStore bundle. Hand-written; owned by the core session. See docs/DISPLAY.md.",
+  "$defs": {
+    "StartParams": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:display:StartParams",
+      "type": "object",
+      "required": ["width", "height"],
+      "properties": {
+        "width": { "type": "integer", "minimum": 640, "maximum": 3840, "description": "Physical pixels." },
+        "height": { "type": "integer", "minimum": 480, "maximum": 2160, "description": "Physical pixels." },
+        "scale": { "type": "number", "minimum": 1, "maximum": 4, "description": "The deck's devicePixelRatio." },
+        "max_fps": { "type": "integer", "minimum": 1, "maximum": 60 },
+        "codecs": { "type": "array", "maxItems": 8, "items": { "type": "string", "maxLength": 64 }, "description": "What the deck decodes in hardware, best first." }
+      },
+      "additionalProperties": false
+    },
+    "StartResult": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:display:StartResult",
+      "type": "object",
+      "required": ["id", "stream", "width", "height", "codec"],
+      "properties": {
+        "id": { "type": "string" },
+        "stream": {
+          "type": "object",
+          "required": ["path", "expires_s"],
+          "properties": { "path": { "type": "string" }, "expires_s": { "type": "integer" } },
+          "additionalProperties": false
+        },
+        "width": { "type": "integer" },
+        "height": { "type": "integer" },
+        "codec": { "type": "string", "description": "Codec family. The exact WebCodecs string comes in the stream's 0x01 config message." }
+      },
+      "additionalProperties": false
+    },
+    "StopParams": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:display:StopParams",
+      "type": "object",
+      "required": ["id"],
+      "properties": { "id": { "type": "string", "maxLength": 64 } },
+      "additionalProperties": false
+    },
+    "ListParams": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:display:ListParams",
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "ListResult": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:display:ListResult",
+      "type": "object",
+      "required": ["displays"],
+      "properties": {
+        "displays": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "width", "height", "since", "connected"],
+            "properties": {
+              "id": { "type": "string" },
+              "width": { "type": "integer" },
+              "height": { "type": "integer" },
+              "since": { "type": "string" },
+              "connected": { "type": "boolean" }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "Empty": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:display:Empty",
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    }
+  }
+}
