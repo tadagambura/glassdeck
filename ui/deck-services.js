@@ -5,7 +5,7 @@
    Protected units (the desktop, D-Bus, networking, GlassDeck) can't be stopped. */
 'use strict';
 
-if (typeof deckPage === 'function') deckPage({ id: 'services', label: 'Services', parent: 'cyber', icon: SVG.gear, cap: 'services', order: 25, render: deckRenderServices });
+if (typeof deckPage === 'function') deckPage({ id: 'services', label: 'Services', parent: 'cyber', more: true, icon: SVG.gear, cap: 'services', order: 25, render: deckRenderServices });
 
 const SV_FILTERS = [['running', 'Running'], ['failed', 'Failed'], ['all', 'All']];
 

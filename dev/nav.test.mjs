@@ -49,3 +49,14 @@ test('a swipe is long, sideways and quick', () => {
   assert.equal(deckIsSwipe(120, 90, 200), false);  // too diagonal (scrolling)
   assert.equal(deckIsSwipe(150, 0, 1500), false);  // too slow (a drag)
 });
+
+test("Cyber Networking opens on Archie's Network; Network Map is separate; Services isn't a tab", () => {
+  const X = load();
+  const ctx = { deckPage: X.deckPage, SVG: new Proxy({}, { get: () => '<svg/>' }) };
+  vm.runInContext(read('deck-services.js'), vm.createContext(Object.assign(ctx, { console, Object, JSON, Math, Promise, Error, Array, String, Number, Map, Set })));
+  const all = X.DECK_PAGES.filter((p) => p.parent === 'cyber' && !p.more).map((p) => p.label);
+  assert.equal(all[0], "Archie's Network");
+  assert.ok(all.includes('Network Map'));
+  assert.ok(!all.includes('Services'));
+  assert.equal(X.DECK_PAGES.find((p) => p.id === 'services').more, true, 'still reachable from Hosts');
+});
