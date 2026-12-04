@@ -207,40 +207,42 @@ function deckMonitorsPage(sec) {
     } catch (e) { err = e.message; }
     busy = false;
     if (!r) { draw(); return; }
-    await keepSheet(r.revert_after_s || 15);
+    await deckKeepSheet(r.revert_after_s || 15);
     await load();
   }
 
   /** "Keep these settings?" with a countdown; the PC reverts on its own too. */
-  function keepSheet(secs) {
-    return new Promise((done) => {
-      let left = secs, settled = false;
-      const sh = openSheet(`<h3>Keep these settings?</h3><p class="deck-p">Going back in <b data-left>${left}</b> s.</p>
-        <div class="row"><button class="btn primary" type="button" data-keep>Keep</button><button class="btn" type="button" data-undo>Undo</button></div>`, { dismiss: false });
-      const finish = async (keep) => {
-        if (settled) return;
-        settled = true;
-        clearInterval(t);
-        closeSheet();
-        if (keep !== null) {
-          try { await deckCall(keep ? 'display.keep' : 'display.revert'); toast(keep ? 'Layout kept.' : 'Layout undone.'); } catch (e) { toast(e.message, true); }
-        } else toast('Layout not kept: back to how it was.');
-        done();
-      };
-      const t = setInterval(() => {
-        left -= 1;
-        const el = sh && sh.querySelector('[data-left]');
-        if (el) el.textContent = String(Math.max(0, left));
-        if (left <= 0) finish(null); // the PC reverts by itself
-      }, 1000);
-      if (!sh) { finish(false); return; }
-      sh.querySelector('[data-keep]').addEventListener('click', () => finish(true));
-      sh.querySelector('[data-undo]').addEventListener('click', () => finish(false));
-    });
-  }
 
   load();
   return () => { sec.innerHTML = ''; };
+}
+
+/** The 'keep these settings?' countdown after a layout trial. */
+function deckKeepSheet(secs) {
+  return new Promise((done) => {
+    let left = secs, settled = false;
+    const sh = openSheet(`<h3>Keep these settings?</h3><p class="deck-p">Going back in <b data-left>${left}</b> s.</p>
+      <div class="row"><button class="btn primary" type="button" data-keep>Keep</button><button class="btn" type="button" data-undo>Undo</button></div>`, { dismiss: false });
+    const finish = async (keep) => {
+      if (settled) return;
+      settled = true;
+      clearInterval(t);
+      closeSheet();
+      if (keep !== null) {
+        try { await deckCall(keep ? 'display.keep' : 'display.revert'); toast(keep ? 'Layout kept.' : 'Layout undone.'); } catch (e) { toast(e.message, true); }
+      } else toast('Layout not kept: back to how it was.');
+      done();
+    };
+    const t = setInterval(() => {
+      left -= 1;
+      const el = sh && sh.querySelector('[data-left]');
+      if (el) el.textContent = String(Math.max(0, left));
+      if (left <= 0) finish(null); // the PC reverts by itself
+    }, 1000);
+    if (!sh) { finish(false); return; }
+    sh.querySelector('[data-keep]').addEventListener('click', () => finish(true));
+    sh.querySelector('[data-undo]').addEventListener('click', () => finish(false));
+  });
 }
 
 if (typeof deckPage === 'function') {

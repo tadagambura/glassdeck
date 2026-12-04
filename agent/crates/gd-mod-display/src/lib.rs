@@ -10,6 +10,7 @@ pub mod h264;
 pub mod input;
 pub mod layout;
 pub mod mutter;
+pub mod profiles;
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -87,6 +88,34 @@ static METHODS: &[MethodSpec] = &[
         risk: Risk::Benign,
         params_schema: "urn:glassdeck:v1:display:ListParams",
         result_schema: "urn:glassdeck:v1:display:Empty",
+    },
+    MethodSpec {
+        name: "profiles",
+        scope: "monitor.read",
+        risk: Risk::Read,
+        params_schema: "urn:glassdeck:v1:display:ListParams",
+        result_schema: "urn:glassdeck:v1:display:ProfilesResult",
+    },
+    MethodSpec {
+        name: "save_profile",
+        scope: CONFIGURE,
+        risk: Risk::Benign,
+        params_schema: "urn:glassdeck:v1:display:ProfileName",
+        result_schema: "urn:glassdeck:v1:display:ProfilesResult",
+    },
+    MethodSpec {
+        name: "apply_profile",
+        scope: CONFIGURE,
+        risk: Risk::Consequential,
+        params_schema: "urn:glassdeck:v1:display:ProfileName",
+        result_schema: "urn:glassdeck:v1:display:ArrangeResult",
+    },
+    MethodSpec {
+        name: "delete_profile",
+        scope: CONFIGURE,
+        risk: Risk::Benign,
+        params_schema: "urn:glassdeck:v1:display:ProfileName",
+        result_schema: "urn:glassdeck:v1:display:ProfilesResult",
     },
 ];
 
@@ -170,6 +199,65 @@ impl DisplayModule {
     }
 
     async fn arrange(&self, ctx: &CallCtx, p: &Value) -> Result<Value, RpcError> {
+        let req: Vec<layout::ReqLogical> = serde_json::from_value(p["logical"].clone())
+            .map_err(|e| RpcError::invalid_params("/logical", e.to_string()))?;
+        self.trial(ctx, &req).await
+    }
+
+    fn profiles(&self) -> Result<profiles::Store, RpcError> {
+        profiles::Store::default_path()
+            .map(profiles::Store::new)
+            .ok_or_else(|| RpcError::unsupported(MONITORS, "This PC has no home folder to keep layouts in."))
+    }
+
+    /// The saved layouts, and whether each fits the monitors plugged in now.
+    async fn list_profiles(&self) -> Result<Value, RpcError> {
+        let store = self.profiles()?;
+        let now: Vec<String> = match self.dc().await {
+            Ok(dc) => match dc.state().await {
+                Ok(st) => st.1.iter().map(|m| m.0.0.clone()).collect(),
+                Err(_) => vec![],
+            },
+            Err(_) => vec![],
+        };
+        let list: Vec<Value> = store
+            .load()
+            .into_iter()
+            .map(|p| {
+                let c = p.connectors();
+                let fits = c.iter().all(|x| now.contains(x));
+                json!({ "name": p.name, "connectors": c, "fits": fits })
+            })
+            .collect();
+        Ok(json!({ "profiles": list }))
+    }
+
+    async fn save_profile(&self, p: &Value) -> Result<Value, RpcError> {
+        let name = profiles::clean_name(p["name"].as_str().unwrap_or_default())
+            .ok_or_else(|| RpcError::invalid_params("/name", "Give it a name of up to 40 characters."))?;
+        let st = self.dc().await?.state().await.map_err(|e| RpcError::backend(e.to_string()))?;
+        let logical = profiles::from_layout(&layout::current_layout(&st));
+        self.profiles()?.save(profiles::Profile { name, logical }).map_err(RpcError::backend)?;
+        self.list_profiles().await
+    }
+
+    async fn apply_profile(&self, ctx: &CallCtx, p: &Value) -> Result<Value, RpcError> {
+        let name = p["name"].as_str().unwrap_or_default();
+        let prof =
+            self.profiles()?.get(name).ok_or_else(|| RpcError::not_found("There's no saved layout by that name."))?;
+        self.trial(ctx, &prof.logical).await
+    }
+
+    async fn delete_profile(&self, p: &Value) -> Result<Value, RpcError> {
+        let name = p["name"].as_str().unwrap_or_default();
+        if !self.profiles()?.delete(name).map_err(RpcError::backend)? {
+            return Err(RpcError::not_found("There's no saved layout by that name."));
+        }
+        self.list_profiles().await
+    }
+
+    /// Applies `req` for a trial: back by itself unless kept in time.
+    async fn trial(&self, ctx: &CallCtx, req: &[layout::ReqLogical]) -> Result<Value, RpcError> {
         let dc = self.dc().await?;
         if !dc.can_change().await {
             return Err(RpcError::unsupported(MONITORS, "GNOME doesn't allow changing the monitor layout on this PC."));
@@ -177,10 +265,8 @@ impl DisplayModule {
         if self.pending.lock().unwrap_or_else(|e| e.into_inner()).is_some() {
             return Err(RpcError::invalid_params("/", "Keep or undo the last layout change first."));
         }
-        let req: Vec<layout::ReqLogical> = serde_json::from_value(p["logical"].clone())
-            .map_err(|e| RpcError::invalid_params("/logical", e.to_string()))?;
         let st = dc.state().await.map_err(|e| RpcError::backend(e.to_string()))?;
-        let new = layout::validate(&st, &req).map_err(|e| RpcError::invalid_params("/logical", e))?;
+        let new = layout::validate(&st, req).map_err(|e| RpcError::invalid_params("/logical", e))?;
         let prev = layout::current_layout(&st);
         dc.apply(&new, false).await.map_err(RpcError::backend)?;
         let done = CancellationToken::new();
@@ -627,7 +713,11 @@ impl Module for DisplayModule {
         s.monitors_problem = mon_problem.clone();
         s.encoder = enc.clone();
         drop(s);
-        let mon = Capability::available(MONITORS, 1, &["monitors", "arrange", "keep", "revert"]);
+        let mon = Capability::available(
+            MONITORS,
+            1,
+            &["monitors", "arrange", "keep", "revert", "profiles", "save_profile", "apply_profile", "delete_profile"],
+        );
         let mon = match mon_problem {
             Some(p) => mon.with_status(CapStatus::Unsupported, p),
             None if !can_change => {
@@ -657,6 +747,10 @@ impl Module for DisplayModule {
             "start" => self.start(ctx, &params).await,
             "monitors" => self.monitors().await,
             "arrange" => self.arrange(ctx, &params).await,
+            "profiles" => self.list_profiles().await,
+            "save_profile" => self.save_profile(&params).await,
+            "apply_profile" => self.apply_profile(ctx, &params).await,
+            "delete_profile" => self.delete_profile(&params).await,
             "keep" => self.settle(ctx, true).await,
             "revert" => self.settle(ctx, false).await,
             "stop" => {

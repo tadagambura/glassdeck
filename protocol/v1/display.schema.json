@@ -441,6 +441,62 @@
         "revert_after_s"
       ],
       "additionalProperties": false
+    },
+    "ProfileName": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:display:ProfileName",
+      "type": "object",
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        }
+      }
+    },
+    "ProfilesResult": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:display:ProfilesResult",
+      "type": "object",
+      "required": [
+        "profiles"
+      ],
+      "additionalProperties": false,
+      "description": "Saved monitor layouts, kept on the PC.",
+      "properties": {
+        "profiles": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "type": "object",
+            "required": [
+              "name",
+              "connectors",
+              "fits"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "connectors": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "fits": {
+                "type": "boolean",
+                "description": "Every monitor it uses is plugged in now."
+              }
+            }
+          }
+        }
+      }
     }
   }
 }
