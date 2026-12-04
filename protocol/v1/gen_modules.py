@@ -342,7 +342,45 @@ net = module("net", "net: this host's interfaces, routes, LAN neighbours and Tai
     "ConnectionsResult": obj({"connections": arr(ref("Connection"), maxItems=1000), "total": U64, "unowned": U64}),
 })
 
-ALL = {"system": system, "process": process, "audio": audio, "soundboard": soundboard, "media": media, "apps": apps, "power": power, "services": services, "hub": hub, "net": net}
+# --------------------------------------------------------------- registry
+DEVID = {"type": "string", "minLength": 1, "maxLength": 200, "description": "The device's key fingerprint (its identity), or an id Tada chose for a device with no agent."}
+CK_IF = obj({
+    "name": NAME, "kind": {"enum": ["ethernet", "wifi", "tailscale", "other"]}, "mac": nul(STR),
+    "addrs": arr({"type": "string", "maxLength": 64}, maxItems=16, description="CIDR, e.g. 192.168.1.20/24"),
+    "up": BOOL, "ssid": nul(STR), "signal_dbm": nul(NUM), "speed_mbps": nul(NUM),
+}, required=["name", "kind", "mac", "addrs", "up"])
+CHECKIN = obj({
+    "hostname": NAME, "os": STR, "agent_version": STR,
+    "interfaces": arr(CK_IF, maxItems=16),
+    "gateway": nul(STR), "subnet": nul(STR), "dns": arr(STR, maxItems=8),
+    "services": arr(obj({"name": NAME, "running": BOOL}), maxItems=32),
+    "health": nul(obj({"cpu_pct": nul(PCT), "memory_pct": nul(PCT), "uptime_s": nul(U64)})),
+    "neighbours": arr(STR, maxItems=256, description="IPv4 addresses in this device's neighbour table (the controller uses them to avoid conflicts)."),
+    "controller": BOOL,
+}, required=["hostname", "os", "agent_version", "interfaces"], desc="What an agent says about itself. Its identity comes from its key, not from this.")
+DEV = {"type": "object", "description": "A device: intended config (from Tada), the last check-in (observed), and derived status and discrepancies."}
+registry = module("registry", "registry: Archie's Network devices, check-in and reconciliation (docs/REGISTRY.md). list/device/dhcp_plan monitor.read Read; checkin registry.checkin Benign; update Consequential; approve/revoke/remove Destructive (registry.admin).", {
+    "ListParams": EMPTY,
+    "ListResult": obj({"devices": arr(DEV), "controller_started": MS, "recovering": BOOL, "at": MS}),
+    "DeviceParams": obj({"id": DEVID}),
+    "DeviceResult": obj({"device": DEV, "events": arr({"type": "object"}, maxItems=200)}),
+    "CheckinParams": CHECKIN,
+    "CheckinResult": obj({"trust": {"enum": ["pending", "registered", "revoked"]}, "events": arr(STR), "interval_ms": U64}),
+    "UpdateParams": obj({
+        "id": DEVID, "name": NAME, "role": {"enum": ["root", "admin", "associate"]}, "parent": nul(DEVID),
+        "location": nul({"type": "string", "maxLength": 100}), "notes": nul({"type": "string", "maxLength": 1000}), "always_on": BOOL,
+        "interfaces": arr(obj({"mac": {"type": "string", "pattern": "^[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}$"}, "name": nul(STR),
+                               "reserved_ip": nul(STR), "static_ip": nul(STR)}, required=["mac"]), maxItems=16),
+        "expectations": arr(obj({"service": NAME, "may_restart": BOOL}, required=["service"]), maxItems=32),
+    }, required=["id"]),
+    "OkResult": obj({"ok": {"const": True}, "added": BOOL}),
+    "DhcpPlanParams": obj({"pool_start": STR, "pool_end": STR}, required=[]),
+    "DhcpPlanResult": obj({"ok": BOOL, "subnet": STR, "gateway": STR, "pool": {"type": ["object", "null"]},
+                           "proposals": arr(obj({"device": STR, "interface": STR, "mac": STR, "ip": STR, "why": STR})), "reason": nul(STR)},
+                          desc="Proposed DHCP reservations to enter on the router. ok false: reason says what's missing; nothing is guessed."),
+})
+
+ALL = {"system": system, "process": process, "audio": audio, "soundboard": soundboard, "media": media, "apps": apps, "power": power, "services": services, "hub": hub, "net": net, "registry": registry}
 
 if __name__ == "__main__":
     for mid, schema in ALL.items():

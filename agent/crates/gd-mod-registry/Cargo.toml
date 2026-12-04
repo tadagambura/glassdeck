@@ -1,0 +1,22 @@
+[package]
+name = "gd-mod-registry"
+description = "GlassDeck registry module: Archie's Network devices, check-in, reconciliation (docs/REGISTRY.md)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+gd-core = { path = "../gd-core" }
+serde_json.workspace = true
+rusqlite.workspace = true
+tokio.workspace = true
+time.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+
+[lints]
+workspace = true

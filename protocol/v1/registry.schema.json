@@ -1,0 +1,513 @@
+{
+  "title": "registry: Archie's Network devices, check-in and reconciliation (docs/REGISTRY.md). list/device/dhcp_plan monitor.read Read; checkin registry.checkin Benign; update Consequential; approve/revoke/remove Destructive (registry.admin).",
+  "$comment": "A gd-core SchemaStore bundle; see gen_modules.py.",
+  "$defs": {
+    "ListParams": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:registry:ListParams",
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false,
+      "description": "No parameters."
+    },
+    "ListResult": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:registry:ListResult",
+      "type": "object",
+      "properties": {
+        "devices": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "description": "A device: intended config (from Tada), the last check-in (observed), and derived status and discrepancies."
+          }
+        },
+        "controller_started": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Unix time in milliseconds."
+        },
+        "recovering": {
+          "type": "boolean"
+        },
+        "at": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Unix time in milliseconds."
+        }
+      },
+      "required": [
+        "at",
+        "controller_started",
+        "devices",
+        "recovering"
+      ],
+      "additionalProperties": false
+    },
+    "DeviceParams": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:registry:DeviceParams",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "The device's key fingerprint (its identity), or an id Tada chose for a device with no agent."
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    },
+    "DeviceResult": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:registry:DeviceResult",
+      "type": "object",
+      "properties": {
+        "device": {
+          "type": "object",
+          "description": "A device: intended config (from Tada), the last check-in (observed), and derived status and discrepancies."
+        },
+        "events": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          },
+          "maxItems": 200
+        }
+      },
+      "required": [
+        "device",
+        "events"
+      ],
+      "additionalProperties": false
+    },
+    "CheckinParams": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:registry:CheckinParams",
+      "type": "object",
+      "properties": {
+        "hostname": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "os": {
+          "type": "string"
+        },
+        "agent_version": {
+          "type": "string"
+        },
+        "interfaces": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "kind": {
+                "enum": [
+                  "ethernet",
+                  "wifi",
+                  "tailscale",
+                  "other"
+                ]
+              },
+              "mac": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "addrs": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "maxLength": 64
+                },
+                "maxItems": 16,
+                "description": "CIDR, e.g. 192.168.1.20/24"
+              },
+              "up": {
+                "type": "boolean"
+              },
+              "ssid": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "signal_dbm": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "speed_mbps": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "addrs",
+              "kind",
+              "mac",
+              "name",
+              "up"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 16
+        },
+        "gateway": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "subnet": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "dns": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 8
+        },
+        "services": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "running": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "name",
+              "running"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 32
+        },
+        "health": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "cpu_pct": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "minimum": 0,
+              "maximum": 100
+            },
+            "memory_pct": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "minimum": 0,
+              "maximum": 100
+            },
+            "uptime_s": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            }
+          },
+          "required": [
+            "cpu_pct",
+            "memory_pct",
+            "uptime_s"
+          ],
+          "additionalProperties": false
+        },
+        "neighbours": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 256,
+          "description": "IPv4 addresses in this device's neighbour table (the controller uses them to avoid conflicts)."
+        },
+        "controller": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "agent_version",
+        "hostname",
+        "interfaces",
+        "os"
+      ],
+      "additionalProperties": false,
+      "description": "What an agent says about itself. Its identity comes from its key, not from this."
+    },
+    "CheckinResult": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:registry:CheckinResult",
+      "type": "object",
+      "properties": {
+        "trust": {
+          "enum": [
+            "pending",
+            "registered",
+            "revoked"
+          ]
+        },
+        "events": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "interval_ms": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "events",
+        "interval_ms",
+        "trust"
+      ],
+      "additionalProperties": false
+    },
+    "UpdateParams": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:registry:UpdateParams",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "The device's key fingerprint (its identity), or an id Tada chose for a device with no agent."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "role": {
+          "enum": [
+            "root",
+            "admin",
+            "associate"
+          ]
+        },
+        "parent": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "The device's key fingerprint (its identity), or an id Tada chose for a device with no agent."
+        },
+        "location": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 100
+        },
+        "notes": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 1000
+        },
+        "always_on": {
+          "type": "boolean"
+        },
+        "interfaces": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "mac": {
+                "type": "string",
+                "pattern": "^[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}$"
+              },
+              "name": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "reserved_ip": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "static_ip": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "mac"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 16
+        },
+        "expectations": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "service": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "may_restart": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "service"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 32
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    },
+    "OkResult": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:registry:OkResult",
+      "type": "object",
+      "properties": {
+        "ok": {
+          "const": true
+        },
+        "added": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "added",
+        "ok"
+      ],
+      "additionalProperties": false
+    },
+    "DhcpPlanParams": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:registry:DhcpPlanParams",
+      "type": "object",
+      "properties": {
+        "pool_start": {
+          "type": "string"
+        },
+        "pool_end": {
+          "type": "string"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "DhcpPlanResult": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:registry:DhcpPlanResult",
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "subnet": {
+          "type": "string"
+        },
+        "gateway": {
+          "type": "string"
+        },
+        "pool": {
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "proposals": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "device": {
+                "type": "string"
+              },
+              "interface": {
+                "type": "string"
+              },
+              "mac": {
+                "type": "string"
+              },
+              "ip": {
+                "type": "string"
+              },
+              "why": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "device",
+              "interface",
+              "ip",
+              "mac",
+              "why"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "gateway",
+        "ok",
+        "pool",
+        "proposals",
+        "reason",
+        "subnet"
+      ],
+      "additionalProperties": false,
+      "description": "Proposed DHCP reservations to enter on the router. ok false: reason says what's missing; nothing is guessed."
+    }
+  }
+}

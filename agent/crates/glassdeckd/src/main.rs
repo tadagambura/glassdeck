@@ -102,6 +102,7 @@ fn schema_store() -> Result<SchemaStore, String> {
         ("services", gd_mod_services::SCHEMAS),
         ("hub", gd_mod_hub::SCHEMAS),
         ("net", gd_mod_net::SCHEMAS),
+        ("registry", gd_mod_registry::SCHEMAS),
         ("process", gd_mod_process::SCHEMAS),
         ("soundboard", gd_mod_soundboard::SCHEMAS),
         ("system", gd_mod_system::SCHEMAS),
@@ -114,7 +115,7 @@ fn schema_store() -> Result<SchemaStore, String> {
 }
 
 /// The modules this build serves. Others join as their implementations land.
-fn modules(hub: Arc<gd_mod_hub::HubModule>) -> Vec<Arc<dyn Module>> {
+fn modules(hub: Arc<gd_mod_hub::HubModule>, registry: Arc<dyn Module>) -> Vec<Arc<dyn Module>> {
     vec![
         gd_mod_system::module(),
         gd_mod_process::module(),
@@ -128,6 +129,8 @@ fn modules(hub: Arc<gd_mod_hub::HubModule>) -> Vec<Arc<dyn Module>> {
         gd_mod_display::module(),
         // off unless config.json turns it on (docs/HUB.md)
         hub,
+        // off unless config.json turns it on: only on the controller (docs/REGISTRY.md)
+        registry,
     ]
 }
 
@@ -160,7 +163,7 @@ async fn run(paths: Paths) -> Result<(), String> {
     let mut router = Router::new(schema_store()?, AuditLog::new(paths.audit())).with_blobs(blobs.clone());
     // off unless config.json turns it on (docs/HUB.md)
     let hub = gd_mod_hub::hub(paths.state.clone(), cfg.modules.get("hub"));
-    let mods = modules(hub.clone());
+    let mods = modules(hub.clone(), gd_mod_registry::module(paths.state.clone(), cfg.modules.get("registry")));
     let mut ids: Vec<String> = mods.iter().map(|m| m.id().to_string()).collect();
     ids.insert(0, "agent".into());
     router.register(Arc::new(agent_module::AgentModule::new(ids.clone()))).map_err(|e| e.to_string())?;
