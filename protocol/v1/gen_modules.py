@@ -301,9 +301,17 @@ net = module("net", "net: this host's interfaces, routes, LAN neighbours and Tai
         "relay": nul(STR), "last_seen": nul(TIME),
     }),
     "Tailscale": obj({"state": STR, "self": ref("Peer"), "peers": arr(ref("Peer"))}),
+    "DockerNetwork": obj({"id": STR, "name": NAME, "driver": STR, "subnets": arr(STR), "gateway": nul(IP)}),
+    "Container": obj({
+        "id": STR, "name": NAME, "image": STR, "state": STR, "status": STR,
+        "ports": arr(obj({"private": U64, "public": nul(U64), "proto": STR, "ip": nul(IP)})),
+        "networks": arr(obj({"name": NAME, "ip": nul(IP)})),
+    }),
+    "Docker": obj({"networks": arr(ref("DockerNetwork")), "containers": arr(ref("Container"))}, desc="Read-only, from the Docker Engine API on the local socket."),
     "SnapshotResult": obj({
         "interfaces": arr(ref("Interface")), "routes": arr(ref("Route")), "neighbours": arr(ref("Neighbour")),
         "tailscale": {"anyOf": [ref("Tailscale"), {"type": "null"}]},
+        "docker": {"anyOf": [ref("Docker"), {"type": "null"}]},
         "notes": arr(STR, description="Plain reasons for anything missing, e.g. Tailscale isn't running."),
         "taken_at": TIME,
     }),
