@@ -76,3 +76,8 @@
 
 .ap-on{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--muted,#aaa)}
 .ap-on select{max-width:220px}
+
+/* the header has no room for the dim card next to page tabs; it is in the deck settings sheet */
+.deck-app .head .pill-toggle { display: none; }
+.deck-app .trow { flex: 1 1 auto; min-width: 0; }
+.deck-app .deck-subtabs { overflow-x: auto; scrollbar-width: none; flex-wrap: nowrap; }
