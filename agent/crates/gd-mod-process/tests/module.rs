@@ -123,6 +123,7 @@ async fn row_for(m: &ProcessModule, pid: u32) -> Value {
     v["processes"].as_array().unwrap().iter().find(|p| p["pid"] == pid).cloned().unwrap()
 }
 
+#[cfg(unix)] // real /proc and signals
 #[tokio::test]
 async fn end_terminates_a_child() {
     let mut child = std::process::Command::new("sleep").arg("30").spawn().unwrap();
@@ -135,6 +136,7 @@ async fn end_terminates_a_child() {
     assert!(!child.wait().unwrap().success());
 }
 
+#[cfg(unix)] // real /proc and signals
 #[tokio::test]
 async fn end_kills_a_child_that_ignores_term() {
     // a shell that traps TERM, so only SIGKILL ends it
@@ -148,6 +150,7 @@ async fn end_kills_a_child_that_ignores_term() {
     let _ = child.wait();
 }
 
+#[cfg(unix)] // real /proc and signals
 #[tokio::test]
 async fn live_list_protects_the_agent_and_init() {
     let m = live();
