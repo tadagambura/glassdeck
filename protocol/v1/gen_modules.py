@@ -360,7 +360,9 @@ net = module("net", "net: this host's interfaces, routes, LAN neighbours and Tai
         "docker": {"anyOf": [ref("Docker"), {"type": "null"}]},
         "notes": arr(STR, description="Plain reasons for anything missing, e.g. Tailscale isn't running."),
         "taken_at": TIME,
-    }),
+        "known": arr(obj({"host": NAME, "ip": IP, "source": STR}), maxItems=32,
+                     description="Tada's own hosts from modules.net.known_hosts, pinged so the neighbour table has them."),
+    }, required=["interfaces", "routes", "neighbours", "tailscale", "docker", "notes", "taken_at"]),
     "ConnectionsParams": obj({"listening": {"type": "boolean", "default": True}}, required=[]),
     "Connection": obj({
         "proto": {"enum": ["tcp", "udp"]}, "local": IP, "local_port": U64, "remote": nul(IP), "remote_port": nul(U64), "state": STR,

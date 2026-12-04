@@ -1251,6 +1251,35 @@
         "taken_at": {
           "type": "string",
           "format": "date-time"
+        },
+        "known": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "host": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "ip": {
+                "type": "string",
+                "minLength": 2,
+                "maxLength": 64
+              },
+              "source": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "host",
+              "ip",
+              "source"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 32,
+          "description": "Tada's own hosts from modules.net.known_hosts, pinged so the neighbour table has them."
         }
       },
       "required": [

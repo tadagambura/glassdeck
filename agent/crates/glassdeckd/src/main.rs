@@ -140,18 +140,18 @@ fn schema_store() -> Result<SchemaStore, String> {
 }
 
 /// The plain modules, by id. Each is built only if enabled (`builtins`).
-type Ctor = fn() -> Arc<dyn Module>;
+type Ctor = fn(Option<&Value>) -> Arc<dyn Module>;
 const BUILTINS: &[(&str, Ctor)] = &[
-    ("system", gd_mod_system::module),
-    ("process", gd_mod_process::module),
-    ("power", gd_mod_power::module),
-    ("services", gd_mod_services::module),
-    ("net", gd_mod_net::module),
-    ("media", gd_mod_media::module),
-    ("audio", gd_mod_audio::module),
-    ("apps", gd_mod_apps::module),
-    ("soundboard", gd_mod_soundboard::module),
-    ("display", gd_mod_display::module),
+    ("system", |_| gd_mod_system::module()),
+    ("process", |_| gd_mod_process::module()),
+    ("power", |_| gd_mod_power::module()),
+    ("services", |_| gd_mod_services::module()),
+    ("net", gd_mod_net::module_with),
+    ("media", |_| gd_mod_media::module()),
+    ("audio", |_| gd_mod_audio::module()),
+    ("apps", |_| gd_mod_apps::module()),
+    ("soundboard", |_| gd_mod_soundboard::module()),
+    ("display", |_| gd_mod_display::module()),
 ];
 /// Modules that read `enabled` themselves (default off) and stay listed as unsupported.
 const SELF_SWITCHED: &[&str] = &["hub", "registry"];
@@ -184,7 +184,7 @@ fn modules(
         tracing::warn!(module = %id, "config.json names a module this agent doesn't have; ignored");
     }
     let mut out: Vec<Arc<dyn Module>> =
-        BUILTINS.iter().filter(|(id, _)| on.contains(id)).map(|(_, make)| make()).collect();
+        BUILTINS.iter().filter(|(id, _)| on.contains(id)).map(|(id, make)| make(cfg.get(*id))).collect();
     // off unless config.json turns them on (docs/HUB.md, docs/REGISTRY.md)
     out.push(hub);
     out.push(registry);
