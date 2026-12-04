@@ -5,7 +5,7 @@
    hub's inventory comes later (docs/CYBER.md step 6). */
 'use strict';
 
-if (typeof deckPage === 'function') deckPage({ id: 'hosts', label: 'Hosts', parent: 'cyber', more: true, icon: SVG.gear, order: 30, render: deckRenderHosts });
+if (typeof deckPage === 'function') deckPage({ id: 'hosts', label: 'Hosts', parent: 'cyber', icon: SVG.gear, order: 30, render: deckRenderHosts });
 
 const HOST_TOOLS = [['health', 'Health'], ['power', 'Power'], ['processes', 'Processes']];
 

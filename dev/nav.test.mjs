@@ -58,9 +58,15 @@ test('a swipe is long, sideways and quick', () => {
   assert.equal(deckIsSwipe(150, 0, 1500), false);  // too slow (a drag)
 });
 
-test('Cyber Networking: exactly the three maps, in order; no Services page', () => {
+test('Cyber Networking: the three maps, then Connections and Hosts; nothing under More', () => {
   const X = load();
   const tabs = X.DECK_PAGES.filter((p) => p.parent === 'cyber' && !p.more).map((p) => p.label);
-  assert.deepEqual([...tabs], ['Device Network Map', 'Home Network Map', 'Mobile Network Map']);
+  assert.deepEqual([...tabs].slice(0, 3), ['Device Network Map', 'Home Network Map', 'Mobile Network Map']);
+  // Connections and Hosts are tabs inside Cyber Networking, after the maps; never under More
+  for (const f of ['deck-netconns.js', 'deck-hosts.js']) {
+    const src = readFileSync(new URL(`../ui/${f}`, import.meta.url), 'utf8');
+    assert.match(src, /parent: 'cyber'/);
+    assert.doesNotMatch(src, /more: true/, f);
+  }
   assert.ok(!X.DECK_PAGES.some((p) => p.id === 'services'));
 });
