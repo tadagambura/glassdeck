@@ -349,6 +349,7 @@ impl Module for MediaModule {
         "media"
     }
 
+    #[cfg_attr(not(unix), allow(unused_variables))]
     async fn probe(&self, host: &Host) -> Vec<Capability> {
         #[cfg(unix)]
         if let (Ok(mut b), Some(bus)) = (self.backend.lock(), host.session_bus.clone())
