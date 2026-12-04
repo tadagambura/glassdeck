@@ -99,7 +99,7 @@ Depends on X1, X2 and D5.
 
 **Exit:**
 
-- Latency is measured and recorded.
+- Latency is measured and recorded. *(Linux: done, DISPLAY.md §7)*
 - Pulling the Wi-Fi mid-drag leaves no stuck keys.
 - The monitor disappears and windows come back.
 
