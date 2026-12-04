@@ -96,6 +96,7 @@ fn schema_store() -> Result<SchemaStore, String> {
         ("agent", agent_module::SCHEMAS),
         ("apps", gd_mod_apps::SCHEMAS),
         ("audio", gd_mod_audio::SCHEMAS),
+        ("devices", gd_mod_devices::SCHEMAS),
         ("display", gd_mod_display::SCHEMAS),
         ("media", gd_mod_media::SCHEMAS),
         ("power", gd_mod_power::SCHEMAS),
@@ -127,6 +128,8 @@ fn modules(hub: Arc<gd_mod_hub::HubModule>, registry: Arc<dyn Module>) -> Vec<Ar
         gd_mod_apps::module(),
         gd_mod_soundboard::module(),
         gd_mod_display::module(),
+        // Device & Peripheral Studio (brief 5.9): the deck shows it under More
+        gd_mod_devices::module(),
         // off unless config.json turns it on (docs/HUB.md)
         hub,
         // off unless config.json turns it on: only on the controller (docs/REGISTRY.md)

@@ -705,6 +705,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "gd-mod-devices"
+version = "0.1.0"
+dependencies = [
+ "gd-core",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+]
+
+[[package]]
 name = "gd-mod-display"
 version = "0.1.0"
 dependencies = [
@@ -920,6 +931,7 @@ dependencies = [
  "gd-core",
  "gd-mod-apps",
  "gd-mod-audio",
+ "gd-mod-devices",
  "gd-mod-display",
  "gd-mod-hub",
  "gd-mod-media",

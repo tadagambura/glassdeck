@@ -386,7 +386,22 @@ registry = module("registry", "registry: Archie's Network devices, check-in and 
                           desc="Proposed DHCP reservations to enter on the router. ok false: reason says what's missing; nothing is guessed."),
 })
 
-ALL = {"system": system, "process": process, "audio": audio, "soundboard": soundboard, "media": media, "apps": apps, "power": power, "services": services, "hub": hub, "net": net, "registry": registry}
+# ---------------------------------------------------------------- devices
+USB_KIND = {"enum": ["keyboard", "mouse", "controller", "hid", "audio", "storage", "camera", "bluetooth", "hub"]}
+HEX4 = {"type": "string", "pattern": "^[0-9a-f]{4}$"}
+devices = module("devices", "devices: Device & Peripheral Studio (usb: monitor.read, Read)", {
+    "UsbParams": EMPTY,
+    "UsbDevice": obj({
+        "id": {"type": "string", "pattern": "^[0-9]+-[0-9.]+$", "description": "The USB port path, e.g. 1-9.3."},
+        "vendor_id": HEX4, "product_id": HEX4,
+        "manufacturer": nul({"type": "string"}), "product": nul({"type": "string"}),
+        "speed_mbps": nul({"type": "number"}),
+        "kinds": arr(USB_KIND, maxItems=9),
+    }),
+    "UsbResult": obj({"devices": arr(ref("UsbDevice"), maxItems=256)}),
+})
+
+ALL = {"devices": devices, "system": system, "process": process, "audio": audio, "soundboard": soundboard, "media": media, "apps": apps, "power": power, "services": services, "hub": hub, "net": net, "registry": registry}
 
 if __name__ == "__main__":
     for mid, schema in ALL.items():
