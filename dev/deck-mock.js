@@ -36,11 +36,20 @@
     'soundboard', 'soundboard.upload', 'apps.launch', 'apps.icons', 'power.lock', 'power.suspend', 'power.reboot', 'power.shutdown',
     'display.virtual',
   ].map((id) => ({ id, status: 'available', consent: 'none', operations: [], note: null }));
+  const MOCK_METHODS = [
+    ['apps.icon_token', 'apps.launch', 'read'], ['apps.launch', 'apps.launch', 'benign'], ['apps.list', 'apps.launch', 'read'],
+    ['media.next', 'media', 'benign'], ['media.play_pause', 'media', 'benign'], ['media.players', 'media', 'read'], ['media.prev', 'media', 'benign'],
+    ['power.cancel', 'power.shutdown', 'benign'], ['power.lock', 'power.lock', 'benign'], ['power.reboot', 'power.shutdown', 'destructive'],
+    ['power.shutdown', 'power.shutdown', 'destructive'], ['power.suspend', 'power.shutdown', 'destructive'],
+    ['process.end', 'process.kill', 'consequential'], ['process.list', 'monitor.read', 'read'], ['system.info', 'monitor.read', 'read'],
+  ].map(([method, scope, risk]) => ({ method, scope, risk }));
   const hello = () => ({
     protocol: { major: 1, minor: 0 },
     host: { id: PC.id, facts: { os: 'linux', os_version: 'Ubuntu 26.04 LTS', hostname: PC.name, desktop: { kind: 'gnome', version: '50.1', server: 'wayland' } }, macs: ['02:00:00:00:00:01'] },
     device: { id: 'cd'.repeat(32), name: 'ELITEBOOK', scopes: ['apps.launch', 'audio', 'media', 'monitor.read', 'power.lock'] },
     capabilities: caps,
+    // what a current agent sends; &oldpc=1 leaves it out, like an older one
+    ...(new URLSearchParams(location.search).get('oldpc') ? {} : { methods: MOCK_METHODS }),
   });
 
   // telemetry that moves a little, shaped like the agent's system.telemetry

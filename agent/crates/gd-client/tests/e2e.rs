@@ -213,6 +213,12 @@ async fn pair_then_call_and_subscribe() {
     assert_eq!(hello["host"]["id"], host.id.as_str());
     assert_eq!(hello["capabilities"][0]["id"], "demo.echo");
     assert_eq!(hello["device"]["name"], "EliteBook");
+    // each method's risk, so the deck knows how to confirm it
+    let methods = hello["methods"].as_array().unwrap();
+    let shutdown = methods.iter().find(|m| m["method"] == "demo.shutdown").unwrap();
+    assert_eq!(shutdown["risk"], "destructive");
+    assert_eq!(shutdown["scope"], "power.shutdown");
+    assert!(methods.iter().any(|m| m["method"] == "demo.upload" && m["risk"] == "benign"));
 
     assert_eq!(c.call("demo.echo", json!({ "text": "hi" })).await.unwrap(), json!({ "text": "hi" }));
 

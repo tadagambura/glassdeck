@@ -14,7 +14,9 @@ use crate::audit::{AuditLog, AuditRecord, digest, now_rfc3339};
 use crate::error::RpcError;
 use crate::module::Module;
 use crate::schema::SchemaStore;
-use crate::types::{CallCtx, Caller, Capability, DeviceId, Host, MethodSpec, ReleaseReason, Risk, TopicSpec};
+use crate::types::{
+    CallCtx, Caller, Capability, DeviceId, Host, MethodInfo, MethodSpec, ReleaseReason, Risk, TopicSpec,
+};
 
 /// Key a deck puts in `params` to carry a confirmation token. Stripped before validation.
 pub const CONFIRM_KEY: &str = "$confirm";
@@ -110,6 +112,23 @@ impl Router {
         for id in ids {
             out.extend(self.modules[id].probe(host).await);
         }
+        out
+    }
+
+    /// Every method of every module, sorted by name, with its scope and risk.
+    pub fn methods(&self) -> Vec<MethodInfo> {
+        let mut out: Vec<MethodInfo> = self
+            .modules
+            .iter()
+            .flat_map(|(id, m)| {
+                m.methods().iter().map(move |s| MethodInfo {
+                    method: format!("{id}.{}", s.name),
+                    scope: s.scope,
+                    risk: s.risk,
+                })
+            })
+            .collect();
+        out.sort_by(|a, b| a.method.cmp(&b.method));
         out
     }
 

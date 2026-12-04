@@ -291,3 +291,16 @@ async fn capabilities_are_collected_with_their_status() {
     assert_eq!(caps[1].status, CapStatus::Degraded);
     assert_eq!(serde_json::to_value(&caps[1]).unwrap()["status"], "degraded");
 }
+
+#[test]
+fn methods_lists_every_method_with_scope_and_risk() {
+    let dir = tempfile::tempdir().unwrap();
+    let (r, _) = setup(&dir);
+    let m = r.methods();
+    let names: Vec<_> = m.iter().map(|x| x.method.as_str()).collect();
+    assert_eq!(names, ["demo.bad", "demo.echo", "demo.kill", "demo.shutdown", "demo.slow"]);
+    let v = serde_json::to_value(&m).unwrap();
+    assert_eq!(v[3], json!({ "method": "demo.shutdown", "scope": "power.shutdown", "risk": "destructive" }));
+    assert_eq!(v[2]["risk"], "consequential");
+    assert_eq!(v[1]["risk"], "read");
+}

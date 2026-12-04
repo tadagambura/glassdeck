@@ -454,6 +454,8 @@ impl Server {
                               "macs": self.macs.lock().map(|m| m.clone()).unwrap_or_default() },
                     "device": { "id": dev.id, "name": dev.name, "scopes": dev.scopes, "expires_at": dev.expires_at },
                     "capabilities": caps,
+                    // added in protocol 1.x: each method's scope and risk (older decks ignore it)
+                    "methods": self.router.methods(),
                 });
                 st.reply(id, Ok(r)).await;
             }
