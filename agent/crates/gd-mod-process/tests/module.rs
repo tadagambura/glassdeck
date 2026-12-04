@@ -163,3 +163,24 @@ async fn live_list_protects_the_agent_and_init() {
         assert_eq!(init["protected"], true);
     }
 }
+
+/// The sysinfo backend (Windows) on this machine: same shapes; ending a child works.
+#[cfg(unix)]
+#[tokio::test]
+async fn portable_backend_lists_and_ends() {
+    let m = gd_mod_process::portable::PortableProcess::default();
+    let v = m.call(&ctx(), "list", serde_json::json!({"sort": "memory", "limit": 20})).await.unwrap();
+    store().check(&schema_id("ListResult"), &v).unwrap();
+    assert!(v["total"].as_u64().unwrap() > 1);
+    let mut child = std::process::Command::new("sleep").arg("30").spawn().unwrap();
+    let pid = child.id();
+    let start = gd_mod_process::portable::start_ticks(pid).unwrap();
+    let e = m.call(&ctx(), "end", serde_json::json!({"pid": pid, "start_ticks": start + 1})).await.unwrap_err();
+    assert_eq!(e.code, gd_core::error::NOT_FOUND, "a different start time is a different process");
+    let r = m.call(&ctx(), "end", serde_json::json!({"pid": pid, "start_ticks": start})).await.unwrap();
+    store().check(&schema_id("EndResult"), &r).unwrap();
+    let _ = child.wait();
+    assert_eq!(r["how"], "terminated");
+    let e = m.call(&ctx(), "end", serde_json::json!({"pid": pid, "start_ticks": start})).await.unwrap_err();
+    assert_eq!(e.code, gd_core::error::NOT_FOUND);
+}

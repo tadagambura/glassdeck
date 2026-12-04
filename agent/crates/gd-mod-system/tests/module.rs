@@ -222,3 +222,22 @@ async fn nvml_live() {
     eprintln!("telemetry gpus: {}", ev["gpus"]);
     assert!(ev["gpus"][0]["util_pct"].is_number());
 }
+
+/// The sysinfo backend (Windows) reads this machine for real and must give the
+/// same shapes as the procfs one.
+#[tokio::test]
+async fn portable_backend_matches_the_schema() {
+    let m = gd_mod_system::portable::PortableSystem::default();
+    let caps = m.probe(&host()).await;
+    assert!(caps.iter().any(|c| c.id == "system.telemetry" && c.status == CapStatus::Available));
+    let info = m.call(&ctx(), "info", json!({})).await.unwrap();
+    store().check(&schema_id("InfoResult"), &info).unwrap();
+    assert!(info["memory_total_bytes"].as_u64().unwrap() > 0);
+    let mut s = m.subscribe(&ctx(), "telemetry", json!({"interval_ms": 1000})).await.unwrap();
+    for _ in 0..2 {
+        let t = tokio::time::timeout(Duration::from_secs(5), s.next()).await.unwrap().unwrap();
+        store().check(&schema_id("TelemetryEvent"), &t).unwrap();
+        assert!(t["memory"]["total_bytes"].as_u64().unwrap() > 0);
+        assert!(!t["cpu"]["per_core_pct"].as_array().unwrap().is_empty());
+    }
+}

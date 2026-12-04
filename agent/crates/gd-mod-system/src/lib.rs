@@ -5,6 +5,7 @@
 
 mod nvml;
 pub mod parse;
+pub mod portable;
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -22,6 +23,10 @@ pub const SCHEMAS: &str = include_str!("../../../../protocol/v1/system.schema.js
 
 /// The module as glassdeckd registers it: reads the live host.
 pub fn module() -> std::sync::Arc<dyn Module> {
+    // no procfs on Windows: read the same things through sysinfo
+    #[cfg(windows)]
+    return std::sync::Arc::new(portable::PortableSystem::default());
+    #[cfg(not(windows))]
     std::sync::Arc::new(SystemModule::default())
 }
 
