@@ -7,10 +7,18 @@
 //!   controller from the Xbox interface class, plus audio, storage, camera,
 //!   bluetooth (a radio), hub, and hid for anything else HID.
 //!
-//! Bluetooth and batteries come in later parts.
+//! - `devices.bluetooth` (Read, `monitor.read`): adapters and known devices
+//!   from BlueZ, with signal in words and battery where BlueZ has it.
+//! - `devices.bt_connect` / `devices.bt_disconnect` (Consequential, scope
+//!   `devices.bluetooth`): only a paired device the module listed. Pairing
+//!   is out of scope.
+
+pub mod bt;
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+
+use bt::Bluez;
 
 use gd_core::{CallCtx, CapStatus, Capability, Host, MethodSpec, Module, Risk, RpcError, async_trait};
 use serde_json::{Value, json};
@@ -25,21 +33,79 @@ pub fn module() -> Arc<dyn Module> {
     Arc::new(DevicesModule::new("/sys/bus/usb/devices"))
 }
 
-static METHODS: [MethodSpec; 1] = [MethodSpec {
-    name: "usb",
-    scope: "monitor.read",
-    risk: Risk::Read,
-    params_schema: "urn:glassdeck:v1:devices:UsbParams",
-    result_schema: "urn:glassdeck:v1:devices:UsbResult",
-}];
+const fn spec(
+    name: &'static str,
+    scope: &'static str,
+    risk: Risk,
+    params: &'static str,
+    result: &'static str,
+) -> MethodSpec {
+    MethodSpec { name, scope, risk, params_schema: params, result_schema: result }
+}
+
+static METHODS: [MethodSpec; 4] = [
+    spec("usb", "monitor.read", Risk::Read, "urn:glassdeck:v1:devices:UsbParams", "urn:glassdeck:v1:devices:UsbResult"),
+    spec(
+        "bluetooth",
+        "monitor.read",
+        Risk::Read,
+        "urn:glassdeck:v1:devices:BluetoothParams",
+        "urn:glassdeck:v1:devices:BluetoothResult",
+    ),
+    spec(
+        "bt_connect",
+        "devices.bluetooth",
+        Risk::Consequential,
+        "urn:glassdeck:v1:devices:BtTargetParams",
+        "urn:glassdeck:v1:devices:OkResult",
+    ),
+    spec(
+        "bt_disconnect",
+        "devices.bluetooth",
+        Risk::Consequential,
+        "urn:glassdeck:v1:devices:BtTargetParams",
+        "urn:glassdeck:v1:devices:OkResult",
+    ),
+];
 
 pub struct DevicesModule {
     usb_root: PathBuf,
+    bluez: Mutex<Option<Arc<dyn Bluez>>>,
 }
 
 impl DevicesModule {
     pub fn new(usb_root: impl Into<PathBuf>) -> Self {
-        Self { usb_root: usb_root.into() }
+        Self { usb_root: usb_root.into(), bluez: Mutex::new(None) }
+    }
+
+    /// For tests: a BlueZ stand-in.
+    pub fn with_bluez(mut self, b: Arc<dyn Bluez>) -> Self {
+        self.bluez = Mutex::new(Some(b));
+        self
+    }
+
+    fn bluez(&self) -> Result<Arc<dyn Bluez>, RpcError> {
+        self.bluez
+            .lock()
+            .ok()
+            .and_then(|b| b.clone())
+            .ok_or_else(|| RpcError::unsupported("devices.bluetooth", "Bluetooth (BlueZ) isn't reachable on this PC."))
+    }
+
+    async fn bt_target(&self, b: &dyn Bluez, p: &Value) -> Result<bt::Device, RpcError> {
+        let id = p.get("id").and_then(Value::as_str).unwrap_or_default();
+        let (_, devices) = b.list().await.map_err(RpcError::backend)?;
+        let d = devices
+            .into_iter()
+            .find(|d| d.id == id)
+            .ok_or_else(|| RpcError::invalid_params("/id", "That device isn't known to this PC. Refresh the list."))?;
+        if !d.paired {
+            return Err(RpcError::invalid_params(
+                "/id",
+                "That device isn't paired with this PC. Pair it on the PC first.",
+            ));
+        }
+        Ok(d)
     }
 }
 
@@ -131,9 +197,23 @@ impl Module for DevicesModule {
         &METHODS
     }
 
-    async fn call(&self, _ctx: &CallCtx, method: &str, _params: Value) -> Result<Value, RpcError> {
+    async fn call(&self, _ctx: &CallCtx, method: &str, params: Value) -> Result<Value, RpcError> {
         match method {
             "usb" => Ok(json!({ "devices": usb_devices(&self.usb_root) })),
+            "bluetooth" => {
+                let (a, d) = self.bluez()?.list().await.map_err(RpcError::backend)?;
+                Ok(json!({
+                    "adapters": a.iter().map(bt::Adapter::to_json).collect::<Vec<_>>(),
+                    "devices": d.iter().map(bt::Device::to_json).collect::<Vec<_>>(),
+                }))
+            }
+            "bt_connect" | "bt_disconnect" => {
+                let b = self.bluez()?;
+                let d = self.bt_target(b.as_ref(), &params).await?;
+                let r = if method == "bt_connect" { b.connect(&d.id).await } else { b.disconnect(&d.id).await };
+                r.map_err(RpcError::backend)?;
+                Ok(json!({ "ok": true }))
+            }
             _ => Err(RpcError::method_not_found()),
         }
     }

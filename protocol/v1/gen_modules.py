@@ -389,7 +389,20 @@ registry = module("registry", "registry: Archie's Network devices, check-in and 
 # ---------------------------------------------------------------- devices
 USB_KIND = {"enum": ["keyboard", "mouse", "controller", "hid", "audio", "storage", "camera", "bluetooth", "hub"]}
 HEX4 = {"type": "string", "pattern": "^[0-9a-f]{4}$"}
-devices = module("devices", "devices: Device & Peripheral Studio (usb: monitor.read, Read)", {
+BT_ID = {"type": "string", "pattern": "^/org/bluez/[A-Za-z0-9_/]{1,200}$", "description": "BlueZ's object path, as listed."}
+devices = module("devices", "devices: Device & Peripheral Studio (usb, bluetooth: monitor.read, Read; bt_connect, bt_disconnect: devices.bluetooth, Consequential)", {
+    "BluetoothParams": EMPTY,
+    "BtAdapter": obj({"id": BT_ID, "name": {"type": "string"}, "powered": {"type": "boolean"}, "discovering": {"type": "boolean"}}),
+    "BtDevice": obj({
+        "id": BT_ID, "adapter": {"type": "string"}, "name": nul({"type": "string"}), "icon": nul({"type": "string"}),
+        "paired": {"type": "boolean"}, "connected": {"type": "boolean"}, "trusted": {"type": "boolean"},
+        "rssi": nul({"type": "integer", "minimum": -127, "maximum": 20}),
+        "signal": ({"enum": ["good", "fair", "weak", None], "description": "From RSSI; null when the device wasn't heard."}),
+        "battery_pct": nul({"type": "integer", "minimum": 0, "maximum": 100}),
+    }),
+    "BluetoothResult": obj({"adapters": arr(ref("BtAdapter"), maxItems=8), "devices": arr(ref("BtDevice"), maxItems=256)}),
+    "BtTargetParams": obj({"id": BT_ID}),
+    "OkResult": obj({"ok": {"const": True}}),
     "UsbParams": EMPTY,
     "UsbDevice": obj({
         "id": {"type": "string", "pattern": "^[0-9]+-[0-9.]+$", "description": "The USB port path, e.g. 1-9.3."},

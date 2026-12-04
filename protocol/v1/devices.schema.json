@@ -1,7 +1,266 @@
 {
-  "title": "devices: Device & Peripheral Studio (usb: monitor.read, Read)",
+  "title": "devices: Device & Peripheral Studio (usb, bluetooth: monitor.read, Read; bt_connect, bt_disconnect: devices.bluetooth, Consequential)",
   "$comment": "A gd-core SchemaStore bundle; see gen_modules.py.",
   "$defs": {
+    "BluetoothParams": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:devices:BluetoothParams",
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false,
+      "description": "No parameters."
+    },
+    "BtAdapter": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:devices:BtAdapter",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^/org/bluez/[A-Za-z0-9_/]{1,200}$",
+          "description": "BlueZ's object path, as listed."
+        },
+        "name": {
+          "type": "string"
+        },
+        "powered": {
+          "type": "boolean"
+        },
+        "discovering": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "discovering",
+        "id",
+        "name",
+        "powered"
+      ],
+      "additionalProperties": false
+    },
+    "BtDevice": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:devices:BtDevice",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^/org/bluez/[A-Za-z0-9_/]{1,200}$",
+          "description": "BlueZ's object path, as listed."
+        },
+        "adapter": {
+          "type": "string"
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "icon": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "paired": {
+          "type": "boolean"
+        },
+        "connected": {
+          "type": "boolean"
+        },
+        "trusted": {
+          "type": "boolean"
+        },
+        "rssi": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": -127,
+          "maximum": 20
+        },
+        "signal": {
+          "enum": [
+            "good",
+            "fair",
+            "weak",
+            null
+          ],
+          "description": "From RSSI; null when the device wasn't heard."
+        },
+        "battery_pct": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 100
+        }
+      },
+      "required": [
+        "adapter",
+        "battery_pct",
+        "connected",
+        "icon",
+        "id",
+        "name",
+        "paired",
+        "rssi",
+        "signal",
+        "trusted"
+      ],
+      "additionalProperties": false
+    },
+    "BluetoothResult": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:devices:BluetoothResult",
+      "type": "object",
+      "properties": {
+        "adapters": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^/org/bluez/[A-Za-z0-9_/]{1,200}$",
+                "description": "BlueZ's object path, as listed."
+              },
+              "name": {
+                "type": "string"
+              },
+              "powered": {
+                "type": "boolean"
+              },
+              "discovering": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "discovering",
+              "id",
+              "name",
+              "powered"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 8
+        },
+        "devices": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^/org/bluez/[A-Za-z0-9_/]{1,200}$",
+                "description": "BlueZ's object path, as listed."
+              },
+              "adapter": {
+                "type": "string"
+              },
+              "name": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "icon": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "paired": {
+                "type": "boolean"
+              },
+              "connected": {
+                "type": "boolean"
+              },
+              "trusted": {
+                "type": "boolean"
+              },
+              "rssi": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": -127,
+                "maximum": 20
+              },
+              "signal": {
+                "enum": [
+                  "good",
+                  "fair",
+                  "weak",
+                  null
+                ],
+                "description": "From RSSI; null when the device wasn't heard."
+              },
+              "battery_pct": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0,
+                "maximum": 100
+              }
+            },
+            "required": [
+              "adapter",
+              "battery_pct",
+              "connected",
+              "icon",
+              "id",
+              "name",
+              "paired",
+              "rssi",
+              "signal",
+              "trusted"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 256
+        }
+      },
+      "required": [
+        "adapters",
+        "devices"
+      ],
+      "additionalProperties": false
+    },
+    "BtTargetParams": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:devices:BtTargetParams",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^/org/bluez/[A-Za-z0-9_/]{1,200}$",
+          "description": "BlueZ's object path, as listed."
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    },
+    "OkResult": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:devices:OkResult",
+      "type": "object",
+      "properties": {
+        "ok": {
+          "const": true
+        }
+      },
+      "required": [
+        "ok"
+      ],
+      "additionalProperties": false
+    },
     "UsbParams": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "$id": "urn:glassdeck:v1:devices:UsbParams",

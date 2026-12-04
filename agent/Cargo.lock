@@ -713,6 +713,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "tokio-util",
+ "zbus",
 ]
 
 [[package]]
