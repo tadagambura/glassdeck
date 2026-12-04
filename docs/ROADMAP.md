@@ -109,7 +109,7 @@ Depends on X1, X2 and D5.
 
 | | Work |
 |---|---|
-| ☐ | Widget registry. Add, remove, resize and move widgets. Several saved dashboards, synced through the hub. |
+| ◐ | Widget registry (#59; dashboards saved on the deck, hub sync still to do). Add, remove, resize and move widgets. Several saved dashboards, synced through the hub. |
 | ☐ | Command palette across hosts, services and modules, with confirmation driven by each action's risk level |
 
 ---
