@@ -181,6 +181,12 @@ audio = module("audio", "audio: PipeWire mixer (scope audio; set_default and mov
     "Ok": OK,
     "MixerTopicParams": obj({"interval_ms": {**INTERVAL, "default": 1500}}, required=[]),
     "MixerEvent": ref("MixerResult"),
+    "LevelsTopicParams": obj({"interval_ms": {"type": "integer", "minimum": 50, "maximum": 2000, "default": 100},
+                              "ids": arr(NODE, maxItems=8)}, required=[]),
+    "Level": obj({"id": NODE, "peak": {"type": ["number", "null"], "minimum": 0, "maximum": 1},
+                  "db": {"type": ["number", "null"], "minimum": -90, "maximum": 0}},
+                 desc="The loudest sample since the last event, read from PipeWire; null when the device sent nothing in that time."),
+    "LevelsEvent": obj({"levels": arr(ref("Level"), maxItems=8)}),
 })
 
 # -------------------------------------------------------------- soundboard
