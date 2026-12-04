@@ -154,7 +154,7 @@ process = module("process", "process: list and end processes (list: monitor.read
 # ------------------------------------------------------------------- audio
 NODE = {"type": "integer", "minimum": 0, "description": "PipeWire node id, as listed by mixer."}
 VOL = {"type": "number", "minimum": 0, "maximum": 150, "description": "Percent; above 100 amplifies."}
-audio = module("audio", "audio: PipeWire mixer (scope audio, Benign)", {
+audio = module("audio", "audio: PipeWire mixer (scope audio; set_default and move_stream Consequential, the rest Benign or Read)", {
     "Device": obj({
         "id": NODE, "name": NAME, "node_name": STR, "kind": {"enum": ["output", "input"]},
         "default": BOOL, "volume_pct": VOL, "muted": BOOL,
@@ -164,8 +164,15 @@ audio = module("audio", "audio: PipeWire mixer (scope audio, Benign)", {
         "binary": nul(STR), "icon_name": nul(STR), "kind": {"enum": ["playback", "record"]},
         "streams": U64, "volume_pct": VOL, "muted": BOOL, "active": BOOL,
     }, desc="All of one app's streams of one kind, merged."),
+    "Stream": obj({
+        "id": NODE, "app": NAME, "binary": nul(STR), "icon_name": nul(STR), "kind": {"enum": ["playback", "record"]},
+        "volume_pct": VOL, "muted": BOOL, "active": BOOL,
+        "device": {**nul(NODE), "description": "The output (playback) or input (record) it's linked to now, if it's a listed device."},
+    }, desc="One stream; stream_set and move_stream target it by id."),
     "MixerParams": EMPTY,
-    "MixerResult": obj({"outputs": arr(ref("Device")), "inputs": arr(ref("Device")), "apps": arr(ref("AppStream"))}),
+    "MixerResult": obj({"outputs": arr(ref("Device")), "inputs": arr(ref("Device")), "apps": arr(ref("AppStream")), "streams": arr(ref("Stream"))}),
+    "StreamSetParams": obj({"id": NODE, "volume_pct": VOL, "muted": BOOL}, required=["id"]),
+    "MoveStreamParams": obj({"id": NODE, "device": NODE}),
     "SetVolumeParams": obj({"id": NODE, "volume_pct": VOL}),
     "SetMuteParams": obj({"id": NODE, "muted": BOOL}),
     "SetDefaultParams": obj({"id": NODE}),
@@ -174,6 +181,12 @@ audio = module("audio", "audio: PipeWire mixer (scope audio, Benign)", {
     "Ok": OK,
     "MixerTopicParams": obj({"interval_ms": {**INTERVAL, "default": 1500}}, required=[]),
     "MixerEvent": ref("MixerResult"),
+    "LevelsTopicParams": obj({"interval_ms": {"type": "integer", "minimum": 50, "maximum": 2000, "default": 100},
+                              "ids": arr(NODE, maxItems=8)}, required=[]),
+    "Level": obj({"id": NODE, "peak": {"type": ["number", "null"], "minimum": 0, "maximum": 1},
+                  "db": {"type": ["number", "null"], "minimum": -90, "maximum": 0}},
+                 desc="The loudest sample since the last event, read from PipeWire; null when the device sent nothing in that time."),
+    "LevelsEvent": obj({"levels": arr(ref("Level"), maxItems=8)}),
 })
 
 # -------------------------------------------------------------- soundboard
@@ -335,7 +348,45 @@ net = module("net", "net: this host's interfaces, routes, LAN neighbours and Tai
     "ConnectionsResult": obj({"connections": arr(ref("Connection"), maxItems=1000), "total": U64, "unowned": U64}),
 })
 
-ALL = {"system": system, "process": process, "audio": audio, "soundboard": soundboard, "media": media, "apps": apps, "power": power, "services": services, "hub": hub, "net": net}
+# --------------------------------------------------------------- registry
+DEVID = {"type": "string", "minLength": 1, "maxLength": 200, "description": "The device's key fingerprint (its identity), or an id Tada chose for a device with no agent."}
+CK_IF = obj({
+    "name": NAME, "kind": {"enum": ["ethernet", "wifi", "tailscale", "other"]}, "mac": nul(STR),
+    "addrs": arr({"type": "string", "maxLength": 64}, maxItems=16, description="CIDR, e.g. 192.168.1.20/24"),
+    "up": BOOL, "ssid": nul(STR), "signal_dbm": nul(NUM), "speed_mbps": nul(NUM),
+}, required=["name", "kind", "mac", "addrs", "up"])
+CHECKIN = obj({
+    "hostname": NAME, "os": STR, "agent_version": STR,
+    "interfaces": arr(CK_IF, maxItems=16),
+    "gateway": nul(STR), "subnet": nul(STR), "dns": arr(STR, maxItems=8),
+    "services": arr(obj({"name": NAME, "running": BOOL}), maxItems=32),
+    "health": nul(obj({"cpu_pct": nul(PCT), "memory_pct": nul(PCT), "uptime_s": nul(U64)})),
+    "neighbours": arr(STR, maxItems=256, description="IPv4 addresses in this device's neighbour table (the controller uses them to avoid conflicts)."),
+    "controller": BOOL,
+}, required=["hostname", "os", "agent_version", "interfaces"], desc="What an agent says about itself. Its identity comes from its key, not from this.")
+DEV = {"type": "object", "description": "A device: intended config (from Tada), the last check-in (observed), and derived status and discrepancies."}
+registry = module("registry", "registry: Archie's Network devices, check-in and reconciliation (docs/REGISTRY.md). list/device/dhcp_plan monitor.read Read; checkin registry.checkin Benign; update Consequential; approve/revoke/remove Destructive (registry.admin).", {
+    "ListParams": EMPTY,
+    "ListResult": obj({"devices": arr(DEV), "controller_started": MS, "recovering": BOOL, "at": MS}),
+    "DeviceParams": obj({"id": DEVID}),
+    "DeviceResult": obj({"device": DEV, "events": arr({"type": "object"}, maxItems=200)}),
+    "CheckinParams": CHECKIN,
+    "CheckinResult": obj({"trust": {"enum": ["pending", "registered", "revoked"]}, "events": arr(STR), "interval_ms": U64}),
+    "UpdateParams": obj({
+        "id": DEVID, "name": NAME, "role": {"enum": ["root", "admin", "associate"]}, "parent": nul(DEVID),
+        "location": nul({"type": "string", "maxLength": 100}), "notes": nul({"type": "string", "maxLength": 1000}), "always_on": BOOL,
+        "interfaces": arr(obj({"mac": {"type": "string", "pattern": "^[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}$"}, "name": nul(STR),
+                               "reserved_ip": nul(STR), "static_ip": nul(STR)}, required=["mac"]), maxItems=16),
+        "expectations": arr(obj({"service": NAME, "may_restart": BOOL}, required=["service"]), maxItems=32),
+    }, required=["id"]),
+    "OkResult": obj({"ok": {"const": True}, "added": BOOL}),
+    "DhcpPlanParams": obj({"pool_start": STR, "pool_end": STR}, required=[]),
+    "DhcpPlanResult": obj({"ok": BOOL, "subnet": STR, "gateway": STR, "pool": {"type": ["object", "null"]},
+                           "proposals": arr(obj({"device": STR, "interface": STR, "mac": STR, "ip": STR, "why": STR})), "reason": nul(STR)},
+                          desc="Proposed DHCP reservations to enter on the router. ok false: reason says what's missing; nothing is guessed."),
+})
+
+ALL = {"system": system, "process": process, "audio": audio, "soundboard": soundboard, "media": media, "apps": apps, "power": power, "services": services, "hub": hub, "net": net, "registry": registry}
 
 if __name__ == "__main__":
     for mid, schema in ALL.items():

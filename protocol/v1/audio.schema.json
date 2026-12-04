@@ -1,5 +1,5 @@
 {
-  "title": "audio: PipeWire mixer (scope audio, Benign)",
+  "title": "audio: PipeWire mixer (scope audio; set_default and move_stream Consequential, the rest Benign or Read)",
   "$comment": "A gd-core SchemaStore bundle; see gen_modules.py.",
   "$defs": {
     "Device": {
@@ -108,6 +108,74 @@
       ],
       "additionalProperties": false,
       "description": "All of one app's streams of one kind, merged."
+    },
+    "Stream": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:audio:Stream",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "PipeWire node id, as listed by mixer."
+        },
+        "app": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "binary": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "icon_name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "enum": [
+            "playback",
+            "record"
+          ]
+        },
+        "volume_pct": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 150,
+          "description": "Percent; above 100 amplifies."
+        },
+        "muted": {
+          "type": "boolean"
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "device": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "The output (playback) or input (record) it's linked to now, if it's a listed device."
+        }
+      },
+      "required": [
+        "active",
+        "app",
+        "binary",
+        "device",
+        "icon_name",
+        "id",
+        "kind",
+        "muted",
+        "volume_pct"
+      ],
+      "additionalProperties": false,
+      "description": "One stream; stream_set and move_stream target it by id."
     },
     "MixerParams": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -280,12 +348,129 @@
             "additionalProperties": false,
             "description": "All of one app's streams of one kind, merged."
           }
+        },
+        "streams": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "PipeWire node id, as listed by mixer."
+              },
+              "app": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "binary": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "icon_name": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "kind": {
+                "enum": [
+                  "playback",
+                  "record"
+                ]
+              },
+              "volume_pct": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 150,
+                "description": "Percent; above 100 amplifies."
+              },
+              "muted": {
+                "type": "boolean"
+              },
+              "active": {
+                "type": "boolean"
+              },
+              "device": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0,
+                "description": "The output (playback) or input (record) it's linked to now, if it's a listed device."
+              }
+            },
+            "required": [
+              "active",
+              "app",
+              "binary",
+              "device",
+              "icon_name",
+              "id",
+              "kind",
+              "muted",
+              "volume_pct"
+            ],
+            "additionalProperties": false,
+            "description": "One stream; stream_set and move_stream target it by id."
+          }
         }
       },
       "required": [
         "apps",
         "inputs",
-        "outputs"
+        "outputs",
+        "streams"
+      ],
+      "additionalProperties": false
+    },
+    "StreamSetParams": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:audio:StreamSetParams",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "PipeWire node id, as listed by mixer."
+        },
+        "volume_pct": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 150,
+          "description": "Percent; above 100 amplifies."
+        },
+        "muted": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    },
+    "MoveStreamParams": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:audio:MoveStreamParams",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "PipeWire node id, as listed by mixer."
+        },
+        "device": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "PipeWire node id, as listed by mixer."
+        }
+      },
+      "required": [
+        "device",
+        "id"
       ],
       "additionalProperties": false
     },
@@ -572,12 +757,189 @@
             "additionalProperties": false,
             "description": "All of one app's streams of one kind, merged."
           }
+        },
+        "streams": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "PipeWire node id, as listed by mixer."
+              },
+              "app": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "binary": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "icon_name": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "kind": {
+                "enum": [
+                  "playback",
+                  "record"
+                ]
+              },
+              "volume_pct": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 150,
+                "description": "Percent; above 100 amplifies."
+              },
+              "muted": {
+                "type": "boolean"
+              },
+              "active": {
+                "type": "boolean"
+              },
+              "device": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0,
+                "description": "The output (playback) or input (record) it's linked to now, if it's a listed device."
+              }
+            },
+            "required": [
+              "active",
+              "app",
+              "binary",
+              "device",
+              "icon_name",
+              "id",
+              "kind",
+              "muted",
+              "volume_pct"
+            ],
+            "additionalProperties": false,
+            "description": "One stream; stream_set and move_stream target it by id."
+          }
         }
       },
       "required": [
         "apps",
         "inputs",
-        "outputs"
+        "outputs",
+        "streams"
+      ],
+      "additionalProperties": false
+    },
+    "LevelsTopicParams": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:audio:LevelsTopicParams",
+      "type": "object",
+      "properties": {
+        "interval_ms": {
+          "type": "integer",
+          "minimum": 50,
+          "maximum": 2000,
+          "default": 100
+        },
+        "ids": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "PipeWire node id, as listed by mixer."
+          },
+          "maxItems": 8
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "Level": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:audio:Level",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "PipeWire node id, as listed by mixer."
+        },
+        "peak": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 1
+        },
+        "db": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": -90,
+          "maximum": 0
+        }
+      },
+      "required": [
+        "db",
+        "id",
+        "peak"
+      ],
+      "additionalProperties": false,
+      "description": "The loudest sample since the last event, read from PipeWire; null when the device sent nothing in that time."
+    },
+    "LevelsEvent": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:audio:LevelsEvent",
+      "type": "object",
+      "properties": {
+        "levels": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "PipeWire node id, as listed by mixer."
+              },
+              "peak": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "minimum": 0,
+                "maximum": 1
+              },
+              "db": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "minimum": -90,
+                "maximum": 0
+              }
+            },
+            "required": [
+              "db",
+              "id",
+              "peak"
+            ],
+            "additionalProperties": false,
+            "description": "The loudest sample since the last event, read from PipeWire; null when the device sent nothing in that time."
+          },
+          "maxItems": 8
+        }
+      },
+      "required": [
+        "levels"
       ],
       "additionalProperties": false
     }

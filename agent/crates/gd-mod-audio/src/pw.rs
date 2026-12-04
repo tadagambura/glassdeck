@@ -20,6 +20,9 @@ pub struct Device {
 pub struct Stream {
     pub id: u32,
     pub app: String,
+    /// The device node it's linked to now (playback: the output it plays to;
+    /// record: the input it records from), from the graph's links.
+    pub device: Option<u32>,
     pub binary: Option<String>,
     pub icon_name: Option<String>,
     pub record: bool,
@@ -85,6 +88,17 @@ fn defaults(objs: &[Value]) -> (Option<String>, Option<String>) {
 pub fn mixer(text: &str) -> Result<Mixer, String> {
     let objs: Vec<Value> = serde_json::from_str(text).map_err(|e| e.to_string())?;
     let (def_sink, def_source) = defaults(&objs);
+    // node → the nodes it's linked with, either way round
+    let mut links: Vec<(u32, u32)> = Vec::new();
+    for o in &objs {
+        if o.get("type").and_then(Value::as_str) == Some("PipeWire:Interface:Link") {
+            let n =
+                |k: &str| o.pointer(&format!("/info/{k}")).and_then(Value::as_u64).and_then(|i| u32::try_from(i).ok());
+            if let (Some(a), Some(b)) = (n("output-node-id"), n("input-node-id")) {
+                links.push((a, b));
+            }
+        }
+    }
     let mut m = Mixer::default();
     for o in &objs {
         if o.get("type").and_then(Value::as_str) != Some("PipeWire:Interface:Node") {
@@ -114,9 +128,18 @@ pub fn mixer(text: &str) -> Result<Mixer, String> {
             }
             "Stream/Output/Audio" | "Stream/Input/Audio" => {
                 let Some(app) = s(p, "application.name").or_else(|| s(p, "node.name")) else { continue };
+                if app == crate::meter::METER_APP {
+                    continue; // our own level captures aren't the person's sound
+                }
+                let record = class == "Stream/Input/Audio";
+                // playback streams feed a device; record streams are fed by one
+                let device = links
+                    .iter()
+                    .find_map(|&(a, b)| if record { (b == id).then_some(a) } else { (a == id).then_some(b) });
                 m.streams.push(Stream {
                     id,
                     app,
+                    device,
                     binary: s(p, "application.process.binary"),
                     icon_name: s(p, "application.icon_name"),
                     record: class == "Stream/Input/Audio",
@@ -131,6 +154,12 @@ pub fn mixer(text: &str) -> Result<Mixer, String> {
     m.outputs.sort_by_key(|d| d.id);
     m.inputs.sort_by_key(|d| d.id);
     m.streams.sort_by_key(|s| s.id);
+    // a stream linked to something that isn't a listed device (a monitor, a
+    // filter) has no device as far as the mixer is concerned
+    let devs: Vec<u32> = m.outputs.iter().chain(&m.inputs).map(|d| d.id).collect();
+    for st in &mut m.streams {
+        st.device = st.device.filter(|d| devs.contains(d));
+    }
     Ok(m)
 }
 
@@ -168,10 +197,28 @@ impl Mixer {
                 })
             })
             .collect();
+        let streams: Vec<Value> = self
+            .streams
+            .iter()
+            .map(|s| {
+                json!({
+                    "id": s.id,
+                    "app": s.app,
+                    "binary": s.binary,
+                    "icon_name": s.icon_name,
+                    "kind": if s.record { "record" } else { "playback" },
+                    "volume_pct": s.volume_pct,
+                    "muted": s.muted,
+                    "active": s.running,
+                    "device": s.device,
+                })
+            })
+            .collect();
         json!({
             "outputs": self.outputs.iter().map(dev).collect::<Vec<_>>(),
             "inputs": self.inputs.iter().map(dev).collect::<Vec<_>>(),
             "apps": apps,
+            "streams": streams,
         })
     }
 }
