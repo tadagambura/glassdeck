@@ -53,6 +53,7 @@ pub struct Input {
     height: f64,
     buttons: u32,
     touches: HashMap<i64, u32>,
+    keys: std::collections::BTreeSet<u32>,
 }
 
 fn unit(v: f64) -> f64 {
@@ -61,7 +62,13 @@ fn unit(v: f64) -> f64 {
 
 impl Input {
     pub fn new(width: u32, height: u32) -> Self {
-        Self { width: f64::from(width), height: f64::from(height), buttons: 0, touches: HashMap::new() }
+        Self {
+            width: f64::from(width),
+            height: f64::from(height),
+            buttons: 0,
+            touches: HashMap::new(),
+            keys: Default::default(),
+        }
     }
 
     fn px(&self, x: f64, y: f64) -> (f64, f64) {
@@ -118,9 +125,42 @@ impl Input {
                     }
                 }
             }
-            Event::Key { code, down } if code < 768 => vm.key(code, down).await,
+            Event::Key { code, down } if code < 768 => {
+                if down {
+                    self.keys.insert(code);
+                } else {
+                    self.keys.remove(&code);
+                }
+                vm.key(code, down).await;
+            }
             // key frames come every 2 s and after any drop
             _ => {}
+        }
+    }
+
+    /// What `release_all` must let go of: held buttons (evdev codes), touch
+    /// slots and keys. Emptied as it is returned.
+    fn take_held(&mut self) -> (Vec<i32>, Vec<u32>, Vec<u32>) {
+        let b = std::mem::take(&mut self.buttons);
+        let buttons = BUTTONS.iter().filter(|(bit, _)| b & bit != 0).map(|&(_, c)| c).collect();
+        let touches = std::mem::take(&mut self.touches).into_values().collect();
+        let keys = std::mem::take(&mut self.keys).into_iter().collect();
+        (buttons, touches, keys)
+    }
+
+    /// Lets go of everything the deck still holds. Called when the stream ends
+    /// for any reason (Wi-Fi gone mid-drag included), so nothing stays pressed
+    /// on the PC, whatever Mutter does when the session closes.
+    pub async fn release_all(&mut self, vm: &VirtualMonitor) {
+        let (buttons, touches, keys) = self.take_held();
+        for c in buttons {
+            vm.button(c, false).await;
+        }
+        for s in touches {
+            vm.touch_up(s).await;
+        }
+        for k in keys {
+            vm.key(k, false).await;
         }
     }
 }
@@ -161,5 +201,18 @@ mod tests {
             i.slot(1000 + n);
         }
         assert_eq!(i.touches.len(), MAX_TOUCHES);
+    }
+
+    #[test]
+    fn held_input_is_handed_back_once() {
+        let mut i = Input::new(100, 100);
+        i.buttons = 1 | 4;
+        i.slot(7);
+        i.keys.insert(42);
+        let (b, t, k) = i.take_held();
+        assert_eq!(b, vec![0x110, 0x112]);
+        assert_eq!(t, vec![0]);
+        assert_eq!(k, vec![42]);
+        assert_eq!(i.take_held(), (vec![], vec![], vec![]));
     }
 }

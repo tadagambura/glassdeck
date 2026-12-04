@@ -201,10 +201,27 @@ impl DisplayModule {
     }
 }
 
-/// Streams one display until the deck hangs up, the display is stopped or the encoder dies.
+/// Streams one display until the deck hangs up, the display is stopped or the
+/// encoder dies, then lets go of any button, touch or key the deck still held.
 async fn run(
+    conn: StreamConn,
+    vm: &mutter::VirtualMonitor,
+    kind: encoder::Kind,
+    width: u32,
+    height: u32,
+    max_fps: u32,
+    stop: &CancellationToken,
+) {
+    let mut input = input::Input::new(width, height);
+    stream(conn, vm, &mut input, kind, width, height, max_fps, stop).await;
+    input.release_all(vm).await;
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn stream(
     mut conn: StreamConn,
     vm: &mutter::VirtualMonitor,
+    input: &mut input::Input,
     kind: encoder::Kind,
     width: u32,
     height: u32,
@@ -221,7 +238,6 @@ async fn run(
     };
     let t0 = Instant::now();
     let mut split = h264::AuSplitter::default();
-    let mut input = input::Input::new(width, height);
     let mut configured: Option<String> = None;
     let mut need_key = true;
     let mut buf = vec![0u8; 256 * 1024];
