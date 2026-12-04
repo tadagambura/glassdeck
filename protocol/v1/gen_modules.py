@@ -264,7 +264,28 @@ services = module("services", "services: systemd units (list: monitor.read; star
     "Ok": OK,
 })
 
-ALL = {"system": system, "process": process, "audio": audio, "soundboard": soundboard, "media": media, "apps": apps, "power": power, "services": services}
+# --------------------------------------------------------------------- hub
+WIDGET = obj({
+    "id": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,40}$"},
+    "type": {"type": "string", "pattern": "^[a-z0-9_.-]{1,40}$"},
+    "x": {"type": "integer", "minimum": 0, "maximum": 5}, "y": {"type": "integer", "minimum": 0, "maximum": 200},
+    "w": {"type": "integer", "minimum": 1, "maximum": 6}, "h": {"type": "integer", "minimum": 1, "maximum": 4},
+})
+BOARD = obj({"id": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,40}$"}, "name": {"type": "string", "minLength": 1, "maxLength": 64},
+             "widgets": arr(WIDGET, maxItems=64)})
+BOARDS = arr(BOARD, maxItems=32)
+REV = {"type": "integer", "minimum": 0, "description": "Goes up by one on each save. 0 = nothing saved yet."}
+hub = module("hub", "hub: settings shared between decks, dashboards first (scope hub.sync; get Read, put Benign). See docs/HUB.md.", {
+    "BoardsGetParams": EMPTY,
+    "BoardsDoc": obj({"rev": REV, "boards": BOARDS, "updated_at": nul(TIME), "updated_by": nul(STR)}),
+    "BoardsPutParams": obj({"base_rev": REV, "boards": BOARDS}),
+    "BoardsPutResult": obj({
+        "saved": {"type": "boolean", "description": "False when base_rev wasn't current: another deck saved first. Nothing was saved, and doc is the hub's copy."},
+        "doc": ref("BoardsDoc"),
+    }),
+})
+
+ALL = {"system": system, "process": process, "audio": audio, "soundboard": soundboard, "media": media, "apps": apps, "power": power, "services": services, "hub": hub}
 
 if __name__ == "__main__":
     for mid, schema in ALL.items():

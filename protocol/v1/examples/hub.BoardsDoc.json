@@ -1,0 +1,12 @@
+{
+  "rev": 3,
+  "boards": [
+    { "id": "b1", "name": "Dashboard", "widgets": [
+      { "id": "w2", "type": "clock", "x": 0, "y": 0, "w": 2, "h": 1 },
+      { "id": "w3", "type": "cpu", "x": 2, "y": 0, "w": 2, "h": 1 }
+    ] },
+    { "id": "b4", "name": "Gaming", "widgets": [] }
+  ],
+  "updated_at": "2026-12-04T09:30:00Z",
+  "updated_by": "cdcdcdcdcdcdcdcd"
+}
