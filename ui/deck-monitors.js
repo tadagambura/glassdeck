@@ -84,7 +84,7 @@ function monScreens(data) {
 
 function deckMonitorsPage(sec) {
   let data = null, screens = [], dirty = false, busy = false, err = '';
-  let mode = 'place', open = null, apps = [], appsErr = '', pick = null;
+  let mode = 'place', open = null, apps = [], appsErr = '', pick = null, wins = [], winTimer = null;
   const scopes = () => ((DECK.hello && DECK.hello.device && DECK.hello.device.scopes) || []);
   const canArrange = () => data && data.can_change && scopes().includes('display.configure');
   const monOf = (s) => data.monitors.find((m) => m.connector === s.connector);
@@ -111,7 +111,7 @@ function deckMonitorsPage(sec) {
     const why = !data.can_change ? 'GNOME lets GlassDeck read the monitors but not rearrange them.'
       : !scopes().includes('display.configure') ? `Rearranging needs permission. On the PC, run: glassdeck devices grant "${(DECK.hello.device || {}).name || 'this deck'}" display.configure` : '';
     const hint = mode === 'place'
-      ? (apps.length ? 'Drag an app onto a screen to open it there, or tap an app and then a screen.' : esc(appsErr || 'Reading your apps…'))
+      ? (apps.length ? `Drag an app onto a screen to open it there${wins.length ? ', or drag an open window to move it' : ''}.` : esc(appsErr || 'Reading your apps…'))
       : (canArrange() ? 'Drag a screen to move it. It snaps to the others.' : esc(why));
     sec.innerHTML = `
       <div class="card deck-card deck-wide mon-card-main">
@@ -227,6 +227,55 @@ function deckMonitorsPage(sec) {
     draw();
   }
 
+  /** Open windows as small boxes on their screens; drag one to move it. */
+  function drawWindows(stage, g) {
+    const px = (x, y) => [g.ox + (x - g.minX) * g.k, g.oy + (y - g.minY) * g.k];
+    const shown = wins.filter((w) => !w.minimized && screens.some((s) => s.connector === w.connector));
+    stage.insertAdjacentHTML('beforeend', shown.map((w) => {
+      const [l, t] = px(w.x, w.y);
+      return `<div class="mon-win${w.focused ? ' focus' : ''}" data-w="${w.id}" title="${esc(w.title)}"
+        style="left:${l}px;top:${t}px;width:${Math.max(28, w.width * g.k)}px;height:${Math.max(18, w.height * g.k)}px"><span>${esc(w.app_name || w.title)}</span></div>`;
+    }).join(''));
+    stage.querySelectorAll('.mon-win').forEach((el) => {
+      const w = wins.find((x) => String(x.id) === el.dataset.w);
+      el.addEventListener('pointerdown', (e) => {
+        e.preventDefault(); e.stopPropagation();
+        el.setPointerCapture(e.pointerId);
+        const sx = e.clientX, sy = e.clientY, l0 = el.offsetLeft, t0 = el.offsetTop;
+        el.classList.add('drag');
+        const move = (ev) => { el.style.left = `${l0 + ev.clientX - sx}px`; el.style.top = `${t0 + ev.clientY - sy}px`; };
+        const up = async (ev) => {
+          el.removeEventListener('pointermove', move); el.removeEventListener('pointerup', up); el.removeEventListener('pointercancel', up);
+          el.classList.remove('drag');
+          if (ev.type !== 'pointerup' || Math.hypot(ev.clientX - sx, ev.clientY - sy) < 6) { draw(); return; }
+          // the screen under the window's centre, and where in it the window's corner landed
+          const cx = el.offsetLeft + el.offsetWidth / 2, cy = el.offsetTop + el.offsetHeight / 2;
+          const s = screens.find((m) => {
+            const [l, t] = px(m.x, m.y);
+            return !m.virtual && cx >= l && cx <= l + m.w * g.k && cy >= t && cy <= t + m.h * g.k;
+          });
+          if (!s) { draw(); return; }
+          const [l, t] = px(s.x, s.y);
+          const freeW = Math.max(1, (s.w - w.width) * g.k), freeH = Math.max(1, (s.h - w.height) * g.k);
+          const fx = Math.max(0, Math.min(1, (el.offsetLeft - l) / freeW)), fy = Math.max(0, Math.min(1, (el.offsetTop - t) / freeH));
+          try {
+            await deckCall('apps.move_window', { id: w.id, monitor: s.connector, fx, fy });
+            toast(`Moved ${w.app_name || 'the window'} to ${s.name}`);
+          } catch (err) { toast(typeof deckErrText === 'function' ? deckErrText(err) : err.message, true); }
+          loadWindows();
+        };
+        el.addEventListener('pointermove', move); el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
+      });
+    });
+  }
+
+  async function loadWindows() {
+    const cap = deckCap('apps.windows');
+    if (!cap || cap.status === 'unsupported' || !scopes().includes('apps.windows')) { wins = []; return; }
+    try { wins = (await deckCall('apps.windows')).windows || []; } catch (e) { wins = []; }
+    if (mode === 'place' && !sec.querySelector('.mon-win.drag')) draw();
+  }
+
   async function loadApps() {
     if (!deckCap('apps.launch')) { appsErr = 'This PC can\'t open apps from the deck.'; return; }
     try {
@@ -267,6 +316,7 @@ function deckMonitorsPage(sec) {
       wirePop(pop);
     }
     if (mode === 'place') {
+      drawWindows(stage, { k, ox, oy, minX, minY });
       stage.querySelectorAll('.mon-box:not(.virt)').forEach((el) => el.addEventListener('click', () => {
         const app = apps.find((x) => x.id === pick);
         if (app) launchOn(app, screens[+el.dataset.b]);
@@ -347,7 +397,9 @@ function deckMonitorsPage(sec) {
 
   load();
   loadApps();
-  return () => { sec.innerHTML = ''; };
+  loadWindows();
+  winTimer = setInterval(() => { if (mode === 'place') loadWindows(); }, 4000);
+  return () => { clearInterval(winTimer); sec.innerHTML = ''; };
 }
 
 if (typeof deckPage === 'function') {

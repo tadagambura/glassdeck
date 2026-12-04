@@ -62,6 +62,7 @@ A new deck gets the five permissions marked *default*. Anything that ends proces
 | `audio` | default | The mixer (volumes, devices) and the soundboard |
 | `media` | default | Media player control (play, pause, skip) |
 | `apps.launch` | default | Listing and launching installed apps |
+| `apps.windows` | granted | Listing open windows (titles included) and moving them between screens. Needs the GlassDeck windows extension. Grant: `glassdeck devices grant <deck> apps.windows` |
 | `power.lock` | default | Locking the session |
 | `power.shutdown` | | Suspend, reboot and shut down, and cancelling a scheduled one |
 | `process.kill` | | Ending processes. Session, desktop and system processes are always refused |

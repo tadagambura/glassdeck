@@ -234,13 +234,23 @@ media = module("media", "media: MPRIS players (scope media, Benign)", {
 
 # -------------------------------------------------------------------- apps
 APP = {"type": "string", "pattern": "^[A-Za-z0-9._-]{1,200}\\.desktop$", "description": "XDG desktop file id, as listed."}
-apps = module("apps", "apps: installed applications (scope apps.launch, Benign)", {
+apps = module("apps", "apps: installed applications (scope apps.launch, Benign); open windows (scope apps.windows)", {
     "App": obj({"id": APP, "name": NAME, "comment": nul(STR), "categories": arr(STR), "running": BOOL}),
     "ListParams": EMPTY,
     "ListResult": obj({"apps": arr(ref("App"))}),
     "LaunchParams": obj({"id": APP, "monitor": {"type": "string", "pattern": "^[A-Za-z0-9._-]{1,64}$", "description": "Open it on this screen (a connector from display.monitors, such as HDMI-1). Needs apps.place."}}, ["id"]),
     "IconTokenParams": obj({"id": APP, "size": {"type": "integer", "minimum": 16, "maximum": 512, "default": 128}}, required=["id"]),
     "IconTokenResult": TOKEN,
+    "Window": obj({"id": U64, "title": STR, "app_id": nul(STR), "app_name": nul(STR), "connector": nul(STR),
+                   "x": {"type": "integer"}, "y": {"type": "integer"}, "width": U64, "height": U64,
+                   "minimized": BOOL, "maximized": BOOL, "focused": BOOL}),
+    "WindowsParams": EMPTY,
+    "WindowsResult": obj({"windows": arr(ref("Window"))}),
+    "MoveWindowParams": obj({"id": {"type": "integer", "minimum": 0, "maximum": 4294967295, "description": "A window id from windows."},
+                             "monitor": {"type": "string", "pattern": "^[A-Za-z0-9._-]{1,64}$", "description": "Connector to move it to."},
+                             "fx": {"type": "number", "minimum": -1, "maximum": 1, "default": -1, "description": "Left edge as a fraction of the free width; negative keeps GNOME's spot."},
+                             "fy": {"type": "number", "minimum": -1, "maximum": 1, "default": -1, "description": "Top edge as a fraction of the free height; negative keeps GNOME's spot."}},
+                            ["id", "monitor"]),
     "Ok": OK,
 })
 

@@ -1,8 +1,10 @@
 {
   "uuid": "glassdeck-windows@glassdeck",
-  "name": "GlassDeck window placement",
-  "description": "Lets GlassDeck open an app on the monitor you picked on the deck: when GlassDeck asks, the next window of that one app is moved to that monitor. Nothing else: no input, no screen contents, no window list.",
-  "shell-version": ["50"],
+  "name": "GlassDeck windows",
+  "description": "Lets GlassDeck place your windows: open an app on the monitor you picked on the deck, list your open windows (titles included) for a deck you allowed, and move one to another monitor. No input, no screen contents.",
+  "shell-version": [
+    "50"
+  ],
   "url": "https://github.com/tadagambura/glassdeck",
-  "version": 1
+  "version": 2
 }

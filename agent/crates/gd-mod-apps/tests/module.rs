@@ -198,6 +198,7 @@ async fn live_list() {
 #[derive(Default)]
 struct FakePlacer {
     asked: Mutex<Vec<(String, String)>>,
+    moved: Mutex<Vec<(u32, String, f64, f64)>>,
 }
 
 #[async_trait]
@@ -209,6 +210,46 @@ impl gd_mod_apps::Placer for FakePlacer {
         self.asked.lock().unwrap().push((app.into(), conn.into()));
         Ok(conn == "HDMI-1")
     }
+    async fn list_windows(&self) -> Result<Value, String> {
+        Ok(json!([{"id": 7, "title": "Notes", "app_id": "org.gnome.TextEditor.desktop", "app_name": "Text Editor",
+            "connector": "DP-1", "x": 10, "y": 20, "width": 800, "height": 600, "minimized": false, "maximized": false, "focused": true}]))
+    }
+    async fn move_window(&self, id: u32, conn: &str, fx: f64, fy: f64) -> Result<bool, String> {
+        self.moved.lock().unwrap().push((id, conn.into(), fx, fy));
+        Ok(id == 7 && conn == "HDMI-1")
+    }
+}
+
+#[tokio::test]
+async fn lists_and_moves_open_windows() {
+    let p = Arc::new(FakePlacer::default());
+    let m = module(Arc::new(Fake::default())).with_placer(p.clone());
+    let caps = m.probe(&host()).await;
+    assert!(caps.iter().any(|c| c.id == "apps.windows" && c.status == CapStatus::Available));
+    let v = m.call(&ctx(), "windows", json!({})).await.unwrap();
+    store().check(&schema_id("WindowsResult"), &v).unwrap();
+    assert_eq!(v["windows"][0]["title"], "Notes");
+    let params = json!({"id": 7, "monitor": "HDMI-1", "fx": 0.5, "fy": 0.25});
+    store().check(&schema_id("MoveWindowParams"), &params).unwrap();
+    m.call(&ctx(), "move_window", params).await.unwrap();
+    assert_eq!(p.moved.lock().unwrap()[0], (7, "HDMI-1".into(), 0.5, 0.25));
+    // gone window: not found; no params: invalid; fx out of range is clamped
+    let e = m.call(&ctx(), "move_window", json!({"id": 8, "monitor": "HDMI-1"})).await.unwrap_err();
+    assert_eq!(e.code, error::NOT_FOUND);
+    assert_eq!(p.moved.lock().unwrap()[1].2, -1.0);
+    let e = m.call(&ctx(), "move_window", json!({"monitor": "HDMI-1"})).await.unwrap_err();
+    assert_eq!(e.code, error::INVALID_PARAMS);
+    m.call(&ctx(), "move_window", json!({"id": 7, "monitor": "HDMI-1", "fx": 9.0})).await.unwrap();
+    assert_eq!(p.moved.lock().unwrap()[2].2, 1.0);
+}
+
+#[tokio::test]
+async fn without_the_extension_windows_are_unsupported() {
+    let m = module(Arc::new(Fake::default()));
+    let caps = m.probe(&host()).await;
+    assert!(caps.iter().any(|c| c.id == "apps.windows" && c.status == CapStatus::Unsupported));
+    let e = m.call(&ctx(), "windows", json!({})).await.unwrap_err();
+    assert_eq!(e.code, error::UNSUPPORTED);
 }
 
 #[tokio::test]
