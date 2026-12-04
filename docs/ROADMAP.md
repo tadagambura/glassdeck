@@ -92,7 +92,9 @@ Depends on X1, X2 and D5.
 
 | | Work |
 |---|---|
-| ☐ | GNOME Wayland: portal VIRTUAL stream, NVENC/VA encode, WebRTC, input through the RemoteDesktop portal, heartbeat release, emergency disconnect |
+| ◐ | GNOME Wayland: Mutter virtual monitor, NVENC/x264 encode over GlassDeck's own stream (not WebRTC), input through RemoteDesktop, heartbeat release, emergency disconnect. Verified on the i7 + EliteBook: other screens kept exactly (portrait RTK), placed left of main by default (#80, #87), video frames over 64 KiB (#93). Adaptive bitrate and quality presets merged (#101), not yet checked on the deck. |
+| ◐ | Windows deck (Tada's EliteBook, touchscreen): touch, pen, mouse and keyboard ☑; trackpad mode (#98) and on-screen keyboard with sticky modifiers (#99) merged, not yet tried on the touchscreen |
+| ◐ | Displays › Monitors: arrangement with 15 s keep/revert ☑ (read-only checked; first real change is Tada's); brightness over DDC/CI (#109) and saved layouts (#110) in review, checked live on the i7 with the agent's code only |
 | ☐ | Android native display activity: MediaCodec low latency, touch, trackpad mode, Bluetooth keyboard and mouse, modifier keys, adaptive bitrate |
 | ☐ | Windows: chosen IddCx driver, DXGI capture, hardware encode, CCD arrangement |
 | ☐ | KDE, Sway and X11 backends reported with an honest status |
