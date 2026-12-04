@@ -217,6 +217,29 @@ async fn run(
     input.release_all(vm).await;
 }
 
+/// The deck sends `stats` every 2 s. Silence this long means the link is
+/// probably gone (Wi-Fi dropped mid-drag): let go of held input at once...
+const RELEASE_AFTER: Duration = Duration::from_secs(5);
+/// ...and end the stream, which removes the monitor, a little later.
+const GONE_AFTER: Duration = Duration::from_secs(10);
+
+#[derive(Debug, PartialEq)]
+enum Liveness {
+    Fine,
+    Release,
+    Gone,
+}
+
+fn liveness(silent: Duration) -> Liveness {
+    if silent >= GONE_AFTER {
+        Liveness::Gone
+    } else if silent >= RELEASE_AFTER {
+        Liveness::Release
+    } else {
+        Liveness::Fine
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn stream(
     mut conn: StreamConn,
@@ -241,13 +264,23 @@ async fn stream(
     let mut configured: Option<String> = None;
     let mut need_key = true;
     let mut buf = vec![0u8; 256 * 1024];
+    let mut heard = Instant::now();
+    let mut tick = tokio::time::interval(Duration::from_secs(1));
     let reason = loop {
         let mut aus = Vec::new();
         tokio::select! {
             _ = stop.cancelled() => break Some("The extra display was turned off on the PC."),
             _ = conn.closed.cancelled() => break None,
+            _ = tick.tick() => match liveness(heard.elapsed()) {
+                Liveness::Fine => {}
+                Liveness::Release => input.release_all(vm).await,
+                Liveness::Gone => break Some("The deck stopped answering."),
+            },
             m = conn.input.recv() => match m {
-                Some(text) => input.handle(vm, &text).await,
+                Some(text) => {
+                    heard = Instant::now();
+                    input.handle(vm, &text).await
+                }
                 None => break None,
             },
             r = enc.out.read(&mut buf) => match r {
@@ -356,5 +389,21 @@ impl Module for DisplayModule {
         for e in self.displays.lock().unwrap_or_else(|e| e.into_inner()).values() {
             e.stop.cancel();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_silent_deck_lets_go_then_ends() {
+        let s = Duration::from_secs;
+        assert_eq!(liveness(s(0)), Liveness::Fine);
+        assert_eq!(liveness(s(4)), Liveness::Fine); // two missed stats are fine
+        assert_eq!(liveness(s(5)), Liveness::Release);
+        assert_eq!(liveness(s(9)), Liveness::Release);
+        assert_eq!(liveness(s(10)), Liveness::Gone);
+        assert!(RELEASE_AFTER < GONE_AFTER && GONE_AFTER < Duration::from_secs(15)); // beats the session idle timeout
     }
 }
