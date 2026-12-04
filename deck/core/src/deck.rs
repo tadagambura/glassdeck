@@ -98,6 +98,7 @@ pub struct Deck {
     hosts: Mutex<Vec<SavedHost>>,
     conns: Mutex<HashMap<String, Slot>>,
     subs: Mutex<HashMap<String, (String, CancellationToken)>>,
+    streams: Arc<Mutex<HashMap<String, OpenStream>>>,
     next_sub: AtomicU64,
     pairing: Mutex<Option<tokio::sync::oneshot::Sender<bool>>>,
     emit: Arc<dyn Emit>,
@@ -119,6 +120,7 @@ impl Deck {
             hosts: Mutex::new(hosts),
             conns: Mutex::new(HashMap::new()),
             subs: Mutex::new(HashMap::new()),
+            streams: Arc::new(Mutex::new(HashMap::new())),
             next_sub: AtomicU64::new(1),
             pairing: Mutex::new(None),
             emit,
@@ -209,6 +211,69 @@ impl Deck {
     pub async fn put_blob(&self, host: &str, path: &str, data: &[u8]) -> Result<(), DeckError> {
         check_blob_path(path)?;
         Ok(self.client(host).await?.put_blob(path, data).await?)
+    }
+
+    /// Opens a stream a method handed out (`{"path": "/v1/stream/<token>"}`,
+    /// e.g. `display.start`) on its own connection. `on_data` gets each binary
+    /// message; `on_end` runs once when the PC ends it (its last message is
+    /// usually `0x05 bye`), but not after [`Deck::stream_close`]. Returns an
+    /// id for [`Deck::stream_send`] and [`Deck::stream_close`].
+    pub async fn stream_open(
+        &self,
+        host: &str,
+        path: &str,
+        on_data: impl Fn(Vec<u8>) + Send + 'static,
+        on_end: impl FnOnce() + Send + 'static,
+    ) -> Result<String, DeckError> {
+        if !path.strip_prefix("/v1/stream/").is_some_and(|t| {
+            !t.is_empty() && t.len() <= 128 && t.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        }) {
+            return Err(DeckError::new("rpc", "That isn't a stream path from the PC."));
+        }
+        if lock(&self.streams).len() >= MAX_STREAMS {
+            return Err(DeckError::new("busy", "Too many streams are open on this deck."));
+        }
+        let gd_client::Stream { mut messages, input, closed } = self.client(host).await?.open_stream(path).await?;
+        let id = format!("s{}", self.next_sub.fetch_add(1, Ordering::Relaxed));
+        // `closed` also fires when the PC ends the stream, so the deck's own
+        // close has its own token; and the PC's last messages (its bye) are
+        // still delivered: read until the channel ends.
+        let by_deck = CancellationToken::new();
+        lock(&self.streams)
+            .insert(id.clone(), OpenStream { host: host.to_string(), input, closed, by_deck: by_deck.clone() });
+        let streams = Arc::downgrade(&self.streams);
+        let sid = id.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::select! {
+                    biased;
+                    () = by_deck.cancelled() => return, // the deck closed it: nobody to tell
+                    m = messages.recv() => match m {
+                        Some(m) => on_data(m),
+                        None => break,
+                    },
+                }
+            }
+            if let Some(streams) = streams.upgrade() {
+                lock(&streams).remove(&sid);
+            }
+            on_end();
+        });
+        Ok(id)
+    }
+
+    /// Sends one text message (JSON input) on an open stream.
+    pub async fn stream_send(&self, stream: &str, text: String) -> Result<(), DeckError> {
+        let tx = lock(&self.streams).get(stream).filter(|s| !s.closed.is_cancelled()).map(|s| s.input.clone());
+        let tx = tx.ok_or_else(|| DeckError::new("closed", "The stream has ended."))?;
+        tx.send(text).await.map_err(|_| DeckError::new("closed", "The stream has ended."))
+    }
+
+    /// Closes a stream from this side. Unknown ids are fine (it may have ended).
+    pub fn stream_close(&self, stream: &str) {
+        if let Some(s) = lock(&self.streams).remove(stream) {
+            s.stop();
+        }
     }
 
     /// Sends Wake-on-LAN to a paired PC, using the MACs from its last hello.
@@ -361,6 +426,12 @@ impl Deck {
             }
             h != host
         });
+        lock(&self.streams).retain(|_, s| {
+            if s.host == host {
+                s.stop();
+            }
+            s.host != host
+        });
         self.drop_session(host);
         Ok(())
     }
@@ -448,6 +519,25 @@ impl SubRun {
                 }
             }
         }
+    }
+}
+
+/// At most this many streams at once (a display needs one).
+const MAX_STREAMS: usize = 4;
+
+struct OpenStream {
+    host: String,
+    input: tokio::sync::mpsc::Sender<String>,
+    /// gd-client's: cancelling it hangs up; it also fires when the PC ends it.
+    closed: CancellationToken,
+    /// Ours: the deck closed it, so its end isn't reported.
+    by_deck: CancellationToken,
+}
+
+impl OpenStream {
+    fn stop(&self) {
+        self.by_deck.cancel();
+        self.closed.cancel();
     }
 }
 

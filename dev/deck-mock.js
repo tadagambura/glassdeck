@@ -34,6 +34,7 @@
   let caps = [
     'system.telemetry', 'system.sensors', 'system.gpu', 'process.list', 'audio.mixer', 'media.mpris',
     'soundboard', 'soundboard.upload', 'apps.launch', 'apps.icons', 'power.lock', 'power.suspend', 'power.reboot', 'power.shutdown',
+    'display.virtual',
   ].map((id) => ({ id, status: 'available', consent: 'none', operations: [], note: null }));
   const hello = () => ({
     protocol: { major: 1, minor: 0 },
@@ -58,7 +59,11 @@
     };
   };
 
-  const methods = new Map([['power.lock', () => ({})]]);
+  const methods = new Map([
+    ['power.lock', () => ({})],
+    ['display.start', (p) => ({ id: 'v1', stream: { path: '/v1/stream/mock-' + Date.now(), expires_s: 60 }, width: p.width, height: p.height, codec: 'avc1.42E01F' })],
+    ['display.stop', () => ({})],
+  ]);
   const topics = new Map([['system.telemetry', (send) => { const t = setInterval(() => { tick++; send(telemetry()); }, 1000); send(telemetry()); return () => clearInterval(t); }]]);
   const blobs = new Map();
   const subs = new Map();
@@ -128,11 +133,92 @@
       GD_MOCK.uploads.push({ path, bytes });
       return null;
     },
+    gd_stream_open: ({ path, onEvent }, opts) => {
+      online();
+      const start = GD_MOCK.calls.slice().reverse().find((c) => c[0] === 'gd_call' && c[1].method === 'display.start');
+      const p = (start && start[1].params) || { width: 1280, height: 800 };
+      const id = 's' + nextSub++;
+      streams.set(id, fakeDisplay(p.width, p.height, (m) => onEvent.onmessage(m)));
+      return id;
+    },
+    gd_stream_send: ({ stream, text }) => {
+      const s = streams.get(stream);
+      if (!s) fail('closed', 'The display stream closed.');
+      const m = JSON.parse(text);
+      GD_MOCK.input.push(m);
+      s.input(m);
+      return null;
+    },
+    gd_stream_close: ({ stream }) => { const s = streams.get(stream); if (s) s.stop(); streams.delete(stream); return null; },
     deck_fullscreen: ({ on }) => on,
     deck_keep_awake: () => null,
   };
 
+  // Extra Display: a fake desktop, really H.264-encoded by the browser, so the
+  // deck's WebCodecs path runs for real. Input is echoed as the pointer.
+  const streams = new Map();
+  function fakeDisplay(w, h, out) {
+    w = Math.min(w, 1920); h = Math.min(h, 1200); // keep the mock light
+    const c = new OffscreenCanvas(w, h);
+    const g = c.getContext('2d');
+    const msg = (type, payload) => {
+      const b = payload instanceof Uint8Array ? payload : new TextEncoder().encode(JSON.stringify(payload));
+      const u = new Uint8Array(1 + b.length); u[0] = type; u.set(b, 1); out(u.buffer);
+    };
+    let wantKey = true, n = 0, touch = null, stopped = false;
+    const enc = new VideoEncoder({
+      output: (chunk) => {
+        if (stopped) return;
+        const u = new Uint8Array(9 + chunk.byteLength);
+        u[0] = chunk.type === 'key' ? 2 : 3;
+        new DataView(u.buffer).setBigUint64(1, BigInt(chunk.timestamp));
+        chunk.copyTo(u.subarray(9));
+        out(u.buffer);
+      },
+      error: (e) => console.warn('mock encoder', e),
+    });
+    enc.configure({ codec: 'avc1.42E01F', width: w, height: h, avc: { format: 'annexb' }, latencyMode: 'realtime', framerate: 30, bitrate: 4e6 });
+    msg(1, { codec: 'avc1.42E01F', width: w, height: h });
+    // a small arrow, sent once as the pointer's shape
+    const ac = new OffscreenCanvas(16, 24), ag = ac.getContext('2d');
+    ag.fillStyle = '#fff'; ag.strokeStyle = '#000'; ag.beginPath(); ag.moveTo(1, 1); ag.lineTo(1, 20); ag.lineTo(6, 15); ag.lineTo(10, 23); ag.lineTo(13, 22); ag.lineTo(9, 14); ag.lineTo(15, 14); ag.closePath(); ag.fill(); ag.stroke();
+    let shape = null;
+    ac.convertToBlob().then((b) => b.arrayBuffer()).then((a) => { shape = { png: btoa(String.fromCharCode(...new Uint8Array(a))), hx: 1, hy: 1 }; });
+    const timer = setInterval(() => {
+      if (enc.encodeQueueSize > 2) return;
+      const grd = g.createLinearGradient(0, 0, w, h); grd.addColorStop(0, '#1d3557'); grd.addColorStop(1, '#2a9d8f');
+      g.fillStyle = grd; g.fillRect(0, 0, w, h);
+      g.fillStyle = 'rgba(20,20,24,.92)'; g.fillRect(w * 0.1, h * 0.12, w * 0.5, h * 0.55);
+      g.fillStyle = '#333'; g.fillRect(w * 0.1, h * 0.12, w * 0.5, 34);
+      g.fillStyle = '#eee'; g.font = `${Math.round(h / 30)}px sans-serif`;
+      g.fillText('Virtual monitor · ' + w + '×' + h, w * 0.1 + 14, h * 0.12 + 24);
+      g.fillText(new Date().toLocaleTimeString(), w * 0.1 + 14, h * 0.3);
+      g.fillText('frame ' + n, w * 0.1 + 14, h * 0.38);
+      if (touch) { g.fillStyle = 'rgba(255,200,0,.8)'; g.beginPath(); g.arc(touch.x * w, touch.y * h, 24, 0, 7); g.fill(); }
+      const f = new VideoFrame(c, { timestamp: n * 33333 });
+      enc.encode(f, { keyFrame: wantKey || n % 60 === 0 });
+      wantKey = false; n++;
+      f.close();
+    }, 33);
+    return {
+      input(m) {
+        if (m.t === 'keyframe') wantKey = true;
+        if (m.t === 'touch') touch = m.phase === 'up' || m.phase === 'cancel' ? null : m;
+        if (m.t === 'pointer') {
+          // the shape goes with the first position only, like the PC does
+          msg(4, Object.assign({ x: m.x * w, y: m.y * h, visible: true }, shape ? { shape } : {}));
+          if (shape) shape = null;
+        }
+      },
+      stop() { stopped = true; clearInterval(timer); try { enc.close(); } catch (e) { /* closed */ } },
+      bye(reason) { msg(5, { reason }); this.stop(); },
+    };
+  }
+
   const GD_MOCK = {
+    input: [],
+    /** Ends every display stream the way the PC would, with a reason. */
+    endDisplay(reason = 'The display was stopped on the PC.') { streams.forEach((s) => s.bye(reason)); streams.clear(); },
     calls: [],
     uploads: [],
     on(method, fn) { methods.set(method, fn); return GD_MOCK; },
@@ -153,6 +239,7 @@
   window.__TAURI_INTERNALS__ = {};
   window.__TAURI__ = {
     core: {
+      Channel: class { constructor() { this.onmessage = () => {}; } },
       async invoke(cmd, args, opts) {
         GD_MOCK.calls.push([cmd, args]);
         await new Promise((r) => setTimeout(r, 30)); // answers are never instant in the real app either

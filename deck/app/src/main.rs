@@ -116,6 +116,42 @@ async fn gd_put_blob(app: S<'_>, request: tauri::ipc::Request<'_>) -> Result<(),
     app.deck()?.put_blob(&host, &path, data).await
 }
 
+/// Opens a stream (e.g. from `display.start`). Its binary messages go to
+/// `on_event` raw, as ArrayBuffers; its end as JSON `{"ended": true}`.
+#[tauri::command]
+async fn gd_stream_open(
+    app: S<'_>,
+    host: String,
+    path: String,
+    on_event: tauri::ipc::Channel<tauri::ipc::InvokeResponseBody>,
+) -> Result<String, DeckError> {
+    let end = on_event.clone();
+    app.deck()?
+        .stream_open(
+            &host,
+            &path,
+            move |m| {
+                let _ = on_event.send(tauri::ipc::InvokeResponseBody::Raw(m));
+            },
+            move || {
+                let _ = end.send(tauri::ipc::InvokeResponseBody::Json(r#"{"ended":true}"#.into()));
+            },
+        )
+        .await
+}
+
+/// One JSON input message on an open stream.
+#[tauri::command]
+async fn gd_stream_send(app: S<'_>, stream: String, text: String) -> Result<(), DeckError> {
+    app.deck()?.stream_send(&stream, text).await
+}
+
+#[tauri::command]
+fn gd_stream_close(app: S<'_>, stream: String) -> Result<(), DeckError> {
+    app.deck()?.stream_close(&stream);
+    Ok(())
+}
+
 /// Wake-on-LAN to a paired PC that's off, with the MACs from its last hello.
 #[tauri::command]
 fn gd_wake(app: S<'_>, host: String) -> Result<(), DeckError> {
@@ -164,6 +200,9 @@ fn main() {
             gd_wake,
             gd_get_blob,
             gd_put_blob,
+            gd_stream_open,
+            gd_stream_send,
+            gd_stream_close,
             kiosk::deck_fullscreen,
             kiosk::deck_keep_awake,
         ])

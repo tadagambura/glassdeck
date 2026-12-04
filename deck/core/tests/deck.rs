@@ -43,6 +43,13 @@ static METHODS: &[MethodSpec] = &[
         params_schema: "t/empty",
         result_schema: "t/any",
     },
+    MethodSpec {
+        name: "watch",
+        scope: "monitor.read",
+        risk: Risk::Read,
+        params_schema: "t/empty",
+        result_schema: "t/any",
+    },
 ];
 
 const ICON: &[u8] = b"\x89PNG fake icon bytes";
@@ -78,6 +85,31 @@ impl Module for Demo {
                     })
                 });
                 json!(blobs()?.accept(&ctx.device, 1000, done)?)
+            }
+            "watch" => {
+                // three frames, then echo input until the deck hangs up; {"end": true}: the PC says bye and ends it
+                let end = params["end"].as_bool().unwrap_or(false);
+                let handler: gd_core::StreamHandler = Box::new(move |mut conn: gd_core::StreamConn| {
+                    Box::pin(async move {
+                        for n in 1u8..=3 {
+                            let _ = conn.out.send(vec![2, n]).await;
+                        }
+                        if end {
+                            let _ = conn.out.send(b"\x05{\"reason\":\"stopped on the PC\"}".to_vec()).await;
+                            return;
+                        }
+                        loop {
+                            tokio::select! {
+                                t = conn.input.recv() => match t {
+                                    Some(t) => { let _ = conn.out.send(format!("echo:{t}").into_bytes()).await; }
+                                    None => return,
+                                },
+                                () = conn.closed.cancelled() => return,
+                            }
+                        }
+                    })
+                });
+                json!(blobs()?.stream(&ctx.device, handler)?)
             }
             _ => json!({ "text": params["text"] }),
         })
@@ -226,6 +258,46 @@ async fn pair_call_subscribe_and_survive_a_dropped_session() {
     for bad in ["/v1/rpc", "/v1/blob/", "/v1/blob/../x", "https://evil/v1/blob/a"] {
         assert_eq!(deck.get_blob(&host.id, bad).await.unwrap_err().kind, "rpc", "{bad}");
     }
+
+    // streams: frames in, input out, both ways of ending
+    let (tx, mut got) = mpsc::unbounded_channel::<Option<Vec<u8>>>();
+    let watch = deck.call(&host.id, "demo.watch", json!({})).await.unwrap();
+    let (t1, t2) = (tx.clone(), tx.clone());
+    let s = deck
+        .stream_open(
+            &host.id,
+            watch["path"].as_str().unwrap(),
+            move |m| drop(t1.send(Some(m))),
+            move || drop(t2.send(None)),
+        )
+        .await
+        .unwrap();
+    let mut recv = async || tokio::time::timeout(Duration::from_secs(5), got.recv()).await.unwrap().unwrap();
+    for n in 1u8..=3 {
+        assert_eq!(recv().await, Some(vec![2, n]));
+    }
+    deck.stream_send(&s, r#"{"t":"keyframe"}"#.into()).await.unwrap();
+    assert_eq!(recv().await, Some(br#"echo:{"t":"keyframe"}"#.to_vec()));
+    deck.stream_close(&s);
+    assert_eq!(deck.stream_send(&s, "x".into()).await.unwrap_err().kind, "closed");
+    let ended = deck.call(&host.id, "demo.watch", json!({ "end": true })).await.unwrap();
+    let t3 = tx.clone();
+    deck.stream_open(
+        &host.id,
+        ended["path"].as_str().unwrap(),
+        move |m| drop(t3.send(Some(m))),
+        move || drop(tx.send(None)),
+    )
+    .await
+    .unwrap();
+    for n in 1u8..=3 {
+        assert_eq!(recv().await, Some(vec![2, n]), "everything the PC sent before ending it arrives");
+    }
+    assert_eq!(recv().await.unwrap()[0], 5, "the bye comes through");
+    assert_eq!(recv().await, None, "then the end, once; the closed stream above never reported one");
+    let reused = deck.stream_open(&host.id, watch["path"].as_str().unwrap(), |_| (), || ()).await;
+    assert!(reused.is_err(), "single use");
+    assert_eq!(deck.stream_open(&host.id, "/v1/blob/abc", |_| (), || ()).await.unwrap_err().kind, "rpc");
 
     assert!(!deck.hosts()[0].can_wake, "no MAC known before a hello that has one");
     assert!(deck.wake(&host.id).is_err());

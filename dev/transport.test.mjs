@@ -11,7 +11,7 @@ const same = (a, b, msg) => assert.deepEqual(plain(a), plain(b), msg);
 const SRC = readFileSync(new URL('../ui/transport.js', import.meta.url), 'utf8');
 
 function load(win) {
-  const ctx = vm.createContext(Object.assign({ setTimeout, clearTimeout, AbortController, TypeError, Error, Promise, JSON, Map, Object, Uint8Array, TextDecoder }, win));
+  const ctx = vm.createContext(Object.assign({ setTimeout, clearTimeout, AbortController, TypeError, Error, Promise, JSON, Map, Object, Uint8Array, TextDecoder, ArrayBuffer }, win));
   ctx.window = ctx;
   vm.runInContext(SRC, ctx);
   return ctx.GD;
@@ -71,6 +71,7 @@ function tauri(handlers) {
   const emit = (event, payload) => (listeners.get(event) || []).forEach((f) => f({ event, payload }));
   const T = {
     core: {
+      Channel: class { constructor() { this.onmessage = () => {}; } },
       invoke: async (cmd, args) => {
         invoked.push([cmd, args]);
         const h = handlers[cmd];
@@ -133,6 +134,25 @@ test('tauri: blobs as raw bytes both ways', async () => {
   await assert.rejects(GD.putBlob('h1', '/v1/blob/up', [9]), { kind: 'refused', message: "That isn't a sound file." });
   const { GD: L } = legacy(() => ok({}));
   assert.equal(typeof L.getBlob, 'undefined', 'pages feature-detect blobs');
+});
+
+test('tauri: a stream delivers binary messages, takes JSON, ends once', async () => {
+  let ch;
+  const { GD, invoked } = tauri({ gd_stream_open: (a) => { ch = a.onEvent; return 's1'; }, gd_stream_send: () => null, gd_stream_close: () => null });
+  const got = [];
+  const ends = [];
+  const s = await GD.openStream('h1', '/v1/stream/tok', (b) => got.push(b.byteLength), (e) => ends.push(e && e.message));
+  ch.onmessage(new Uint8Array([1, 2, 3]).buffer);
+  ch.onmessage(new Uint8Array([9, 9, 9, 9, 9]).subarray(1, 3)); // a view: only its own bytes
+  await s.send({ t: 'keyframe' });
+  ch.onmessage({ ended: true, error: { kind: 'closed', message: 'The PC closed the stream.' } });
+  ch.onmessage({ ended: true });
+  same(got, [3, 2]);
+  same(ends, ['The PC closed the stream.']);
+  same(invoked[0][0], 'gd_stream_open');
+  same(invoked[1], ['gd_stream_send', { stream: 's1', text: '{"t":"keyframe"}' }]);
+  s.close();
+  same(invoked.at(-1), ['gd_stream_close', { stream: 's1' }]);
 });
 
 test('tauri: the deck window controls', async () => {

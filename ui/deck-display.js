@@ -1,0 +1,362 @@
+/* Extra Display, the deck's side (docs/DISPLAY.md §4): this screen becomes
+   another monitor of the PC. The PC streams H.264 over its own channel; we
+   decode it with WebCodecs onto a canvas, draw the pointer ourselves, and
+   send touch, pen, mouse, wheel and keys back as JSON.
+
+   DeckDisplay knows nothing about transports or pages, so it can be fed
+   recorded or mocked streams. The page at the bottom wires it to GD. */
+'use strict';
+
+const DISPLAY_MSG = { config: 1, key: 2, delta: 3, cursor: 4, bye: 5 };
+
+class DeckDisplay {
+  /** canvas: where frames go. cursor: an <img> positioned over it.
+      send(obj): input and control messages to the PC.
+      onState(state, why): 'waiting' (for a key frame), 'live', 'ended', 'failed'. */
+  constructor({ canvas, cursor, send, onState = () => {} }) {
+    Object.assign(this, { canvas, cursor, send, onState });
+    this.ctx = canvas.getContext('2d', { alpha: false, desynchronized: true });
+    this.config = null;
+    this.decoder = null;
+    this.needKey = true;
+    this.failures = 0;
+    this.stats = { decoded: 0, dropped: 0 };
+    this.size = { w: 0, h: 0 };
+    this.cursorAt = null;
+    this.state = 'waiting';
+    this.closed = false;
+    this.statsTimer = setInterval(() => this.send({ t: 'stats', decoded: this.stats.decoded, dropped: this.stats.dropped, rtt_ms: null }), 2000);
+  }
+
+  setState(s, why = '') {
+    if (this.state === s && s !== 'failed') return;
+    this.state = s;
+    this.onState(s, why);
+  }
+
+  /** One binary message from the PC. */
+  feed(buf) {
+    if (this.closed) return;
+    const u = new Uint8Array(buf);
+    if (!u.length) return;
+    const body = u.subarray(1);
+    switch (u[0]) {
+      case DISPLAY_MSG.config: return this.configure(JSON.parse(new TextDecoder().decode(body)));
+      case DISPLAY_MSG.key:
+      case DISPLAY_MSG.delta: return this.frame(u[0] === DISPLAY_MSG.key, body);
+      case DISPLAY_MSG.cursor: return this.moveCursor(JSON.parse(new TextDecoder().decode(body)));
+      case DISPLAY_MSG.bye: {
+        const why = JSON.parse(new TextDecoder().decode(body) || '{}').reason || 'The PC ended the display.';
+        this.close();
+        return this.setState('ended', why);
+      }
+      default: return undefined; // a newer PC: ignore what we don't know
+    }
+  }
+
+  configure(cfg) {
+    this.config = cfg;
+    this.size = { w: cfg.width, h: cfg.height };
+    this.canvas.width = cfg.width;
+    this.canvas.height = cfg.height;
+    this.newDecoder();
+  }
+
+  newDecoder() {
+    if (this.decoder && this.decoder.state !== 'closed') { try { this.decoder.close(); } catch (e) { /* already gone */ } }
+    const cfg = this.config;
+    this.decoder = new VideoDecoder({
+      output: (f) => this.draw(f),
+      error: (e) => this.decodeFailed(e),
+    });
+    const c = { codec: cfg.codec, optimizeForLatency: true, codedWidth: cfg.width, codedHeight: cfg.height };
+    if (cfg.description) c.description = Uint8Array.from(atob(cfg.description), (ch) => ch.charCodeAt(0));
+    this.needKey = true;
+    this.setState('waiting');
+    // the GPU's decoder if it takes this stream, otherwise whatever works
+    const dec = this.decoder;
+    const hw = Object.assign({}, c, { hardwareAcceleration: 'prefer-hardware' });
+    VideoDecoder.isConfigSupported(hw).then((r) => r.supported, () => false).then((ok) => {
+      if (this.decoder !== dec || dec.state === 'closed') return;
+      this.hardware = ok;
+      dec.configure(ok ? hw : c);
+      if (this.missedKey) { this.missedKey = false; this.send({ t: 'keyframe' }); }
+    });
+  }
+
+  frame(isKey, body) {
+    if (!this.decoder || this.decoder.state !== 'configured') {
+      this.stats.dropped++;
+      if (isKey) { this.needKey = true; this.missedKey = true; } // still choosing a decoder: ask again once it's ready
+      return;
+    }
+    if (this.needKey && !isKey) { this.stats.dropped++; return; }
+    // falling behind: skip deltas, ask for a fresh key frame
+    if (!isKey && this.decoder.decodeQueueSize > 3) {
+      this.stats.dropped++;
+      if (!this.needKey) { this.needKey = true; this.send({ t: 'keyframe' }); }
+      return;
+    }
+    const ts = Number(new DataView(body.buffer, body.byteOffset, 8).getBigUint64(0));
+    try {
+      this.decoder.decode(new EncodedVideoChunk({ type: isKey ? 'key' : 'delta', timestamp: ts, data: body.subarray(8) }));
+      if (isKey) this.needKey = false;
+    } catch (e) { this.decodeFailed(e); }
+  }
+
+  draw(f) {
+    this.stats.decoded++;
+    if (this.closed) { f.close(); return; }
+    this.ctx.drawImage(f, 0, 0, this.canvas.width, this.canvas.height);
+    f.close();
+    if (this.state !== 'live') { this.failures = 0; this.setState('live'); }
+  }
+
+  decodeFailed(e) {
+    if (this.closed) return;
+    this.failures++;
+    if (this.failures >= 3) {
+      this.close();
+      this.setState('failed', `This deck couldn't show the picture (${e && e.message ? e.message : e}).`);
+      return;
+    }
+    this.newDecoder();
+    this.send({ t: 'keyframe' });
+  }
+
+  /** {x, y} in display pixels, visible, shape: {png (base64), hx, hy} when it changes. */
+  moveCursor(c) {
+    const img = this.cursor;
+    if (!img) return;
+    if (c.shape && c.shape.png) {
+      img.src = 'data:image/png;base64,' + c.shape.png;
+      img.dataset.hx = c.shape.hx || 0;
+      img.dataset.hy = c.shape.hy || 0;
+    }
+    this.cursorAt = c;
+    this.placeCursor();
+  }
+
+  placeCursor() {
+    const img = this.cursor, c = this.cursorAt;
+    if (!img || !c) return;
+    const r = this.contentRect();
+    img.hidden = !c.visible || !img.src || !r.width;
+    if (img.hidden) return;
+    const k = r.width / (this.size.w || 1);
+    img.style.transform = `translate(${r.left + c.x * k - (+img.dataset.hx || 0) * k}px, ${r.top + c.y * k - (+img.dataset.hy || 0) * k}px) scale(${k})`;
+  }
+
+  /** Where the picture is on screen: the canvas is letterboxed (object-fit: contain). */
+  contentRect() {
+    const b = this.canvas.getBoundingClientRect();
+    const w = this.size.w || b.width, h = this.size.h || b.height;
+    const k = Math.min(b.width / w, b.height / h) || 0;
+    return { left: b.left + (b.width - w * k) / 2, top: b.top + (b.height - h * k) / 2, width: w * k, height: h * k };
+  }
+
+  /** A client point as 0..1 of the display, or null outside the picture. */
+  toDisplay(clientX, clientY) {
+    const r = this.contentRect();
+    if (!r.width) return null;
+    const x = (clientX - r.left) / r.width, y = (clientY - r.top) / r.height;
+    if (x < 0 || y < 0 || x > 1 || y > 1) return null;
+    return { x: +x.toFixed(5), y: +y.toFixed(5) };
+  }
+
+  close() {
+    if (this.closed) return;
+    this.closed = true;
+    clearInterval(this.statsTimer);
+    if (this.decoder && this.decoder.state !== 'closed') { try { this.decoder.close(); } catch (e) { /* already gone */ } }
+  }
+}
+
+// ---------------------------------------------------------------- input
+// KeyboardEvent.code → Linux evdev keycode, for a keyboard on the deck.
+const DISPLAY_KEYS = (() => {
+  const m = { Escape: 1, Minus: 12, Equal: 13, Backspace: 14, Tab: 15, BracketLeft: 26, BracketRight: 27, Enter: 28, ControlLeft: 29,
+    Semicolon: 39, Quote: 40, Backquote: 41, ShiftLeft: 42, Backslash: 43, Comma: 51, Period: 52, Slash: 53, ShiftRight: 54,
+    AltLeft: 56, Space: 57, CapsLock: 58, ControlRight: 97, AltRight: 100, Home: 102, ArrowUp: 103, PageUp: 104, ArrowLeft: 105,
+    ArrowRight: 106, End: 107, ArrowDown: 108, PageDown: 109, Insert: 110, Delete: 111, MetaLeft: 125, MetaRight: 126 };
+  ['1234567890', 'QWERTYUIOP', 'ASDFGHJKL', 'ZXCVBNM'].forEach((row, i) => {
+    const start = [2, 16, 30, 44][i];
+    [...row].forEach((ch, j) => { m[/\d/.test(ch) ? 'Digit' + ch : 'Key' + ch] = start + j; });
+  });
+  for (let i = 1; i <= 10; i++) m['F' + i] = 58 + i;
+  m.F11 = 87; m.F12 = 88;
+  return m;
+})();
+
+/** Sends touch, pen, mouse, wheel and keys over `d.send`. -> a function that stops it. */
+function deckDisplayInput(el, d, { onHoldEsc } = {}) {
+  let pending = null; // the latest move, sent once per frame
+  let raf = 0;
+  const flush = () => { raf = 0; if (pending) { d.send(pending); pending = null; } };
+  const queue = (m) => { pending = m; if (!raf) raf = requestAnimationFrame(flush); };
+  const now = (m) => { if (pending) flush(); d.send(m); };
+
+  const down = (e) => {
+    const p = d.toDisplay(e.clientX, e.clientY);
+    if (!p) return;
+    e.preventDefault();
+    try { el.setPointerCapture(e.pointerId); } catch (err) { /* a pointer the browser no longer tracks */ }
+    if (e.pointerType === 'touch') now({ t: 'touch', id: e.pointerId, phase: 'down', ...p });
+    else now({ t: 'pointer', ...p, buttons: e.buttons });
+  };
+  const move = (e) => {
+    const p = d.toDisplay(e.clientX, e.clientY);
+    if (!p) return;
+    if (e.pointerType === 'touch') { if (e.buttons) queue({ t: 'touch', id: e.pointerId, phase: 'move', ...p }); }
+    else queue({ t: 'pointer', ...p, buttons: e.buttons });
+  };
+  const up = (e) => {
+    const p = d.toDisplay(e.clientX, e.clientY) || { x: 0, y: 0 };
+    if (e.pointerType === 'touch') now({ t: 'touch', id: e.pointerId, phase: e.type === 'pointercancel' ? 'cancel' : 'up', ...p });
+    else now({ t: 'pointer', ...p, buttons: e.buttons });
+  };
+  const wheel = (e) => {
+    e.preventDefault();
+    const k = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1;
+    now({ t: 'wheel', dx: Math.round(e.deltaX * k), dy: Math.round(e.deltaY * k) });
+  };
+  // Esc goes to the PC; holding it for 2 s ends the display instead.
+  let held = null;
+  const keydown = (e) => {
+    const code = DISPLAY_KEYS[e.code];
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    if (e.key === 'Escape' && !e.repeat && onHoldEsc) held = setTimeout(() => { held = null; onHoldEsc(); }, 2000);
+    if (code && !e.repeat) now({ t: 'key', code, down: true });
+  };
+  const keyup = (e) => {
+    const code = DISPLAY_KEYS[e.code];
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    if (e.key === 'Escape' && held) { clearTimeout(held); held = null; }
+    if (code) now({ t: 'key', code, down: false });
+  };
+  const noMenu = (e) => e.preventDefault();
+  const onResize = () => d.placeCursor();
+
+  el.addEventListener('pointerdown', down);
+  el.addEventListener('pointermove', move);
+  el.addEventListener('pointerup', up);
+  el.addEventListener('pointercancel', up);
+  el.addEventListener('wheel', wheel, { passive: false });
+  el.addEventListener('contextmenu', noMenu);
+  window.addEventListener('keydown', keydown, true);
+  window.addEventListener('keyup', keyup, true);
+  window.addEventListener('resize', onResize);
+  return () => {
+    if (raf) cancelAnimationFrame(raf);
+    clearTimeout(held);
+    el.removeEventListener('pointerdown', down);
+    el.removeEventListener('pointermove', move);
+    el.removeEventListener('pointerup', up);
+    el.removeEventListener('pointercancel', up);
+    el.removeEventListener('wheel', wheel);
+    el.removeEventListener('contextmenu', noMenu);
+    window.removeEventListener('keydown', keydown, true);
+    window.removeEventListener('keyup', keyup, true);
+    window.removeEventListener('resize', onResize);
+  };
+}
+
+// ----------------------------------------------------------------- page
+/** This screen's size in physical pixels, which is what the PC's monitor gets. */
+function deckDisplaySize() {
+  const dpr = window.devicePixelRatio || 1;
+  const even = (n) => Math.max(2, Math.round(n / 2) * 2); // H.264 wants even sizes
+  return { width: Math.min(3840, even(screen.width * dpr)), height: Math.min(2160, even(screen.height * dpr)), scale: +dpr.toFixed(2) };
+}
+
+let deckDisplayOn = null;
+
+/** Starts the display and shows it full screen. Ends with endDeckDisplay(). */
+async function startDeckDisplay() {
+  if (deckDisplayOn || !DECK.host) return;
+  const host = DECK.host;
+  const size = deckDisplaySize();
+  const r = await deckCall('display.start', size, { title: 'Use this screen as a monitor?', text: `${host.name} gets an extra ${size.width}×${size.height} monitor on this screen.`, ok: 'Start' });
+  if (!r) return;
+  const wrap = document.createElement('div');
+  wrap.className = 'vdisplay';
+  wrap.innerHTML = `<canvas></canvas><img class="vdisplay-cursor" alt="" hidden>
+    <div class="vdisplay-msg" data-msg><span class="deck-spin"></span><span data-why>Starting the display…</span></div>
+    <button class="vdisplay-end" type="button" data-end title="Hold to disconnect">Hold to disconnect</button>`;
+  document.body.appendChild(wrap);
+  const msg = (text, spin) => {
+    wrap.querySelector('[data-msg]').hidden = !text;
+    wrap.querySelector('[data-why]').textContent = text || '';
+    wrap.querySelector('[data-msg] .deck-spin').hidden = !spin;
+  };
+  const on = { host, id: r.id, wrap, stream: null, d: null, stopInput: null };
+  deckDisplayOn = on;
+  let stream = null;
+  const d = new DeckDisplay({
+    canvas: wrap.querySelector('canvas'),
+    cursor: wrap.querySelector('.vdisplay-cursor'),
+    send: (m) => { if (stream) stream.send(m).catch(() => {}); },
+    onState: (s, why) => {
+      if (s === 'live') msg('');
+      else if (s === 'waiting') msg('Waiting for the picture…', true);
+      else endDeckDisplay(why);
+    },
+  });
+  on.d = d;
+  on.stopInput = deckDisplayInput(wrap, d, { onHoldEsc: () => endDeckDisplay() });
+  // the corner button ends it after a 1 s press, so a stray touch doesn't
+  let hold = null;
+  const end = wrap.querySelector('[data-end]');
+  end.addEventListener('pointerdown', (e) => { e.stopPropagation(); hold = setTimeout(() => endDeckDisplay(), 1000); end.classList.add('holding'); });
+  ['pointerup', 'pointerleave', 'pointercancel'].forEach((t) => end.addEventListener(t, (e) => { e.stopPropagation(); clearTimeout(hold); end.classList.remove('holding'); }));
+  try {
+    stream = await GD.openStream(host.id, r.stream.path, (buf) => d.feed(buf), (err) => {
+      if (deckDisplayOn === on) endDeckDisplay(err ? err.message : 'The display stream closed.');
+    });
+    on.stream = stream;
+    if (deckDisplayOn !== on) stream.close();
+  } catch (e) {
+    endDeckDisplay(e.message);
+  }
+}
+
+/** Stops the display on both sides. `why` is shown if it ended by itself. */
+async function endDeckDisplay(why = '') {
+  const on = deckDisplayOn;
+  if (!on) return;
+  deckDisplayOn = null;
+  on.stopInput();
+  on.d.close();
+  if (on.stream) on.stream.close();
+  on.wrap.remove();
+  GD.call(on.host.id, 'display.stop', { id: on.id }).catch(() => {}); // the PC also stops it when the stream ends
+  if (why) toast(why, true);
+}
+
+if (typeof deckPage === 'function') {
+  deckPage({
+    id: 'display',
+    label: 'Extra display',
+    icon: SVG.monitor,
+    cap: 'display.virtual',
+    order: 15,
+    render(sec) {
+      const cap = deckCap('display.virtual') || {};
+      const size = deckDisplaySize();
+      const decodes = typeof VideoDecoder === 'function';
+      sec.innerHTML = `<div class="card deck-card">
+        <h3>Use this screen as a monitor</h3>
+        <p class="hint">${esc(DECK.host ? DECK.host.name : 'The PC')} gets an extra ${size.width}×${size.height} monitor here. Drag windows onto it, and touch or use the pen on it like the PC's own screen.</p>
+        ${cap.status === 'needs_setup' || cap.status === 'degraded' ? `<p class="hint">${esc(cap.note || '')}</p>` : ''}
+        ${decodes ? '' : '<p class="deck-err">This deck can\'t decode video (no WebCodecs).</p>'}
+        <div class="row"><button class="btn" type="button" data-start ${decodes && cap.status !== 'needs_setup' ? '' : 'disabled'}>Start</button></div>
+        <p class="hint">To stop, hold the button in the corner for a second, or hold Esc for 2 seconds.</p></div>`;
+      sec.querySelector('[data-start]').addEventListener('click', () => startDeckDisplay().catch((e) => toast(e.message, true)));
+      return () => {};
+    },
+  });
+}
+
+if (typeof module !== 'undefined') module.exports = { DeckDisplay, DISPLAY_MSG, DISPLAY_KEYS };
