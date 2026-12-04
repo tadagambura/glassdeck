@@ -208,6 +208,18 @@
     hubDoc.rev += 1; hubDoc.boards = JSON.parse(JSON.stringify(boards));
     return { saved: true, doc: JSON.parse(JSON.stringify(hubDoc)) };
   });
+  // a day of minute history with a 2-hour gap (the hub's PC was off), so
+  // the charts show that gaps stay gaps
+  M.on('hub.history', ({ metric, from, to }) => {
+    const points = [];
+    for (let t = from - (from % 60000); t <= to; t += 60000) {
+      if (t > to - 9 * 3600e3 && t < to - 7 * 3600e3) continue;
+      const h = (t / 3600e3) % 24;
+      const v = metric === 'memory.used_pct' ? 45 + 8 * Math.sin(t / 7200e3) : 12 + 10 * Math.max(0, Math.sin((h - 8) / 3.8)) + 4 * Math.sin(t / 900e3);
+      points.push({ ts: t, v, min: v - 3, max: v + 5 });
+    }
+    return { host: 'i7', metric, resolution: 'minute', points };
+  });
   M.on('services.list', () => ({ units: units.map((u) => Object.assign({}, u)), buses: { system: true, user: true } }));
   const find = ({ name, bus }) => units.find((u) => u.name === name && u.bus === bus);
   const polkit = (u) => { if (u.bus === 'system' && u.name === 'docker.service') { throw { kind: 'rpc', code: -32000, data: { reason: 'polkit' }, message: "The PC doesn't let GlassDeck do that to docker.service: polkit needs an administrator's password for that, and the deck can't give one." }; } };

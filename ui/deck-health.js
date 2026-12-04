@@ -8,7 +8,11 @@ function deckRenderHealth(sec) {
   const hist = { cpu: [], mem: [], gpu: {} };
   const keep = (arr, v) => { arr.push(v); if (arr.length > 60) arr.shift(); };
   let info = null;
-  sec.innerHTML = '<div class="card deck-card deck-wide"><b class="c-title">Waiting for the PC…</b></div>';
+  // live readings redraw into `live`; the hub's history sits below and loads once
+  sec.innerHTML = '<div data-live style="display:contents"><div class="card deck-card deck-wide"><b class="c-title">Waiting for the PC…</b></div></div><div class="card deck-card deck-wide hi-box" data-hist hidden></div>';
+  const live = sec.querySelector('[data-live]');
+  const histBox = sec.querySelector('[data-hist]');
+  if (typeof deckHistory === 'function') deckHistory(histBox, (DECK.hello && DECK.hello.host && DECK.hello.host.name) || (DECK.host && DECK.host.name));
 
   deckCall('system.info').then((i) => { info = i; draw(DECK.tele); }).catch(() => {});
 
@@ -29,7 +33,7 @@ function deckRenderHealth(sec) {
 
   function draw(t) {
     if (!t) return;
-    if (t.error) { sec.innerHTML = deckNote("The PC isn't sending readings", t.error); return; }
+    if (t.error) { live.innerHTML = deckNote("The PC isn't sending readings", t.error); return; }
     const cpu = t.cpu || {}, mem = t.memory || {};
     const memPct = mem.total_bytes ? (100 * mem.used_bytes) / mem.total_bytes : null;
 
@@ -60,7 +64,7 @@ function deckRenderHealth(sec) {
     const fans = (t.fans || []).filter((f) => f.rpm).map((f) => `<div class="deck-kv"><span>${esc(f.label || f.id)}</span><b>${f.rpm} rpm</b></div>`).join('');
     const stopped = (t.fans || []).filter((f) => !f.rpm).length;
 
-    sec.innerHTML = `
+    live.innerHTML = `
       <div class="card deck-card hl-card"><div class="hl-head"><b class="c-title">Processor</b><span class="hl-big ${tempCls(cpu.temp_c)}">${cpu.util_pct == null ? '–' : `${Math.round(cpu.util_pct)}%`}</span></div>
         <span class="c-sub">${esc(model)}</span>${deckSpark(hist.cpu, 'cpu')}
         <span class="hint">${esc(cpuSub)}</span>${cores ? `<div class="hl-cores">${cores}</div>` : ''}</div>

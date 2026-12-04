@@ -58,8 +58,9 @@ test('a LAN device with a Tailscale address gets an inferred link only', () => {
   snap.neighbours.push({ ip: peer.ips[0], mac: '02:00:00:00:99:99', dev: 'eno1', state: 'reachable' });
   const g = netGraph(snap, 'i7');
   const inf = g.links.filter((l) => !l.confirmed);
-  assert.equal(inf.length, 1);
-  assert.equal(inf[0].b, `ts:${peer.host}`);
+  assert.equal(inf.filter((l) => l.kind === 'match').length, 1);
+  const m = inf.find((l) => l.kind === 'match');
+  assert.equal(m.b, `ts:${peer.host}`);
 });
 
 test('the layout places every node inside the canvas', () => {
@@ -69,4 +70,18 @@ test('the layout places every node inside the canvas', () => {
     assert.ok(p, n.id);
     assert.ok(p.x > -60 && p.x < 1060 && p.y > -60 && p.y < 700, `${n.id} at ${p.x},${p.y}`);
   }
+});
+
+test('LAN neighbours hang off the router, not this PC, as inferred LAN links', () => {
+  const g = netGraph(SNAP, 'i7');
+  const gw = g.nodes.find((n) => n.kind === 'gateway');
+  for (const d of g.nodes.filter((n) => n.kind === 'device')) {
+    const ls = g.links.filter((l) => l.b === d.id && l.kind === 'lan');
+    assert.equal(ls.length, 1, d.id);
+    assert.equal(ls[0].a, gw.id, 'under the router');
+    assert.equal(ls[0].confirmed, false);
+    assert.ok(/physically/.test(ls[0].why));
+    assert.ok(!g.links.some((l) => l.a === 'self' && l.b === d.id), 'never linked straight to this PC');
+  }
+  assert.ok(g.links.every((l) => ['route', 'lan', 'tailnet', 'docker', 'match'].includes(l.kind)));
 });

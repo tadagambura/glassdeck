@@ -15,7 +15,9 @@ const NM_MAX_CTR = 8; // containers drawn per Docker network; the rest are one "
 function netGraph(snap, hostName = 'This PC') {
   const nodes = [], links = [];
   const add = (n) => { nodes.push(n); return n.id; };
-  const link = (a, b, how, src, confirmed = true, why = '') => links.push({ a, b, how, src, confirmed, why });
+  // kind: route (IP routing), lan (same layer-2 network, physical path unknown),
+  // tailnet, docker, match (two views of one machine)
+  const link = (a, b, how, src, confirmed = true, why = '', kind = 'route') => links.push({ a, b, how, src, confirmed, why, kind });
   if (!snap) return { nodes, links };
   const ifs = snap.interfaces || [];
   const v4 = (i) => (i.addrs || []).filter((a) => /^\d+\.\d+\.\d+\.\d+$/.test(a.addr));
@@ -28,13 +30,17 @@ function netGraph(snap, hostName = 'This PC') {
   const gwMac = gw && (snap.neighbours || []).find((n) => n.ip === gw.gateway);
   if (gw) {
     add({ id: `ip:${gw.gateway}`, kind: 'gateway', label: 'Router', sub: gw.gateway, group: 'lan', src: 'routing table (default route)', data: { route: gw, neighbour: gwMac || null } });
-    link(me, `ip:${gw.gateway}`, gw.dev, 'routing table', true);
+    link(me, `ip:${gw.gateway}`, gw.dev, 'routing table', true, '', 'route');
   }
   const tsIps = new Set(((snap.tailscale && snap.tailscale.peers) || []).flatMap((p) => p.ips || []));
   for (const n of snap.neighbours || []) {
     if (!lanDevs.has(n.dev) || (gw && n.ip === gw.gateway) || !/^\d+\.\d+\.\d+\.\d+$/.test(n.ip)) continue;
     add({ id: `ip:${n.ip}`, kind: 'device', label: n.ip, sub: n.mac || 'no MAC', group: 'lan', src: `neighbour table on ${n.dev} (${n.state || 'seen'})`, data: { neighbour: n } });
-    link(me, `ip:${n.ip}`, n.dev, 'neighbour table', true);
+    // seen in this PC's neighbour table proves it shares the LAN, not that it
+    // connects through this PC: it hangs off the router, as an inferred LAN link
+    const hub = gw ? `ip:${gw.gateway}` : me;
+    link(hub, `ip:${n.ip}`, 'same LAN', 'neighbour table', false,
+      `in this PC's neighbour table on ${n.dev}; how it physically connects (cable, Wi-Fi, booster) isn't discoverable`, 'lan');
   }
 
   // the tailnet
@@ -44,7 +50,7 @@ function netGraph(snap, hostName = 'This PC') {
       const id = `ts:${p.host}`;
       add({ id, kind: 'peer', label: p.host, sub: (p.ips || [])[0] || '', group: 'tailnet', src: 'Tailscale (tailscaled status)', data: { peer: p } });
       const how = p.path === 'direct' ? 'direct' : p.path === 'relay' ? `relay ${p.relay || ''}`.trim() : p.online ? 'idle' : 'offline';
-      link(me, id, how, 'Tailscale', true);
+      link(me, id, how, 'Tailscale', true, '', 'tailnet');
     }
   }
 
@@ -55,18 +61,18 @@ function netGraph(snap, hostName = 'This PC') {
       if (net.driver === 'host') continue;
       const nid = `dn:${net.name}`;
       add({ id: nid, kind: 'dnet', label: net.name, sub: (net.subnets || []).join(', ') || net.driver, group: 'docker', src: 'Docker Engine API', data: { network: net } });
-      link(me, nid, net.driver, 'Docker Engine API', true);
+      link(me, nid, net.driver, 'Docker Engine API', true, '', 'docker');
       const cs = (dk.containers || []).filter((c) => (c.networks || []).some((x) => x.name === net.name));
       cs.slice(0, NM_MAX_CTR).forEach((c) => {
         const id = `ct:${c.name}`;
         if (!nodes.some((x) => x.id === id)) add({ id, kind: 'ctr', label: c.name, sub: c.state, group: 'docker', parent: nid, src: 'Docker Engine API', data: { container: c } });
         const ip = (c.networks.find((x) => x.name === net.name) || {}).ip;
-        link(nid, id, ip || '', 'Docker Engine API', true);
+        link(nid, id, ip || '', 'Docker Engine API', true, '', 'docker');
       });
       if (cs.length > NM_MAX_CTR) {
         const id = `more:${net.name}`;
         add({ id, kind: 'more', label: `+${cs.length - NM_MAX_CTR} more`, sub: 'containers', group: 'docker', parent: nid, src: 'Docker Engine API', data: { containers: cs.slice(NM_MAX_CTR) } });
-        link(nid, id, '', 'Docker Engine API', true);
+        link(nid, id, '', 'Docker Engine API', true, '', 'docker');
       }
     }
   }
@@ -75,7 +81,7 @@ function netGraph(snap, hostName = 'This PC') {
   for (const n of nodes.filter((x) => x.kind === 'device')) {
     if (tsIps.has(n.data.neighbour.ip)) {
       const p = ts.peers.find((x) => (x.ips || []).includes(n.data.neighbour.ip));
-      link(n.id, `ts:${p.host}`, 'same machine?', 'address match', false, `${n.data.neighbour.ip} is also ${p.host}'s Tailscale address`);
+      link(n.id, `ts:${p.host}`, 'same machine?', 'address match', false, `${n.data.neighbour.ip} is also ${p.host}'s Tailscale address`, 'match');
     }
   }
   return { nodes, links };
@@ -97,12 +103,16 @@ function netLayout(g, W = 1000, H = 640) {
   // the router to the left, LAN devices fanned above it, the tailnet to the right
   // the router low on the left; devices fan over the upper left, in two
   // staggered rings when there are many, so labels don't stack
-  arc(gw, Math.PI, Math.PI, R * 0.46);
-  arc(devs, Math.PI * 1.09, Math.PI * 1.5, Math.min(R * 0.44, cy - 30));
+  // the router to the left of this PC; LAN devices fan out around the router
+  // (they hang off it, not off this PC), in two staggered rings when many
+  arc(gw, Math.PI, Math.PI, R * 0.42);
+  const hub = gw.length ? pos[gw[0].id] : pos.self;
+  const r1 = Math.min(R * 0.3, hub.x - 40);
+  arc(devs, Math.PI * 0.62, Math.PI * 1.38, r1, hub.x, hub.y);
   if (devs.length > 6) devs.forEach((n, i) => {
     if (i % 2) {
-      const p = pos[n.id], k = 0.66;
-      pos[n.id] = { x: cx + (p.x - cx) * k, y: cy + (p.y - cy) * k };
+      const p = pos[n.id], k = 0.62;
+      pos[n.id] = { x: hub.x + (p.x - hub.x) * k, y: hub.y + (p.y - hub.y) * k };
     }
   });
   arc(by('tailnet'), -Math.PI * 0.3, Math.PI * 0.12, R * 0.4);
@@ -143,7 +153,7 @@ function deckRenderNetMap(sec) {
     <div class="nm-wrap">
       <div class="nm-stage card deck-card" data-noswipe>
         <svg class="nm-svg" viewBox="0 0 1000 640" preserveAspectRatio="xMidYMid meet" aria-label="Network map"><g class="nm-world"></g></svg>
-        <div class="nm-legend"><span><i class="nm-l solid"></i>confirmed</span><span><i class="nm-l dash"></i>inferred</span>
+        <div class="nm-legend"><span><i class="nm-l solid"></i>confirmed</span><span><i class="nm-l dash"></i>inferred</span><span><i class="nm-l lan"></i>same LAN, path unknown</span>
           <button type="button" class="btn ghost nm-fit" data-fit>Fit</button></div>
         <p class="hint nm-when"></p>
       </div>
@@ -172,7 +182,7 @@ function deckRenderNetMap(sec) {
     const linkSvg = g.links.map((l) => {
       const a = P(l.a), b = P(l.b), mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
       const toCtr = /^(ct|more):/.test(l.b) || /^dev:/.test(l.b);
-      const cls = `nm-link ${l.confirmed ? '' : 'inferred'} ${/relay/.test(l.how) ? 'relay' : ''} ${/offline/.test(l.how) ? 'off' : ''} ${toCtr ? 'to-ctr' : ''}`;
+      const cls = `nm-link k-${l.kind} ${l.confirmed ? '' : 'inferred'} ${/relay/.test(l.how) ? 'relay' : ''} ${/offline/.test(l.how) ? 'off' : ''} ${toCtr ? 'to-ctr' : ''}`;
       return `<g class="${cls}" data-la="${esc(l.a)}" data-lb="${esc(l.b)}"><line x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}"/>
         ${l.how ? `<text x="${mx}" y="${my - 4}" class="nm-lt">${esc(l.how)}</text>` : ''}</g>`;
     }).join('');

@@ -217,6 +217,9 @@
 .nm-legend { position: absolute; left: 12px; top: 10px; display: flex; gap: 14px; align-items: center; font-size: 12px; color: #94a3b8; }
 .nm-l { display: inline-block; width: 22px; margin-right: 6px; vertical-align: middle; border-top: 2px solid #94a3b8; }
 .nm-l.dash { border-top: 2px dashed #fbbf24; }
+.nm-l.lan { border-top: 2px dotted #a78bfa; }
+.nm-link.k-lan line { stroke: rgba(167, 139, 250, .5); stroke-dasharray: 2 5; }
+.nm-link.k-lan .nm-lt { display: none; }
 .nm-fit { min-height: 36px; padding: 0 12px; }
 .nm-when { position: absolute; left: 12px; bottom: 8px; margin: 0; font-size: 11px; }
 .nm-panel { overflow-y: auto; gap: 8px; }
@@ -264,3 +267,8 @@
 .hs-health { margin: 0; }
 .hs-acts { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .hs-acts .btn { min-height: 44px; }
+.hi-box { display: flex; flex-direction: column; gap: 6px; }
+.hi-row { display: grid; grid-template-columns: 80px 1fr 64px; gap: 8px; align-items: center; font-size: 13px; }
+.hi-svg { width: 100%; height: 40px; background: rgba(255, 255, 255, .03); border-radius: 6px; }
+.hi-line { fill: none; stroke: #4ade80; stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+.hi-v { text-align: right; }
