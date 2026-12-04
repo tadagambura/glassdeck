@@ -112,6 +112,12 @@ pub trait Launcher: Send + Sync {
     async fn launch(&self, desktop_file: &Path) -> Result<(), String>;
 }
 
+/// True when `systemd-run` and a user service manager are reachable.
+fn systemd_run_available() -> bool {
+    std::env::var_os("XDG_RUNTIME_DIR").is_some_and(|d| Path::new(&d).join("systemd/private").exists())
+        && std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d.join("systemd-run").is_file()))
+}
+
 /// Launches through `gio launch`; `program` is replaceable for tests.
 pub struct Gio {
     program: std::ffi::OsString,
@@ -128,7 +134,21 @@ impl Launcher for Gio {
     async fn launch(&self, desktop_file: &Path) -> Result<(), String> {
         // Wait for gio's exit status only. The app it starts inherits gio's
         // stdio, so waiting for output (EOF) would wait for the app to quit.
-        let mut child = tokio::process::Command::new(&self.program)
+        //
+        // glassdeckd runs hardened (NoNewPrivileges, MemoryDenyWriteExecute),
+        // and a child inherits that: snaps (setuid snap-confine) and Electron
+        // apps (JIT, chrome-sandbox) then fail to start. So when the user's
+        // systemd is there, gio runs in its own transient unit, started by the
+        // service manager and outside the agent's restrictions. KillMode=process
+        // keeps the app alive after gio exits; --wait still gives gio's status.
+        let mut cmd = if self.program == "gio" && systemd_run_available() {
+            let mut c = tokio::process::Command::new("systemd-run");
+            c.args(["--user", "--wait", "--collect", "--quiet", "-p", "KillMode=process", "--", "gio"]);
+            c
+        } else {
+            tokio::process::Command::new(&self.program)
+        };
+        let mut child = cmd
             .arg("launch")
             .arg(desktop_file)
             .stdin(Stdio::null())
