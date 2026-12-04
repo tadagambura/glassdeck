@@ -222,13 +222,18 @@ function deckGo(id) {
   deckMarkNav();
   const pager = $('#pager');
   pager.innerHTML = '';
+  // the main page's tabs sit in the header, next to its title (the pager
+  // scrolls sideways, so it can only hold the page itself)
+  let strip = document.getElementById('deckSubtabs');
+  if (strip) strip.remove();
   if (!more && tabs.length > 1) {
-    const strip = document.createElement('div');
+    strip = document.createElement('div');
+    strip.id = 'deckSubtabs';
     strip.className = 'seg deck-subtabs';
     strip.setAttribute('role', 'tablist');
     strip.innerHTML = tabs.map((t) => `<button type="button" role="tab" data-tab="${esc(t.id)}" class="${t === p ? 'on' : ''}" aria-selected="${t === p}">${esc(t.label)}</button>`).join('');
     strip.querySelectorAll('[data-tab]').forEach((b) => b.addEventListener('click', () => deckGo(b.dataset.tab)));
-    pager.appendChild(strip);
+    $('#pageTitle').insertAdjacentElement('afterend', strip);
   }
   const sec = document.createElement('section');
   sec.className = `page deck-page deck-${p ? p.id : main.id}`;
