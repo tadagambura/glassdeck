@@ -203,6 +203,35 @@ pub fn known_hosts(cfg: Option<&Value>) -> Vec<Known> {
         .unwrap_or_default()
 }
 
+/// `modules.net.scan_lan`: whether to sweep the LAN (approved by Tada).
+pub fn scan_lan(cfg: Option<&Value>) -> bool {
+    cfg.and_then(|c| c.get("scan_lan")).and_then(Value::as_bool).unwrap_or(false)
+}
+
+/// At most one LAN sweep every ten minutes.
+pub const SCAN_EVERY: Duration = Duration::from_secs(600);
+
+/// The /24 (or smaller) private IPv4 LAN behind the default route, from the
+/// snapshot's own interfaces and routes: every host address but this PC's.
+pub fn lan_targets(ifs: &[Value], rts: &[Value]) -> Vec<std::net::Ipv4Addr> {
+    let Some(dev) = rts.iter().find(|r| r["dst"] == "default").and_then(|r| r["dev"].as_str()) else { return vec![] };
+    let Some(i) = ifs.iter().find(|i| i["name"] == dev) else { return vec![] };
+    for a in i["addrs"].as_array().into_iter().flatten() {
+        let (Some(ip), Some(pre)) =
+            (a["addr"].as_str().and_then(|x| x.parse::<std::net::Ipv4Addr>().ok()), a["prefix"].as_u64())
+        else {
+            continue;
+        };
+        if !ip.is_private() || !(24..=30).contains(&pre) {
+            continue;
+        }
+        let mask = u32::MAX << (32 - pre);
+        let net = u32::from(ip) & mask;
+        return (net + 1..net + (!mask)).map(std::net::Ipv4Addr::from).filter(|x| *x != ip).collect();
+    }
+    vec![]
+}
+
 /// At most one round of known-host pings a minute.
 pub const PROBE_EVERY: Duration = Duration::from_secs(60);
 
@@ -299,7 +328,12 @@ pub fn module() -> Arc<dyn Module> {
 
 /// The module with its `modules.net` config section (known hosts to ping).
 pub fn module_with(cfg: Option<&Value>) -> Arc<dyn Module> {
-    Arc::new(NetModule::new(Arc::new(Commands)).with_sockets(Arc::new(Proc)).with_known(known_hosts(cfg)))
+    Arc::new(
+        NetModule::new(Arc::new(Commands))
+            .with_sockets(Arc::new(Proc))
+            .with_known(known_hosts(cfg))
+            .with_scan(scan_lan(cfg)),
+    )
 }
 
 pub struct NetModule {
@@ -308,6 +342,8 @@ pub struct NetModule {
     wan: Arc<dyn wan::Prober>,
     known: Vec<Known>,
     last_probe: std::sync::Mutex<Option<std::time::Instant>>,
+    scan: bool,
+    last_scan: std::sync::Mutex<Option<std::time::Instant>>,
 }
 
 fn kind(name: &str, link_type: &str) -> &'static str {
@@ -492,12 +528,53 @@ impl NetModule {
                 Default::default()
             }
         }
-        Self { src, socks: Arc::new(None_), wan: Arc::new(wan::System), known: vec![], last_probe: Default::default() }
+        Self {
+            src,
+            socks: Arc::new(None_),
+            wan: Arc::new(wan::System),
+            known: vec![],
+            last_probe: Default::default(),
+            scan: false,
+            last_scan: Default::default(),
+        }
     }
 
     pub fn with_sockets(mut self, socks: Arc<dyn Sockets>) -> Self {
         self.socks = socks;
         self
+    }
+
+    pub fn with_scan(mut self, on: bool) -> Self {
+        self.scan = on;
+        self
+    }
+
+    /// Starts a ping of every address on the LAN, 32 at a time, at most once per SCAN_EVERY.
+    async fn sweep(&self, ifs: &[Value], rts: &[Value]) {
+        use futures::StreamExt;
+        if !self.scan {
+            return;
+        }
+        {
+            let mut last = self.last_scan.lock().unwrap_or_else(|e| e.into_inner());
+            if last.is_some_and(|t| t.elapsed() < SCAN_EVERY) {
+                return;
+            }
+            *last = Some(std::time::Instant::now());
+        }
+        // in the background: the neighbour table fills for the next snapshot
+        let ips = lan_targets(ifs, rts);
+        let src = self.src.clone();
+        tokio::spawn(async move {
+            futures::stream::iter(ips)
+                .for_each_concurrent(32, |ip| {
+                    let src = src.clone();
+                    async move {
+                        let _ = src.ping(ip).await;
+                    }
+                })
+                .await;
+        });
     }
 
     pub fn with_known(mut self, k: Vec<Known>) -> Self {
@@ -577,6 +654,7 @@ impl NetModule {
             vec![]
         });
         self.probe_known().await;
+        self.sweep(&ifs, &rts).await;
         let nbs = self.src.run(IP_NEIGH).await.and_then(|t| neighbours(&t)).unwrap_or_else(|e| {
             notes.push(format!("No neighbours: {e}"));
             vec![]
