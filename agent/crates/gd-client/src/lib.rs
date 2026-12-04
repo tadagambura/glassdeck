@@ -58,6 +58,10 @@ pub struct PairedHost {
 }
 
 const MAX_MESSAGE: usize = 64 * 1024;
+/// Video streams carry whole encoded frames: a 1080p key frame of a busy
+/// screen is well over 64 KiB (128 KB measured on the i7 right after the
+/// Extra Display showed the wallpaper), and a larger message ended the stream.
+pub const MAX_STREAM_MESSAGE: usize = 8 * 1024 * 1024;
 
 async fn tls_connect(
     addr: &str,
@@ -91,7 +95,8 @@ async fn open(
         "sec-websocket-protocol",
         HeaderValue::from_str(proto).map_err(|e| ClientError::Connect(e.to_string()))?,
     );
-    let wcfg = WebSocketConfig::default().max_message_size(Some(MAX_MESSAGE)).max_frame_size(Some(MAX_MESSAGE));
+    let max = if proto == STREAM_SUBPROTOCOL { MAX_STREAM_MESSAGE } else { MAX_MESSAGE };
+    let wcfg = WebSocketConfig::default().max_message_size(Some(max)).max_frame_size(Some(max));
     match tokio_tungstenite::client_async_with_config(req, tls, Some(wcfg)).await {
         Ok((ws, _)) => Ok(ws),
         Err(tungstenite::Error::Http(resp)) => {

@@ -89,6 +89,8 @@ impl Module for Demo {
                         // echo one input message, then wait for the deck to hang up
                         if let Some(t) = conn.input.recv().await {
                             let _ = conn.out.send(format!("echo:{t}").into_bytes()).await;
+                            // a video key frame of a busy 1080p screen: well over the 64 KiB RPC limit
+                            let _ = conn.out.send(vec![2; 200_000]).await;
                         }
                         conn.closed.cancelled().await;
                     })
@@ -410,6 +412,9 @@ async fn streams_carry_frames_out_and_input_in() {
     }
     s.input.send("hi".into()).await.unwrap();
     assert_eq!(s.messages.recv().await.unwrap(), b"echo:hi");
+    // a big frame arrives whole and doesn't end the stream (it did: 64 KiB cap)
+    assert_eq!(s.messages.recv().await.unwrap().len(), 200_000);
+    assert!(!s.closed.is_cancelled());
     assert!(c.open_stream(&path).await.is_err(), "single use");
 
     // revoking the deck closes its streams too
