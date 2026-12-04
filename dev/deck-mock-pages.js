@@ -49,7 +49,32 @@
       { app: 'Spotify', binary: 'spotify', icon_name: 'spotify', kind: 'playback', streams: 1, volume_pct: 72, muted: false, active: false },
       { app: 'OBS Studio', binary: 'obs', icon_name: null, kind: 'record', streams: 1, volume_pct: 100, muted: false, active: true },
     ],
+    streams: [
+      { id: 101, app: 'Firefox', binary: 'firefox', icon_name: 'firefox', kind: 'playback', volume_pct: 100, muted: false, active: true, device: 61 },
+      { id: 102, app: 'Firefox', binary: 'firefox', icon_name: 'firefox', kind: 'playback', volume_pct: 80, muted: false, active: false, device: 61 },
+      { id: 103, app: 'Spotify', binary: 'spotify', icon_name: 'spotify', kind: 'playback', volume_pct: 72, muted: false, active: true, device: 52 },
+      { id: 104, app: 'OBS Studio', binary: 'obs', icon_name: null, kind: 'record', volume_pct: 100, muted: false, active: true, device: 70 },
+    ],
   };
+  const findStream = (id) => mixer.streams.find((x) => x.id === id);
+  M.on('audio.stream_set', ({ id, volume_pct, muted }) => {
+    const st = findStream(id);
+    if (!st) throw Object.assign(new Error('That stream has ended. Refresh the mixer.'), { kind: 'rpc', code: -32011 });
+    if (volume_pct != null) st.volume_pct = volume_pct;
+    if (muted != null) st.muted = muted;
+    return { ok: true };
+  });
+  M.on('audio.move_stream', ({ id, device }) => { findStream(id).device = device; return { ok: true }; });
+  // stand-in levels for the browser mock only: the real agent reads PipeWire
+  // peaks. Outputs with an active stream move; the rest stay silent.
+  M.topic('audio.levels', (emit) => {
+    const t = setInterval(() => emit({ levels: [...mixer.outputs, ...mixer.inputs].map((d) => {
+      const on = mixer.streams.some((st) => st.device === d.id && st.active && !st.muted) && !d.muted;
+      const db = on ? -24 + 14 * Math.abs(Math.sin(Date.now() / 260 + d.id)) : null;
+      return { id: d.id, peak: db == null ? null : 10 ** (db / 20), db };
+    }) }), 100);
+    return () => clearInterval(t);
+  });
   const findDev = (id) => [...mixer.outputs, ...mixer.inputs].find((d) => d.id === id);
   M.on('audio.mixer', () => mixer);
   M.on('audio.set_volume', ({ id, volume_pct }) => { findDev(id).volume_pct = volume_pct; return { ok: true }; });
