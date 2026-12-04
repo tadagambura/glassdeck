@@ -115,7 +115,7 @@ function renderPage(cap) {
   const pages = [];
   const ctx = vm.createContext({
     deckPage: (p) => pages.push(p), deckCap: () => cap, window: { devicePixelRatio: 1.5 }, screen: { width: 1280, height: 720 },
-    DECK: { host: { name: 'i7' } }, SVG: {}, esc: (s) => String(s), toast() {}, VideoDecoder: function () {}, TextDecoder, Object, JSON, Math,
+    DECK: { host: { name: 'i7' } }, SVG: {}, store: { get: (k, d) => d, set() {} }, esc: (s) => String(s), toast() {}, VideoDecoder: function () {}, TextDecoder, Object, JSON, Math,
   });
   vm.runInContext(SRC, ctx);
   const sec = { innerHTML: '', querySelector: () => ({ addEventListener() {} }) };

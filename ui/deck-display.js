@@ -278,7 +278,8 @@ async function startDeckDisplay() {
   if (deckDisplayOn || !DECK.host) return;
   const host = DECK.host;
   const size = deckDisplaySize();
-  const r = await deckCall('display.start', size, { title: 'Use this screen as a monitor?', text: `${host.name} gets an extra ${size.width}×${size.height} monitor on this screen.`, ok: 'Start' });
+  const side = store.get('displaySide', 'left');
+  const r = await deckCall('display.start', Object.assign({ side }, size), { title: 'Use this screen as a monitor?', text: `${host.name} gets an extra ${size.width}×${size.height} monitor on this screen.`, ok: 'Start' });
   if (!r) return;
   const wrap = document.createElement('div');
   wrap.className = 'vdisplay';
@@ -354,8 +355,13 @@ if (typeof deckPage === 'function') {
         ${cap.status === 'unsupported' ? `<p class="deck-err">${esc(cap.note || 'This PC can\'t make an extra display.')}</p>` : ''}
         ${cap.status === 'needs_setup' || cap.status === 'degraded' ? `<p class="hint">${esc(cap.note || '')}</p>` : ''}
         ${decodes ? '' : '<p class="deck-err">This deck can\'t decode video (no WebCodecs).</p>'}
+        <label class="mon-f"><span>Put it</span><select data-side ${cap.status === 'unsupported' ? 'disabled' : ''}>
+          ${[['left', 'Left of the main screen'], ['right', 'Right of the main screen'], ['above', 'Above the main screen'], ['below', 'Below the main screen']]
+            .map(([v, l]) => `<option value="${v}" ${store.get('displaySide', 'left') === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+        <p class="hint">The PC's other screens keep their places, rotation and scale.</p>
         <div class="row"><button class="btn" type="button" data-start ${decodes && cap.status !== 'needs_setup' && cap.status !== 'unsupported' ? '' : 'disabled'}>Start</button></div>
         <p class="hint">To stop, hold the button in the corner for a second, or hold Esc for 2 seconds.</p></div>`;
+      sec.querySelector('[data-side]').addEventListener('change', (e) => store.set('displaySide', e.target.value));
       sec.querySelector('[data-start]').addEventListener('click', () => startDeckDisplay().catch((e) => toast(e.message, true)));
       return () => {};
     },

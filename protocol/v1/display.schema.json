@@ -42,6 +42,16 @@
             "maxLength": 64
           },
           "description": "What the deck decodes in hardware, best first."
+        },
+        "side": {
+          "enum": [
+            "left",
+            "right",
+            "above",
+            "below"
+          ],
+          "default": "left",
+          "description": "Where the new monitor goes, next to the PC's main screen. The other screens keep their places, rotations and scales."
         }
       },
       "additionalProperties": false
