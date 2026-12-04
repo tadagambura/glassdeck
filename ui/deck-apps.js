@@ -2,7 +2,7 @@
    which are running; a tap starts one. */
 'use strict';
 
-deckPage({ id: 'apps', label: 'Apps', icon: DECK_ICONS.apps, cap: 'apps.launch', order: 50, render: deckRenderApps });
+deckPage({ id: 'myapps', label: 'My Apps', parent: 'apps', icon: DECK_ICONS.apps, cap: 'apps.launch', order: 50, render: deckRenderApps });
 
 // object URLs of fetched icons, per PC and app; kept while the deck runs
 const DECK_APP_ICONS = new Map();

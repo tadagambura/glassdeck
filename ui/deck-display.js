@@ -339,6 +339,7 @@ if (typeof deckPage === 'function') {
   deckPage({
     id: 'display',
     label: 'Extra display',
+    parent: 'displays',
     icon: SVG.monitor,
     cap: 'display.virtual',
     showUnsupported: true, // say why there's no Extra Display (KDE, Sway, X11...)

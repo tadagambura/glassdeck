@@ -2,7 +2,7 @@
    a way to end one (process.end asks first; system processes can't be ended). */
 'use strict';
 
-deckPage({ id: 'processes', label: 'Processes', icon: SVG.task, cap: 'process.list', order: 20, render: deckRenderProcesses });
+deckPage({ id: 'processes', label: 'Processes', parent: 'home', icon: SVG.task, cap: 'process.list', order: 20, render: deckRenderProcesses });
 
 function deckRenderProcesses(sec) {
   let sort = store.get('deckProcSort', 'cpu');

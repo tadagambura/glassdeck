@@ -3,7 +3,7 @@
    destructive ones (deckCall shows the question). */
 'use strict';
 
-deckPage({ id: 'power', label: 'Power', icon: SVG.power, cap: 'power.lock', order: 60, render: deckRenderPower });
+deckPage({ id: 'power', label: 'Power', parent: 'home', icon: SVG.power, cap: 'power.lock', order: 60, render: deckRenderPower });
 
 const PW_DELAYS = [[0, 'Now'], [60, '1 min'], [300, '5 min'], [900, '15 min'], [1800, '30 min'], [3600, '1 hour']];
 

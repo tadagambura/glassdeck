@@ -199,7 +199,7 @@ if (typeof deckPage === 'function') {
     ta.addEventListener('input', () => store.set(key, ta.value));
   } });
 
-  deckPage({ id: 'boards', label: 'Dashboards', icon: DECK_ICONS.apps, cap: null, order: 5, render: deckRenderBoards });
+  deckPage({ id: 'boards', label: 'Dashboards', parent: 'home', icon: DECK_ICONS.apps, cap: null, order: 5, render: deckRenderBoards });
 }
 
 /* ---- the page ------------------------------------------------------------ */

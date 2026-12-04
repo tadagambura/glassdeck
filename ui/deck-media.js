@@ -2,7 +2,7 @@
    progress and controls, and the other players to switch to. */
 'use strict';
 
-deckPage({ id: 'media', label: 'Media', icon: DECK_ICONS.music, cap: 'media.mpris', order: 40, render: deckRenderMedia });
+deckPage({ id: 'nowplaying', label: 'Now playing', parent: 'media', icon: DECK_ICONS.music, cap: 'media.mpris', order: 40, render: deckRenderMedia });
 
 function deckRenderMedia(sec) {
   let player = null;      // the active player, from the topic
