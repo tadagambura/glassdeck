@@ -34,9 +34,10 @@
   let caps = [
     'system.telemetry', 'system.sensors', 'system.gpu', 'process.list', 'audio.mixer', 'media.mpris',
     'soundboard', 'soundboard.upload', 'apps.launch', 'apps.icons', 'power.lock', 'power.suspend', 'power.reboot', 'power.shutdown',
-    'display.virtual', 'display.monitors', 'services', 'net.snapshot', 'net.connections', 'hub.history', 'hub.boards',
+    'display.virtual', 'display.monitors', 'apps.windows', 'services', 'net.snapshot', 'net.connections', 'hub.history', 'hub.boards',
   ].map((id) => ({ id, status: 'available', consent: 'none', operations: [], note: null }));
   const MOCK_METHODS = [
+    ['apps.windows', 'apps.windows', 'read'], ['apps.move_window', 'apps.windows', 'benign'],
     ['apps.icon_token', 'apps.launch', 'read'], ['apps.launch', 'apps.launch', 'benign'], ['apps.list', 'apps.launch', 'read'],
     ['media.next', 'media', 'benign'], ['media.play_pause', 'media', 'benign'], ['media.players', 'media', 'read'], ['media.prev', 'media', 'benign'],
     ['power.cancel', 'power.shutdown', 'benign'], ['power.lock', 'power.lock', 'benign'], ['power.reboot', 'power.shutdown', 'destructive'],
@@ -48,7 +49,7 @@
   const hello = () => ({
     protocol: { major: 1, minor: 0 },
     host: { id: PC.id, facts: { os: 'linux', os_version: 'Ubuntu 26.04 LTS', hostname: PC.name, desktop: { kind: 'gnome', version: '50.1', server: 'wayland' } }, macs: ['02:00:00:00:00:01'] },
-    device: { id: 'cd'.repeat(32), name: 'ELITEBOOK', scopes: ['apps.launch', 'audio', 'media', 'monitor.read', 'power.lock', 'display.configure'] },
+    device: { id: 'cd'.repeat(32), name: 'ELITEBOOK', scopes: ['apps.launch', 'audio', 'media', 'monitor.read', 'power.lock', 'display.configure', 'apps.windows'] },
     capabilities: caps,
     // what a current agent sends; &oldpc=1 leaves it out, like an older one
     ...(new URLSearchParams(location.search).get('oldpc') ? {} : { methods: MOCK_METHODS }),
@@ -70,10 +71,23 @@
     };
   };
 
+  const MOCK_WINS = [
+    { id: 11, title: 'glassdeck — Visual Studio Code', app_id: 'code.desktop', app_name: 'Visual Studio Code', connector: 'DP-1', x: 120, y: 90, width: 1600, height: 1100, minimized: false, maximized: false, focused: true },
+    { id: 12, title: 'Spotify Premium', app_id: 'spotify.desktop', app_name: 'Spotify', connector: 'HDMI-1', x: 2700, y: 300, width: 1200, height: 800, minimized: false, maximized: false, focused: false },
+  ];
   const methods = new Map([
     ['power.lock', () => ({})],
     ['display.start', (p) => ({ id: 'v1', stream: { path: '/v1/stream/mock-' + Date.now(), expires_s: 60 }, width: p.width, height: p.height, codec: 'avc1.42E01F' })],
     ['display.stop', () => ({})],
+    ['apps.windows', () => ({ windows: MOCK_WINS })],
+    ['apps.move_window', (p) => {
+      const w = MOCK_WINS.find((x) => x.id === p.id);
+      const mon = { 'DP-1': [0, 0, 2560, 1440], 'HDMI-1': [2560, 180, 1920, 1080] }[p.monitor];
+      if (!w || !mon) throw Object.assign(new Error('That window or screen isn\'t there any more.'), { code: -32011 });
+      w.connector = p.monitor;
+      w.x = mon[0] + Math.round(Math.max(0, p.fx) * (mon[2] - w.width)); w.y = mon[1] + Math.round(Math.max(0, p.fy) * (mon[3] - w.height));
+      return { ok: true };
+    }],
     ['display.monitors', () => {
       const m = (connector, name, w, h, builtin) => ({ connector, name, builtin, virtual: false,
         modes: [{ id: `${w}x${h}@60`, width: w, height: h, refresh: 60, preferred: true, current: true, scales: [1, 1.25, 1.5, 2] }] });

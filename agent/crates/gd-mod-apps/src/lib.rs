@@ -45,6 +45,16 @@ pub trait Placer: Send + Sync {
     /// Arms a one-shot rule: the next window of `app_id` goes to the monitor
     /// on `connector`. `Ok(false)`: there is no such monitor.
     async fn place_next(&self, app_id: &str, connector: &str) -> Result<bool, String>;
+    /// The owner's open windows, as the extension's JSON array.
+    async fn list_windows(&self) -> Result<Value, String> {
+        Err(PLACE_MISSING.into())
+    }
+    /// Moves a window to the monitor on `connector`, top-left at fraction
+    /// fx, fy of its work area (negative: GNOME picks). `Ok(false)`: the
+    /// window or monitor is gone.
+    async fn move_window(&self, _id: u32, _connector: &str, _fx: f64, _fy: f64) -> Result<bool, String> {
+        Err(PLACE_MISSING.into())
+    }
 }
 
 /// No placing (other desktops, tests).
@@ -115,7 +125,45 @@ impl Placer for ShellPlacer {
     async fn place_next(&self, _: &str, _: &str) -> Result<bool, String> {
         Err("Opening apps on a chosen screen isn't built for this PC yet.".into())
     }
+
+    #[cfg(unix)]
+    async fn list_windows(&self) -> Result<Value, String> {
+        let reply = self.call("ListWindows", &()).await?;
+        let text: String = reply.body().deserialize().map_err(|e| e.to_string())?;
+        serde_json::from_str(&text).map_err(|e| format!("The window extension sent a bad list: {e}"))
+    }
+
+    #[cfg(unix)]
+    async fn move_window(&self, id: u32, connector: &str, fx: f64, fy: f64) -> Result<bool, String> {
+        let reply = self.call("MoveWindow", &(id, connector, fx, fy)).await?;
+        reply.body().deserialize::<bool>().map_err(|e| e.to_string())
+    }
 }
+
+#[cfg(unix)]
+impl ShellPlacer {
+    async fn call<B>(&self, method: &str, body: &B) -> Result<zbus::Message, String>
+    where
+        B: zbus::export::serde::Serialize + zbus::zvariant::DynamicType,
+    {
+        if !self.ready().await {
+            return Err(PLACE_MISSING.into());
+        }
+        let bus = self.bus().await.ok_or(PLACE_MISSING)?;
+        bus.call_method(Some(Self::NAME), "/org/glassdeck/Windows", Some("org.glassdeck.Windows"), method, body)
+            .await
+            .map_err(|e| {
+                if e.to_string().contains("UnknownMethod") {
+                    WINDOWS_OLD.to_string()
+                } else {
+                    format!("The window extension didn't answer: {e}")
+                }
+            })
+    }
+}
+
+pub const WINDOWS_OLD: &str = "Seeing and moving open windows needs the newer GlassDeck windows extension: \
+     log out of the PC and back in once to load it.";
 
 static METHODS: &[MethodSpec] = &[
     MethodSpec {
@@ -138,6 +186,20 @@ static METHODS: &[MethodSpec] = &[
         risk: Risk::Read,
         params_schema: "urn:glassdeck:v1:apps:IconTokenParams",
         result_schema: "urn:glassdeck:v1:apps:IconTokenResult",
+    },
+    MethodSpec {
+        name: "windows",
+        scope: "apps.windows",
+        risk: Risk::Read,
+        params_schema: "urn:glassdeck:v1:apps:WindowsParams",
+        result_schema: "urn:glassdeck:v1:apps:WindowsResult",
+    },
+    MethodSpec {
+        name: "move_window",
+        scope: "apps.windows",
+        risk: Risk::Benign,
+        params_schema: "urn:glassdeck:v1:apps:MoveWindowParams",
+        result_schema: "urn:glassdeck:v1:apps:Ok",
     },
 ];
 
@@ -311,12 +373,18 @@ impl Module for AppsModule {
         } else {
             Capability::available("apps.launch", 1, &["list", "launch"])
         };
-        let place = if self.placer.ready().await {
+        let ready = self.placer.ready().await;
+        let place = if ready {
             Capability::available("apps.place", 1, &["launch"])
         } else {
             Capability::available("apps.place", 1, &[]).with_status(CapStatus::Unsupported, PLACE_MISSING)
         };
-        vec![launch, Capability::available("apps.icons", 1, &["icon_token"]), place]
+        let windows = if ready {
+            Capability::available("apps.windows", 1, &["windows", "move_window"])
+        } else {
+            Capability::available("apps.windows", 1, &[]).with_status(CapStatus::Unsupported, PLACE_MISSING)
+        };
+        vec![launch, Capability::available("apps.icons", 1, &["icon_token"]), place, windows]
     }
 
     fn methods(&self) -> &'static [MethodSpec] {
@@ -347,6 +415,27 @@ impl Module for AppsModule {
                     .await
                     .map_err(|e| RpcError::backend(format!("{} didn't start: {e}", entry.name)))?;
                 Ok(json!({ "ok": true }))
+            }
+            "windows" => {
+                let list = self.placer.list_windows().await.map_err(|e| RpcError::unsupported("apps.windows", e))?;
+                Ok(json!({ "windows": list }))
+            }
+            "move_window" => {
+                let id = params
+                    .get("id")
+                    .and_then(Value::as_u64)
+                    .and_then(|v| u32::try_from(v).ok())
+                    .ok_or_else(|| RpcError::invalid_params("/id", "Which window?"))?;
+                let monitor = params
+                    .get("monitor")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| RpcError::invalid_params("/monitor", "Which screen?"))?;
+                let f = |k: &str| params.get(k).and_then(Value::as_f64).unwrap_or(-1.0).clamp(-1.0, 1.0);
+                match self.placer.move_window(id, monitor, f("fx"), f("fy")).await {
+                    Ok(true) => Ok(json!({ "ok": true })),
+                    Ok(false) => Err(RpcError::not_found("That window or screen isn't there any more.")),
+                    Err(e) => Err(RpcError::unsupported("apps.windows", e)),
+                }
             }
             "icon_token" => {
                 let id = Self::id_of(&params)?;
