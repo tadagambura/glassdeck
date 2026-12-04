@@ -138,8 +138,14 @@ async fn run(paths: Paths) -> Result<(), String> {
     let devices = Arc::new(DeviceStore::open(paths.devices()).map_err(|e| e.to_string())?);
     let pairing = Arc::new(Pairing::new());
 
-    let mut host = Host::connect(facts::detect(&cfg.name, None).await, Value::Null).await;
-    host.facts = facts::detect(&cfg.name, host.session_bus.as_ref()).await;
+    #[cfg(unix)]
+    let host = {
+        let mut host = Host::connect(facts::detect(&cfg.name, None).await, Value::Null).await;
+        host.facts = facts::detect(&cfg.name, host.session_bus.as_ref()).await;
+        host
+    };
+    #[cfg(not(unix))]
+    let host = Host::without_buses(facts::detect(&cfg.name, None).await, Value::Null);
     let name = host.facts.hostname.clone();
 
     let blobs = Arc::new(gd_core::blob::MemoryBlobs::new());
@@ -160,7 +166,10 @@ async fn run(paths: Paths) -> Result<(), String> {
         }
     }
 
+    #[cfg(unix)]
     let system_bus = host.system_bus.clone();
+    #[cfg(not(unix))]
+    let system_bus: Option<zbus::Connection> = None; // DNS-SD goes through Avahi on Linux only
     let server = Server::new(
         identity,
         Arc::new(host),
