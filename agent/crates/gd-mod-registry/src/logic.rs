@@ -122,7 +122,9 @@ pub fn dhcp_plan(
     let (ps, pe) = match pool {
         Some((a, b)) => (v4(a).ok_or("The pool start isn't valid.")?, v4(b).ok_or("The pool end isn't valid.")?),
         None => {
-            return Err("The router's DHCP pool isn't known. Enter its start and end (on the router's LAN page).".into());
+            return Err(
+                "The router's DHCP pool isn't known. Enter its start and end (on the router's LAN page).".into()
+            );
         }
     };
     if ps > pe || ps & mask != base || pe & mask != base {
