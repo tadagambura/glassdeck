@@ -19,13 +19,132 @@ pub fn schema_id(name: &str) -> String {
     format!("urn:glassdeck:v1:net:{name}")
 }
 
-static METHODS: &[MethodSpec] = &[MethodSpec {
-    name: "snapshot",
-    scope: "monitor.read",
-    risk: Risk::Read,
-    params_schema: "urn:glassdeck:v1:net:SnapshotParams",
-    result_schema: "urn:glassdeck:v1:net:SnapshotResult",
-}];
+static METHODS: &[MethodSpec] = &[
+    MethodSpec {
+        name: "snapshot",
+        scope: "monitor.read",
+        risk: Risk::Read,
+        params_schema: "urn:glassdeck:v1:net:SnapshotParams",
+        result_schema: "urn:glassdeck:v1:net:SnapshotResult",
+    },
+    MethodSpec {
+        name: "connections",
+        scope: "monitor.read",
+        risk: Risk::Read,
+        params_schema: "urn:glassdeck:v1:net:ConnectionsParams",
+        result_schema: "urn:glassdeck:v1:net:ConnectionsResult",
+    },
+];
+
+/// The kernel's socket tables, and which process owns each socket inode.
+/// The real one reads /proc; tests give fixed text.
+pub trait Sockets: Send + Sync {
+    /// The text of /proc/net/<table>, for tcp, tcp6, udp and udp6.
+    fn table(&self, table: &'static str) -> Result<String, String>;
+    /// inode → (pid, process name), for the processes this user can see into.
+    fn owners(&self) -> std::collections::HashMap<u64, (u32, String)>;
+}
+
+/// /proc on Linux.
+pub struct Proc;
+
+impl Sockets for Proc {
+    fn table(&self, table: &'static str) -> Result<String, String> {
+        std::fs::read_to_string(format!("/proc/net/{table}")).map_err(|e| e.to_string())
+    }
+
+    fn owners(&self) -> std::collections::HashMap<u64, (u32, String)> {
+        let mut out = std::collections::HashMap::new();
+        let Ok(dir) = std::fs::read_dir("/proc") else { return out };
+        for e in dir.flatten() {
+            let Some(pid) = e.file_name().to_str().and_then(|s| s.parse::<u32>().ok()) else { continue };
+            // fds of other users' processes aren't readable: those sockets stay unowned
+            let Ok(fds) = std::fs::read_dir(e.path().join("fd")) else { continue };
+            let name = std::fs::read_to_string(e.path().join("comm")).unwrap_or_default().trim().to_string();
+            for fd in fds.flatten() {
+                if let Ok(link) = std::fs::read_link(fd.path())
+                    && let Some(inode) = link
+                        .to_str()
+                        .and_then(|l| l.strip_prefix("socket:["))
+                        .and_then(|l| l.strip_suffix(']'))
+                        .and_then(|n| n.parse().ok())
+                {
+                    out.entry(inode).or_insert_with(|| (pid, name.clone()));
+                }
+            }
+        }
+        out
+    }
+}
+
+const TCP_STATES: [&str; 12] = [
+    "",
+    "established",
+    "syn_sent",
+    "syn_recv",
+    "fin_wait1",
+    "fin_wait2",
+    "time_wait",
+    "close",
+    "close_wait",
+    "last_ack",
+    "listen",
+    "closing",
+];
+
+/// "0100007F:1F90" (or the 32-hex-digit IPv6 form) → ("127.0.0.1", 8080).
+/// /proc prints each 32-bit word in host (little-endian) order.
+pub fn proc_addr(s: &str) -> Option<(String, u16)> {
+    let (h, p) = s.split_once(':')?;
+    let port = u16::from_str_radix(p, 16).ok()?;
+    let words: Vec<u32> =
+        (0..h.len() / 8).map(|i| u32::from_str_radix(&h[i * 8..i * 8 + 8], 16)).collect::<Result<_, _>>().ok()?;
+    let ip = match words.len() {
+        1 => std::net::IpAddr::V4(std::net::Ipv4Addr::from(words[0].swap_bytes())),
+        4 => {
+            let mut b = [0u8; 16];
+            for (i, w) in words.iter().enumerate() {
+                b[i * 4..i * 4 + 4].copy_from_slice(&w.to_le_bytes());
+            }
+            let v6 = std::net::Ipv6Addr::from(b);
+            match v6.to_ipv4_mapped() {
+                Some(v4) => std::net::IpAddr::V4(v4),
+                None => std::net::IpAddr::V6(v6),
+            }
+        }
+        _ => return None,
+    };
+    Some((ip.to_string(), port))
+}
+
+/// One /proc/net table → connections. UDP has no states, so a bound socket
+/// with no peer is "listen" and one with a peer "established".
+pub fn parse_table(proto: &str, text: &str, owners: &std::collections::HashMap<u64, (u32, String)>) -> Vec<Value> {
+    text.lines()
+        .skip(1)
+        .filter_map(|l| {
+            let f: Vec<&str> = l.split_whitespace().collect();
+            let (local, lport) = proc_addr(f.get(1)?)?;
+            let (remote, rport) = proc_addr(f.get(2)?)?;
+            let st = usize::from_str_radix(f.get(3)?, 16).ok()?;
+            let inode: u64 = f.get(9)?.parse().ok()?;
+            let state = if proto.starts_with("udp") {
+                if rport == 0 { "listen" } else { "established" }
+            } else {
+                TCP_STATES.get(st).copied().unwrap_or("unknown")
+            };
+            let own = owners.get(&inode);
+            Some(json!({
+                "proto": if proto.starts_with("tcp") { "tcp" } else { "udp" },
+                "local": local, "local_port": lport,
+                "remote": if rport == 0 { Value::Null } else { json!(remote) },
+                "remote_port": if rport == 0 { Value::Null } else { json!(rport) },
+                "state": state,
+                "pid": own.map(|o| o.0), "process": own.map(|o| o.1.clone()),
+            }))
+        })
+        .collect()
+}
 
 /// Runs one of the fixed commands below and returns its stdout. Tests use fixtures.
 #[async_trait]
@@ -104,11 +223,12 @@ impl Source for Commands {
 }
 
 pub fn module() -> Arc<dyn Module> {
-    Arc::new(NetModule::new(Arc::new(Commands)))
+    Arc::new(NetModule::new(Arc::new(Commands)).with_sockets(Arc::new(Proc)))
 }
 
 pub struct NetModule {
     src: Arc<dyn Source>,
+    socks: Arc<dyn Sockets>,
 }
 
 fn kind(name: &str, link_type: &str) -> &'static str {
@@ -282,8 +402,61 @@ pub fn docker(networks: &str, containers: &str) -> Result<Value, String> {
 }
 
 impl NetModule {
+    /// With no socket source (until with_sockets), connections is unsupported.
     pub fn new(src: Arc<dyn Source>) -> Self {
-        Self { src }
+        struct None_;
+        impl Sockets for None_ {
+            fn table(&self, _: &'static str) -> Result<String, String> {
+                Err("no socket tables on this system".into())
+            }
+            fn owners(&self) -> std::collections::HashMap<u64, (u32, String)> {
+                Default::default()
+            }
+        }
+        Self { src, socks: Arc::new(None_) }
+    }
+
+    pub fn with_sockets(mut self, socks: Arc<dyn Sockets>) -> Self {
+        self.socks = socks;
+        self
+    }
+
+    /// Every socket this host has, matched to its process where the agent's
+    /// user can see it. Listening sockets come first, then by remote address.
+    pub async fn connections(&self, params: &Value) -> Result<Value, RpcError> {
+        let socks = self.socks.clone();
+        let listening = params.get("listening").and_then(Value::as_bool).unwrap_or(true);
+        let rows = tokio::task::spawn_blocking(move || {
+            let owners = socks.owners();
+            let mut rows = Vec::new();
+            let mut read = 0;
+            for t in ["tcp", "tcp6", "udp", "udp6"] {
+                if let Ok(text) = socks.table(t) {
+                    read += 1;
+                    rows.extend(parse_table(t, &text, &owners));
+                }
+            }
+            (read, rows)
+        })
+        .await
+        .map_err(|e| RpcError::backend(e.to_string()))?;
+        let (read, mut rows) = rows;
+        if read == 0 {
+            return Err(RpcError::unsupported("net.connections", "This PC has no socket tables to read (/proc/net)."));
+        }
+        rows.retain(|r| listening || r["state"] != "listen");
+        rows.retain(|r| r["state"] != "close");
+        rows.sort_by(|a, b| {
+            (a["state"] != "listen", a["remote"].as_str().unwrap_or(""), a["local_port"].as_u64()).cmp(&(
+                b["state"] != "listen",
+                b["remote"].as_str().unwrap_or(""),
+                b["local_port"].as_u64(),
+            ))
+        });
+        let total = rows.len();
+        let unowned = rows.iter().filter(|r| r["pid"].is_null()).count();
+        rows.truncate(1000);
+        Ok(json!({ "connections": rows, "total": total, "unowned": unowned }))
     }
 
     pub async fn snapshot(&self) -> Result<Value, RpcError> {
@@ -342,14 +515,22 @@ impl Module for NetModule {
 
     async fn probe(&self, _host: &Host) -> Vec<Capability> {
         let c = Capability::available("net.snapshot", 1, &["snapshot"]);
-        vec![match self.src.run(IP_ADDR).await {
-            Err(e) => Capability::available("net.snapshot", 1, &[])
-                .with_status(CapStatus::Unsupported, format!("Can't list interfaces: {e}")),
-            Ok(_) => match self.src.run(TS_STATUS).await {
-                Ok(_) => c,
-                Err(e) => c.with_status(CapStatus::Degraded, format!("No Tailscale view: {e}")),
+        let conns = match self.socks.table("tcp") {
+            Ok(_) => Capability::available("net.connections", 1, &["connections"]),
+            Err(e) => Capability::available("net.connections", 1, &[])
+                .with_status(CapStatus::Unsupported, format!("No socket tables: {e}")),
+        };
+        vec![
+            conns,
+            match self.src.run(IP_ADDR).await {
+                Err(e) => Capability::available("net.snapshot", 1, &[])
+                    .with_status(CapStatus::Unsupported, format!("Can't list interfaces: {e}")),
+                Ok(_) => match self.src.run(TS_STATUS).await {
+                    Ok(_) => c,
+                    Err(e) => c.with_status(CapStatus::Degraded, format!("No Tailscale view: {e}")),
+                },
             },
-        }]
+        ]
     }
 
     fn methods(&self) -> &'static [MethodSpec] {
@@ -359,6 +540,7 @@ impl Module for NetModule {
     async fn call(&self, _ctx: &CallCtx, method: &str, _params: Value) -> Result<Value, RpcError> {
         match method {
             "snapshot" => self.snapshot().await,
+            "connections" => self.connections(&_params).await,
             _ => Err(RpcError::method_not_found()),
         }
     }

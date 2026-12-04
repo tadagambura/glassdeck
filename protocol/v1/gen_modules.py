@@ -315,6 +315,12 @@ net = module("net", "net: this host's interfaces, routes, LAN neighbours and Tai
         "notes": arr(STR, description="Plain reasons for anything missing, e.g. Tailscale isn't running."),
         "taken_at": TIME,
     }),
+    "ConnectionsParams": obj({"listening": {"type": "boolean", "default": True}}, required=[]),
+    "Connection": obj({
+        "proto": {"enum": ["tcp", "udp"]}, "local": IP, "local_port": U64, "remote": nul(IP), "remote_port": nul(U64), "state": STR,
+        "pid": nul(U64), "process": nul(STR),
+    }, desc="pid and process are null for sockets of processes this agent's user can't see into."),
+    "ConnectionsResult": obj({"connections": arr(ref("Connection"), maxItems=1000), "total": U64, "unowned": U64}),
 })
 
 ALL = {"system": system, "process": process, "audio": audio, "soundboard": soundboard, "media": media, "apps": apps, "power": power, "services": services, "hub": hub, "net": net}
