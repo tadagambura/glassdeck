@@ -134,6 +134,7 @@
       { name: PC.name, id: PC.id, addrs: [PC.addr], paired: hosts.some((h) => h.id === PC.id) },
       { name: 'office-pc', id: 'ef'.repeat(32), addrs: ['192.168.1.77:8788'], paired: false },
     ]), 800)),
+    gd_local_net: () => [{ name: 'Wi-Fi', network: 'Mock cafe', ip: '10.1.2.3', gateway: '10.1.2.1' }],
     gd_wake: () => { setTimeout(() => { awake = true; }, 8000); return null; },
     gd_get_blob: ({ path }) => {
       online();
