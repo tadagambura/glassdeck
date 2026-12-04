@@ -154,7 +154,7 @@ process = module("process", "process: list and end processes (list: monitor.read
 # ------------------------------------------------------------------- audio
 NODE = {"type": "integer", "minimum": 0, "description": "PipeWire node id, as listed by mixer."}
 VOL = {"type": "number", "minimum": 0, "maximum": 150, "description": "Percent; above 100 amplifies."}
-audio = module("audio", "audio: PipeWire mixer (scope audio, Benign)", {
+audio = module("audio", "audio: PipeWire mixer (scope audio; set_default and move_stream Consequential, the rest Benign or Read)", {
     "Device": obj({
         "id": NODE, "name": NAME, "node_name": STR, "kind": {"enum": ["output", "input"]},
         "default": BOOL, "volume_pct": VOL, "muted": BOOL,
@@ -164,8 +164,15 @@ audio = module("audio", "audio: PipeWire mixer (scope audio, Benign)", {
         "binary": nul(STR), "icon_name": nul(STR), "kind": {"enum": ["playback", "record"]},
         "streams": U64, "volume_pct": VOL, "muted": BOOL, "active": BOOL,
     }, desc="All of one app's streams of one kind, merged."),
+    "Stream": obj({
+        "id": NODE, "app": NAME, "binary": nul(STR), "icon_name": nul(STR), "kind": {"enum": ["playback", "record"]},
+        "volume_pct": VOL, "muted": BOOL, "active": BOOL,
+        "device": {**nul(NODE), "description": "The output (playback) or input (record) it's linked to now, if it's a listed device."},
+    }, desc="One stream; stream_set and move_stream target it by id."),
     "MixerParams": EMPTY,
-    "MixerResult": obj({"outputs": arr(ref("Device")), "inputs": arr(ref("Device")), "apps": arr(ref("AppStream"))}),
+    "MixerResult": obj({"outputs": arr(ref("Device")), "inputs": arr(ref("Device")), "apps": arr(ref("AppStream")), "streams": arr(ref("Stream"))}),
+    "StreamSetParams": obj({"id": NODE, "volume_pct": VOL, "muted": BOOL}, required=["id"]),
+    "MoveStreamParams": obj({"id": NODE, "device": NODE}),
     "SetVolumeParams": obj({"id": NODE, "volume_pct": VOL}),
     "SetMuteParams": obj({"id": NODE, "muted": BOOL}),
     "SetDefaultParams": obj({"id": NODE}),

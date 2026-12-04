@@ -5,8 +5,13 @@
 //! them: the cube root of PipeWire's linear channel volume.
 //!
 //! - `audio.mixer` and topic `audio.mixer`: outputs, inputs and apps.
-//! - `audio.set_volume` / `set_mute` / `set_default` on an output or input
-//!   the mixer listed, and `audio.app_volume` on every stream of one app.
+//! - `audio.set_volume` / `set_mute` on an output or input the mixer listed,
+//!   and `audio.app_volume` on every stream of one app (Benign).
+//! - `audio.stream_set`: volume and mute of one stream (Benign).
+//! - `audio.set_default`: the output or input new sound uses (Consequential).
+//! - `audio.move_stream`: one stream to another output (or input, for a
+//!   recording), through the `target.object` metadata WirePlumber follows
+//!   (`pw-metadata`; Consequential).
 //!
 //! Schemas: `protocol/v1/audio.schema.json`.
 
@@ -40,8 +45,10 @@ static METHODS: &[MethodSpec] = &[
     spec("mixer", Risk::Read, "urn:glassdeck:v1:audio:MixerParams", "urn:glassdeck:v1:audio:MixerResult"),
     spec("set_volume", Risk::Benign, "urn:glassdeck:v1:audio:SetVolumeParams", "urn:glassdeck:v1:audio:Ok"),
     spec("set_mute", Risk::Benign, "urn:glassdeck:v1:audio:SetMuteParams", "urn:glassdeck:v1:audio:Ok"),
-    spec("set_default", Risk::Benign, "urn:glassdeck:v1:audio:SetDefaultParams", "urn:glassdeck:v1:audio:Ok"),
+    spec("set_default", Risk::Consequential, "urn:glassdeck:v1:audio:SetDefaultParams", "urn:glassdeck:v1:audio:Ok"),
     spec("app_volume", Risk::Benign, "urn:glassdeck:v1:audio:AppVolumeParams", "urn:glassdeck:v1:audio:Ok"),
+    spec("stream_set", Risk::Benign, "urn:glassdeck:v1:audio:StreamSetParams", "urn:glassdeck:v1:audio:Ok"),
+    spec("move_stream", Risk::Consequential, "urn:glassdeck:v1:audio:MoveStreamParams", "urn:glassdeck:v1:audio:Ok"),
 ];
 
 static TOPICS: &[TopicSpec] =
@@ -55,6 +62,8 @@ pub trait Backend: Send + Sync {
     async fn dump(&self) -> Result<String, String>;
     /// Runs `wpctl` with these arguments.
     async fn wpctl(&self, args: &[String]) -> Result<(), String>;
+    /// Runs `pw-metadata` with these arguments.
+    async fn metadata(&self, args: &[String]) -> Result<(), String>;
 }
 
 /// pw-dump and wpctl from PATH.
@@ -82,6 +91,9 @@ impl Backend for Commands {
     }
     async fn wpctl(&self, args: &[String]) -> Result<(), String> {
         run("wpctl", args).await.map(|_| ())
+    }
+    async fn metadata(&self, args: &[String]) -> Result<(), String> {
+        run("pw-metadata", args).await.map(|_| ())
     }
 }
 
@@ -150,6 +162,59 @@ impl AudioModule {
                 self.wpctl(vec!["set-default".into(), id.to_string()]).await?;
                 Ok(ok)
             }
+            "stream_set" => {
+                let id = p
+                    .get("id")
+                    .and_then(Value::as_u64)
+                    .and_then(|i| u32::try_from(i).ok())
+                    .ok_or_else(|| RpcError::invalid_params("/id", "id is required."))?;
+                let vol = p.get("volume_pct").and_then(Value::as_f64);
+                let muted = p.get("muted").and_then(Value::as_bool);
+                if vol.is_none() && muted.is_none() {
+                    return Err(RpcError::invalid_params("/", "Give volume_pct, muted or both."));
+                }
+                let m = Self::graph(self.backend.as_ref()).await?;
+                if !m.streams.iter().any(|s| s.id == id) {
+                    return Err(RpcError::not_found("That stream has ended. Refresh the mixer."));
+                }
+                if let Some(v) = vol {
+                    self.wpctl(vec!["set-volume".into(), "--limit".into(), "1.5".into(), id.to_string(), vol_arg(v)])
+                        .await?;
+                }
+                if let Some(mu) = muted {
+                    self.wpctl(vec!["set-mute".into(), id.to_string(), if mu { "1" } else { "0" }.into()]).await?;
+                }
+                Ok(ok)
+            }
+            "move_stream" => {
+                let num = |k: &str| {
+                    p.get(k)
+                        .and_then(Value::as_u64)
+                        .and_then(|i| u32::try_from(i).ok())
+                        .ok_or_else(|| RpcError::invalid_params(format!("/{k}"), format!("{k} is required.")))
+                };
+                let (id, dev) = (num("id")?, num("device")?);
+                let m = Self::graph(self.backend.as_ref()).await?;
+                let st = m
+                    .streams
+                    .iter()
+                    .find(|s| s.id == id)
+                    .ok_or_else(|| RpcError::not_found("That stream has ended. Refresh the mixer."))?;
+                // a playback stream goes to an output, a recording takes an input
+                let pool = if st.record { &m.inputs } else { &m.outputs };
+                let target = pool.iter().find(|d| d.id == dev).ok_or_else(|| {
+                    RpcError::not_found(if st.record {
+                        "That input is gone, or isn't an input. Refresh the mixer."
+                    } else {
+                        "That output is gone, or isn't an output. Refresh the mixer."
+                    })
+                })?;
+                self.backend
+                    .metadata(&[id.to_string(), "target.object".into(), target.node_name.clone()])
+                    .await
+                    .map_err(|e| RpcError::backend(format!("PipeWire refused: {e}")))?;
+                Ok(ok)
+            }
             "app_volume" => {
                 let app = p
                     .get("app")
@@ -196,7 +261,7 @@ impl Module for AudioModule {
     }
 
     async fn probe(&self, _host: &Host) -> Vec<Capability> {
-        let ops = &["mixer", "set_volume", "set_mute", "set_default", "app_volume"];
+        let ops = &["mixer", "set_volume", "set_mute", "set_default", "app_volume", "stream_set", "move_stream"];
         vec![match Self::graph(self.backend.as_ref()).await {
             Ok(m) if m.outputs.is_empty() && m.inputs.is_empty() => Capability::available("audio.mixer", 1, ops)
                 .with_status(CapStatus::Degraded, "PipeWire is running but shows no sound devices."),
