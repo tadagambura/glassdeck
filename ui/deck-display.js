@@ -25,7 +25,8 @@ class DeckDisplay {
     this.cursorAt = null;
     this.state = 'waiting';
     this.closed = false;
-    this.statsTimer = setInterval(() => this.send({ t: 'stats', decoded: this.stats.decoded, dropped: this.stats.dropped, rtt_ms: null }), 2000);
+    this.arrivals = []; // when frames arrived (ms), for jitter
+    this.statsTimer = setInterval(() => this.send(this.report()), 2000);
   }
 
   setState(s, why = '') {
@@ -33,6 +34,27 @@ class DeckDisplay {
     this.state = s;
     this.onState(s, why);
   }
+
+  /** The 2-second stats the PC adapts its bitrate to. */
+  report(now = DeckDisplay.now()) {
+    this.arrivals = this.arrivals.filter((t) => now - t <= 2000);
+    return {
+      t: 'stats', decoded: this.stats.decoded, dropped: this.stats.dropped, rtt_ms: null,
+      backlog: this.decoder ? this.decoder.decodeQueueSize || 0 : 0,
+      jitter_ms: DeckDisplay.jitter(this.arrivals),
+    };
+  }
+
+  /** How unevenly frames arrived: the mean distance of each gap from the
+      average gap, in ms (0 with fewer than 3 frames). */
+  static jitter(times) {
+    if (times.length < 3) return 0;
+    const gaps = times.slice(1).map((t, i) => t - times[i]);
+    const mean = gaps.reduce((a, g) => a + g, 0) / gaps.length;
+    return +(gaps.reduce((a, g) => a + Math.abs(g - mean), 0) / gaps.length).toFixed(1);
+  }
+
+  static now() { return typeof performance !== 'undefined' ? performance.now() : Date.now(); }
 
   /** One binary message from the PC. */
   feed(buf) {
@@ -85,6 +107,8 @@ class DeckDisplay {
   }
 
   frame(isKey, body) {
+    this.arrivals.push(DeckDisplay.now());
+    if (this.arrivals.length > 400) this.arrivals.splice(0, 200);
     if (!this.decoder || this.decoder.state !== 'configured') {
       this.stats.dropped++;
       if (isKey) { this.needKey = true; this.missedKey = true; } // still choosing a decoder: ask again once it's ready
@@ -450,10 +474,27 @@ function deckDisplayInput(el, d, { onHoldEsc, trackpad = () => null } = {}) {
 
 // ----------------------------------------------------------------- page
 /** This screen's size in physical pixels, which is what the PC's monitor gets. */
-function deckDisplaySize() {
+function deckDisplaySize(k = 1) {
   const dpr = window.devicePixelRatio || 1;
   const even = (n) => Math.max(2, Math.round(n / 2) * 2); // H.264 wants even sizes
-  return { width: Math.min(3840, even(screen.width * dpr)), height: Math.min(2160, even(screen.height * dpr)), scale: +dpr.toFixed(2) };
+  return { width: Math.min(3840, even(screen.width * dpr * k)), height: Math.min(2160, even(screen.height * dpr * k)), scale: +(dpr * k).toFixed(2) };
+}
+
+/* Quality presets. Resolution scales this screen's own size (so the picture
+   always fills it); the smoothness presets cap frame rate and bitrate, and
+   the PC adapts the bitrate below that cap from the deck's stats. */
+const DISPLAY_RES = [[1, 'Full sharpness'], [0.75, 'Three quarters'], [0.5, 'Half (lightest)']];
+const DISPLAY_QUALITY = {
+  auto: { label: 'Adapts to the Wi-Fi (best)', max_fps: 60 },
+  sharp: { label: 'Sharp text, 60 fps', max_fps: 60, max_kbps: 20000 },
+  steady: { label: 'Weak Wi-Fi: 30 fps, lighter', max_fps: 30, max_kbps: 5000 },
+};
+function deckDisplayParams() {
+  const res = DISPLAY_RES.find(([k]) => k === store.get('displayRes', 1)) ? store.get('displayRes', 1) : 1;
+  const q = DISPLAY_QUALITY[store.get('displayQuality', 'auto')] || DISPLAY_QUALITY.auto;
+  const p = Object.assign(deckDisplaySize(res), { max_fps: q.max_fps });
+  if (q.max_kbps) p.max_kbps = q.max_kbps;
+  return p;
 }
 
 let deckDisplayOn = null;
@@ -462,7 +503,7 @@ let deckDisplayOn = null;
 async function startDeckDisplay() {
   if (deckDisplayOn || !DECK.host) return;
   const host = DECK.host;
-  const size = deckDisplaySize();
+  const size = deckDisplayParams();
   const side = store.get('displaySide', 'left');
   const r = await deckCall('display.start', Object.assign({ side }, size), { title: 'Use this screen as a monitor?', text: `${host.name} gets an extra ${size.width}×${size.height} monitor on this screen.`, ok: 'Start' });
   if (!r) return;
@@ -561,6 +602,10 @@ if (typeof deckPage === 'function') {
         ${cap.status === 'unsupported' ? `<p class="deck-err">${esc(cap.note || 'This PC can\'t make an extra display.')}</p>` : ''}
         ${cap.status === 'needs_setup' || cap.status === 'degraded' ? `<p class="hint">${esc(cap.note || '')}</p>` : ''}
         ${decodes ? '' : '<p class="deck-err">This deck can\'t decode video (no WebCodecs).</p>'}
+        <label class="mon-f"><span>Sharpness</span><select data-res ${cap.status === 'unsupported' ? 'disabled' : ''}>
+          ${DISPLAY_RES.map(([k, l]) => { const z = deckDisplaySize(k); return `<option value="${k}" ${store.get('displayRes', 1) === k ? 'selected' : ''}>${l} (${z.width}×${z.height})</option>`; }).join('')}</select></label>
+        <label class="mon-f"><span>Smoothness</span><select data-quality ${cap.status === 'unsupported' ? 'disabled' : ''}>
+          ${Object.entries(DISPLAY_QUALITY).map(([k, q]) => `<option value="${k}" ${store.get('displayQuality', 'auto') === k ? 'selected' : ''}>${q.label}</option>`).join('')}</select></label>
         <label class="mon-f"><span>Put it</span><select data-side ${cap.status === 'unsupported' ? 'disabled' : ''}>
           ${[['left', 'Left of the main screen'], ['right', 'Right of the main screen'], ['above', 'Above the main screen'], ['below', 'Below the main screen']]
             .map(([v, l]) => `<option value="${v}" ${store.get('displaySide', 'left') === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
@@ -568,6 +613,8 @@ if (typeof deckPage === 'function') {
         <div class="row"><button class="btn" type="button" data-start ${decodes && cap.status !== 'needs_setup' && cap.status !== 'unsupported' ? '' : 'disabled'}>Start</button></div>
         <p class="hint">To stop, hold the button in the corner for a second, or hold Esc for 2 seconds.</p></div>`;
       sec.querySelector('[data-side]').addEventListener('change', (e) => store.set('displaySide', e.target.value));
+      sec.querySelector('[data-res]').addEventListener('change', (e) => store.set('displayRes', +e.target.value));
+      sec.querySelector('[data-quality]').addEventListener('change', (e) => store.set('displayQuality', e.target.value));
       sec.querySelector('[data-start]').addEventListener('click', () => startDeckDisplay().catch((e) => toast(e.message, true)));
       return () => {};
     },

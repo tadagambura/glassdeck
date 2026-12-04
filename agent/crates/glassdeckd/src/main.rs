@@ -8,6 +8,7 @@ mod control;
 mod facts;
 mod paths;
 mod recorder;
+mod uplink;
 
 use std::io::Write as _;
 use std::process::ExitCode;
@@ -47,6 +48,19 @@ enum Cmd {
     },
     /// Show whether the agent is running and who is connected.
     Status,
+    /// This agent's link to the registry controller (docs/REGISTRY.md).
+    Controller {
+        #[command(subcommand)]
+        cmd: CtlCmd,
+    },
+}
+
+#[derive(Subcommand)]
+enum CtlCmd {
+    /// Pair this agent with the controller ("ip:port"), once. Run `glassdeck pair` on the controller first.
+    Pair { addr: String },
+    /// Forget the controller: no more check-ins.
+    Forget,
 }
 
 #[derive(Subcommand)]
@@ -77,6 +91,17 @@ fn main() -> ExitCode {
             Cmd::Pair { minutes } => pair(&paths, minutes).await,
             Cmd::Devices { cmd } => devices(&paths, cmd.unwrap_or(DevCmd::List)).await,
             Cmd::Status => status(&paths).await,
+            Cmd::Controller { cmd: CtlCmd::Pair { addr } } => {
+                uplink::pair(&paths.state, &paths.host_key(), &addr, &facts::hostname()).await
+            }
+            Cmd::Controller { cmd: CtlCmd::Forget } => match std::fs::remove_file(uplink::file(&paths.state)) {
+                Ok(()) => {
+                    println!("Forgot the controller. Restart the agent to stop checking in.");
+                    Ok(())
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                Err(e) => Err(e.to_string()),
+            },
         }
     });
     match r {
@@ -114,24 +139,56 @@ fn schema_store() -> Result<SchemaStore, String> {
     Ok(s)
 }
 
+/// The plain modules, by id. Each is built only if enabled (`builtins`).
+type Ctor = fn() -> Arc<dyn Module>;
+const BUILTINS: &[(&str, Ctor)] = &[
+    ("system", gd_mod_system::module),
+    ("process", gd_mod_process::module),
+    ("power", gd_mod_power::module),
+    ("services", gd_mod_services::module),
+    ("net", gd_mod_net::module),
+    ("media", gd_mod_media::module),
+    ("audio", gd_mod_audio::module),
+    ("apps", gd_mod_apps::module),
+    ("soundboard", gd_mod_soundboard::module),
+    ("display", gd_mod_display::module),
+];
+/// Modules that read `enabled` themselves (default off) and stay listed as unsupported.
+const SELF_SWITCHED: &[&str] = &["hub", "registry"];
+
+/// Which plain modules to build: all, except those with
+/// `modules.<id>.enabled = false` in config.json. A disabled module is never
+/// constructed or probed, and is absent from hello. Unknown ids are warned about.
+fn enabled_builtins(cfg: &serde_json::Map<String, Value>) -> (Vec<&'static str>, Vec<String>) {
+    let unknown = cfg
+        .keys()
+        .filter(|k| !BUILTINS.iter().any(|(id, _)| id == k) && !SELF_SWITCHED.contains(&k.as_str()))
+        .cloned()
+        .collect();
+    let on = BUILTINS
+        .iter()
+        .map(|(id, _)| *id)
+        .filter(|id| cfg.get(*id).and_then(|c| c.get("enabled")).and_then(Value::as_bool) != Some(false))
+        .collect();
+    (on, unknown)
+}
+
 /// The modules this build serves. Others join as their implementations land.
-fn modules(hub: Arc<gd_mod_hub::HubModule>, registry: Arc<dyn Module>) -> Vec<Arc<dyn Module>> {
-    vec![
-        gd_mod_system::module(),
-        gd_mod_process::module(),
-        gd_mod_power::module(),
-        gd_mod_services::module(),
-        gd_mod_net::module(),
-        gd_mod_media::module(),
-        gd_mod_audio::module(),
-        gd_mod_apps::module(),
-        gd_mod_soundboard::module(),
-        gd_mod_display::module(),
-        // off unless config.json turns it on (docs/HUB.md)
-        hub,
-        // off unless config.json turns it on: only on the controller (docs/REGISTRY.md)
-        registry,
-    ]
+fn modules(
+    cfg: &serde_json::Map<String, Value>,
+    hub: Arc<gd_mod_hub::HubModule>,
+    registry: Arc<dyn Module>,
+) -> Vec<Arc<dyn Module>> {
+    let (on, unknown) = enabled_builtins(cfg);
+    for id in unknown {
+        tracing::warn!(module = %id, "config.json names a module this agent doesn't have; ignored");
+    }
+    let mut out: Vec<Arc<dyn Module>> =
+        BUILTINS.iter().filter(|(id, _)| on.contains(id)).map(|(_, make)| make()).collect();
+    // off unless config.json turns them on (docs/HUB.md, docs/REGISTRY.md)
+    out.push(hub);
+    out.push(registry);
+    out
 }
 
 fn init_logging() {
@@ -163,7 +220,8 @@ async fn run(paths: Paths) -> Result<(), String> {
     let mut router = Router::new(schema_store()?, AuditLog::new(paths.audit())).with_blobs(blobs.clone());
     // off unless config.json turns it on (docs/HUB.md)
     let hub = gd_mod_hub::hub(paths.state.clone(), cfg.modules.get("hub"));
-    let mods = modules(hub.clone(), gd_mod_registry::module(paths.state.clone(), cfg.modules.get("registry")));
+    let mods =
+        modules(&cfg.modules, hub.clone(), gd_mod_registry::module(paths.state.clone(), cfg.modules.get("registry")));
     let mut ids: Vec<String> = mods.iter().map(|m| m.id().to_string()).collect();
     ids.insert(0, "agent".into());
     router.register(Arc::new(agent_module::AgentModule::new(ids.clone()))).map_err(|e| e.to_string())?;
@@ -184,6 +242,7 @@ async fn run(paths: Paths) -> Result<(), String> {
     #[cfg(not(unix))]
     let system_bus: Option<zbus::Connection> = None; // DNS-SD goes through Avahi on Linux only
     let router = Arc::new(router);
+    let my_key = identity.clone();
     let server = Server::new(
         identity,
         Arc::new(host),
@@ -196,8 +255,11 @@ async fn run(paths: Paths) -> Result<(), String> {
     .map_err(|e| e.to_string())?;
     server.set_wake_macs(facts::wake_macs());
     let stop = CancellationToken::new();
+    // never blocks: it connects and checks in from its own task (docs/REGISTRY.md §3)
+    let _uplink = uplink::start(&paths.state, my_key, router.clone(), stop.clone());
     if hub.enabled() {
-        tokio::spawn(recorder::run(router.clone(), hub.clone(), name.clone(), stop.clone()));
+        // history is keyed by host id (the fingerprint decks pin), like reporting agents
+        tokio::spawn(recorder::run(router.clone(), hub.clone(), server.host_id().to_string(), stop.clone()));
     }
 
     let mut listening = Vec::new();
@@ -389,5 +451,27 @@ async fn pair(paths: &Paths, minutes: u64) -> Result<(), String> {
             "closed" => return Err(ev["reason"].as_str().unwrap_or("Pairing closed.").into()),
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod module_switch_tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    #[test]
+    fn disabled_modules_are_left_out_and_unknown_ids_reported() {
+        let cfg: serde_json::Map<String, Value> = serde_json::from_value(serde_json::json!({
+            "audio": { "enabled": false }, "display": { "enabled": false }, "net": { "enabled": true },
+            "hub": { "enabled": true }, "nope": {}
+        }))
+        .unwrap();
+        let (on, unknown) = enabled_builtins(&cfg);
+        assert!(!on.contains(&"audio") && !on.contains(&"display"));
+        assert!(on.contains(&"net") && on.contains(&"system") && on.contains(&"soundboard"));
+        assert_eq!(unknown, vec!["nope".to_string()]);
+        let (all, none) = enabled_builtins(&serde_json::Map::new());
+        assert_eq!(all.len(), BUILTINS.len());
+        assert!(none.is_empty());
     }
 }

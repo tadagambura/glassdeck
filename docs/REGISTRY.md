@@ -19,7 +19,9 @@ This document covers the backend that makes Archie's Network real: a persistent 
 
 None of the three is hardcoded. The controller's address is one config value on each agent (`registry.controller`: a host name, or several to try in order). The deck finds the controller as the paired PC whose hello lists the `registry` capability.
 
-**Where the controller should run.** Power-cut recovery needs the controller to come back by itself, and the i7 is switched on by hand, so the i7 is the wrong place. The brief names the EliteBook as the administrative system. That needs `glassdeckd` built for Windows with only the portable modules (core, net, hub, registry, system), plus an autostart task (§6). Until that build exists, the N95 is the stand-in: it's always on, runs Linux and already runs an agent. Choosing between the two is a config change, not a code change.
+**Where the controller runs (Tada, 2026-12-04): the N95, permanently.** It's always on and runs Linux. It runs the registry **and** the hub (history, dashboard sync) together, and comes back by itself after a power cut. The i7 is switched on by hand, so it can't be the controller. The EliteBook is purely the portable touch deck and Extra Display. The N95 also runs Archie's always-on audio, so its agent disables the audio, soundboard, media, display and apps modules (`modules.<id>.enabled = false`) and never touches PipeWire.
+
+Agents reach the controller through one **uplink** (`glassdeckd`): a single pairing (`glassdeck controller pair`, the same code-and-words ceremony as a deck, using the agent's own key), then one pinned connection. That connection carries both `registry.checkin` and the hub's `hub.report` (store-and-forward, built by the hub's owner). Everything is keyed by the caller's key fingerprint.
 
 ## 2. What is stored (persistent, survives power loss)
 
@@ -87,10 +89,10 @@ Nothing here needs the internet. Discovery, check-in and recovery are LAN-only. 
 | `glassdeckd` crash | systemd `Restart=on-failure` / the Windows task's restart-on-failure; the registry is on disk with WAL |
 | No internet | no effect on anything above |
 
-## 6. Autostart on the EliteBook (Windows 11)
+## 6. Autostart
 
 - **The deck (display role):** the Tauri app registers itself to start at sign-in (`HKCU\...\Run`), with an option in its settings. That's per user, and needs no admin rights.
-- **The controller role, if placed on the EliteBook:** `glassdeckd.exe` as a Task Scheduler task "At startup", running as a dedicated low-privilege local account, with restart on failure every minute and no time limit. It's installed by an `install-controller.ps1` that Tada runs as admin once. It isn't a Windows service in v1, which keeps it simple and out of the SCM.
+- **The controller** is the N95 (systemd `--user` with lingering, `Restart=on-failure`), so it needs nothing on Windows.
 
 ## 7. DHCP reservations
 
@@ -123,7 +125,7 @@ Reservations live on the router. GlassDeck doesn't assume access to its admin pa
 5. The deck: the Archie's Network page (the hierarchy graph, branches that expand and collapse, the device window with Health and Network tabs from the device's own agent), the mock, and node tests at 1024×640.
 6. The admin flows: approve or revoke, add or remove, registered links and infrastructure (booster), the DHCP plan page.
 7. Recovery: the window, the report, opt-in restarts, Wake-on-LAN, and a scripted test suite (§10).
-8. Windows controller build and the autostart installer (§6). Placing the controller is Tada's config choice.
+8. The deck's own autostart on the EliteBook (§6, display role only).
 
 Installing agents on the N95 and the Inspiron, pairing, grants and choosing the controller's host are **Tada's steps**. Each PR says so where it applies.
 
