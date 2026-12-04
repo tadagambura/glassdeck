@@ -217,6 +217,9 @@
 .nm-legend { position: absolute; left: 12px; top: 10px; display: flex; gap: 14px; align-items: center; font-size: 12px; color: #94a3b8; }
 .nm-l { display: inline-block; width: 22px; margin-right: 6px; vertical-align: middle; border-top: 2px solid #94a3b8; }
 .nm-l.dash { border-top: 2px dashed #fbbf24; }
+.nm-l.lan { border-top: 2px dotted #a78bfa; }
+.nm-link.k-lan line { stroke: rgba(167, 139, 250, .5); stroke-dasharray: 2 5; }
+.nm-link.k-lan .nm-lt { display: none; }
 .nm-fit { min-height: 36px; padding: 0 12px; }
 .nm-when { position: absolute; left: 12px; bottom: 8px; margin: 0; font-size: 11px; }
 .nm-panel { overflow-y: auto; gap: 8px; }
