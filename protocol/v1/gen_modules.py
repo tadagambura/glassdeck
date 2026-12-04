@@ -274,8 +274,9 @@ WIDGET = obj({
 BOARD = obj({"id": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,40}$"}, "name": {"type": "string", "minLength": 1, "maxLength": 64},
              "widgets": arr(WIDGET, maxItems=64)})
 BOARDS = arr(BOARD, maxItems=32)
+MS = {"type": "integer", "minimum": 0, "description": "Unix time in milliseconds."}
 REV = {"type": "integer", "minimum": 0, "description": "Goes up by one on each save. 0 = nothing saved yet."}
-hub = module("hub", "hub: settings shared between decks, dashboards first (scope hub.sync; get Read, put Benign). See docs/HUB.md.", {
+hub = module("hub", "hub: settings shared between decks, and the homelab inventory and history (scope hub.sync; boards_put Benign, the rest Read). See docs/HUB.md.", {
     "BoardsGetParams": EMPTY,
     "BoardsDoc": obj({"rev": REV, "boards": BOARDS, "updated_at": nul(TIME), "updated_by": nul(STR)}),
     "BoardsPutParams": obj({"base_rev": REV, "boards": BOARDS}),
@@ -283,6 +284,17 @@ hub = module("hub", "hub: settings shared between decks, dashboards first (scope
         "saved": {"type": "boolean", "description": "False when base_rev wasn't current: another deck saved first. Nothing was saved, and doc is the hub's copy."},
         "doc": ref("BoardsDoc"),
     }),
+    "InventoryParams": obj({"at": MS, "host": STR}, required=[]),
+    "Item": obj({"host": STR, "kind": {"enum": ["interface", "neighbour", "peer", "container"]}, "key": STR, "data": {"type": "object"}, "since": MS},
+                desc="One thing the hub knows about, as of its last change (since, Unix ms)."),
+    "InventoryResult": obj({"at": nul(MS), "items": arr(ref("Item"))}),
+    "HistoryParams": obj({"host": STR, "metric": {"enum": ["cpu.util_pct", "cpu.temp_c", "memory.used_pct", "gpu.util_pct", "gpu.temp_c"]}, "from": MS, "to": MS}, required=["host", "metric"]),
+    "Point": obj({"ts": MS, "v": NUM, "min": NUM, "max": NUM}, required=["ts", "v"]),
+    "HistoryResult": obj({"host": STR, "metric": STR, "resolution": {"enum": ["raw", "minute"]}, "points": arr(ref("Point"))},
+                         desc="Missing times are absent, not filled in: draw them as gaps."),
+    "EventsParams": obj({"from": MS, "to": MS, "host": STR}, required=[]),
+    "Event": obj({"ts": MS, "host": STR, "kind": STR, "key": STR, "data": {"type": ["object", "null"]}}, desc="data null: the item went away."),
+    "EventsResult": obj({"events": arr(ref("Event"), maxItems=1000)}),
 })
 
 # --------------------------------------------------------------------- net

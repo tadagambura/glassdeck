@@ -1,5 +1,5 @@
 {
-  "title": "hub: settings shared between decks, dashboards first (scope hub.sync; get Read, put Benign). See docs/HUB.md.",
+  "title": "hub: settings shared between decks, and the homelab inventory and history (scope hub.sync; boards_put Benign, the rest Read). See docs/HUB.md.",
   "$comment": "A gd-core SchemaStore bundle; see gen_modules.py.",
   "$defs": {
     "BoardsGetParams": {
@@ -313,6 +313,341 @@
       "required": [
         "doc",
         "saved"
+      ],
+      "additionalProperties": false
+    },
+    "InventoryParams": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:hub:InventoryParams",
+      "type": "object",
+      "properties": {
+        "at": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Unix time in milliseconds."
+        },
+        "host": {
+          "type": "string"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "Item": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:hub:Item",
+      "type": "object",
+      "properties": {
+        "host": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "interface",
+            "neighbour",
+            "peer",
+            "container"
+          ]
+        },
+        "key": {
+          "type": "string"
+        },
+        "data": {
+          "type": "object"
+        },
+        "since": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Unix time in milliseconds."
+        }
+      },
+      "required": [
+        "data",
+        "host",
+        "key",
+        "kind",
+        "since"
+      ],
+      "additionalProperties": false,
+      "description": "One thing the hub knows about, as of its last change (since, Unix ms)."
+    },
+    "InventoryResult": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:hub:InventoryResult",
+      "type": "object",
+      "properties": {
+        "at": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "Unix time in milliseconds."
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "host": {
+                "type": "string"
+              },
+              "kind": {
+                "enum": [
+                  "interface",
+                  "neighbour",
+                  "peer",
+                  "container"
+                ]
+              },
+              "key": {
+                "type": "string"
+              },
+              "data": {
+                "type": "object"
+              },
+              "since": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Unix time in milliseconds."
+              }
+            },
+            "required": [
+              "data",
+              "host",
+              "key",
+              "kind",
+              "since"
+            ],
+            "additionalProperties": false,
+            "description": "One thing the hub knows about, as of its last change (since, Unix ms)."
+          }
+        }
+      },
+      "required": [
+        "at",
+        "items"
+      ],
+      "additionalProperties": false
+    },
+    "HistoryParams": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:hub:HistoryParams",
+      "type": "object",
+      "properties": {
+        "host": {
+          "type": "string"
+        },
+        "metric": {
+          "enum": [
+            "cpu.util_pct",
+            "cpu.temp_c",
+            "memory.used_pct",
+            "gpu.util_pct",
+            "gpu.temp_c"
+          ]
+        },
+        "from": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Unix time in milliseconds."
+        },
+        "to": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Unix time in milliseconds."
+        }
+      },
+      "required": [
+        "host",
+        "metric"
+      ],
+      "additionalProperties": false
+    },
+    "Point": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:hub:Point",
+      "type": "object",
+      "properties": {
+        "ts": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Unix time in milliseconds."
+        },
+        "v": {
+          "type": "number"
+        },
+        "min": {
+          "type": "number"
+        },
+        "max": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "ts",
+        "v"
+      ],
+      "additionalProperties": false
+    },
+    "HistoryResult": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:hub:HistoryResult",
+      "type": "object",
+      "properties": {
+        "host": {
+          "type": "string"
+        },
+        "metric": {
+          "type": "string"
+        },
+        "resolution": {
+          "enum": [
+            "raw",
+            "minute"
+          ]
+        },
+        "points": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "ts": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Unix time in milliseconds."
+              },
+              "v": {
+                "type": "number"
+              },
+              "min": {
+                "type": "number"
+              },
+              "max": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "ts",
+              "v"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "host",
+        "metric",
+        "points",
+        "resolution"
+      ],
+      "additionalProperties": false,
+      "description": "Missing times are absent, not filled in: draw them as gaps."
+    },
+    "EventsParams": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:hub:EventsParams",
+      "type": "object",
+      "properties": {
+        "from": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Unix time in milliseconds."
+        },
+        "to": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Unix time in milliseconds."
+        },
+        "host": {
+          "type": "string"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "Event": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:hub:Event",
+      "type": "object",
+      "properties": {
+        "ts": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Unix time in milliseconds."
+        },
+        "host": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "data": {
+          "type": [
+            "object",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "data",
+        "host",
+        "key",
+        "kind",
+        "ts"
+      ],
+      "additionalProperties": false,
+      "description": "data null: the item went away."
+    },
+    "EventsResult": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:hub:EventsResult",
+      "type": "object",
+      "properties": {
+        "events": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "ts": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Unix time in milliseconds."
+              },
+              "host": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string"
+              },
+              "key": {
+                "type": "string"
+              },
+              "data": {
+                "type": [
+                  "object",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "data",
+              "host",
+              "key",
+              "kind",
+              "ts"
+            ],
+            "additionalProperties": false,
+            "description": "data null: the item went away."
+          },
+          "maxItems": 1000
+        }
+      },
+      "required": [
+        "events"
       ],
       "additionalProperties": false
     }

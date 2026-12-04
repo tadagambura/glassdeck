@@ -9,6 +9,8 @@ rust-version.workspace = true
 [dependencies]
 gd-core = { path = "../gd-core" }
 serde_json.workspace = true
+rusqlite.workspace = true
+tokio.workspace = true
 time.workspace = true
 
 [dev-dependencies]

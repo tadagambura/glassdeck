@@ -57,6 +57,9 @@ The hub stores inventory and net snapshots as **append-only change events** in S
 4. **Connection tracing** for the i7: `net.connections` plus the panel, matched to the map.
 5. **Hosts view:** health, power and Wake-on-LAN, with the Services page moved in. This uses the current direct connection, one PC at a time.
 6. **Hub inventory and history** (SQLite, events, rollups) on the i7. The page reads the hub when there is one.
+   - 6a (done): `gd-mod-hub` stores change events and samples in `<state>/hub/hub.db`, and serves `hub.inventory` (optionally `at` a past time), `hub.history` (raw within 48 h, minute rollups for 30 days, gaps left as gaps) and `hub.events`. It's fed through `ingest_snapshot` and `ingest_telemetry`.
+   - 6b: a recorder in glassdeckd that feeds the i7's own snapshot and telemetry each minute when the hub is on.
+   - 6c: the deck reads it (history charts, time slider). Turning the hub on for real waits on Tada (config and `hub.sync` grants).
 7. **Agents on the N95 and the Inspiron, reporting to the hub.** Installing them and pairing them with the hub **wait on Tada's go-ahead**.
 8. **Map layouts saved on the hub, and the time slider.**
 
