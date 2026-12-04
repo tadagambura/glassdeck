@@ -108,6 +108,16 @@ pub struct MethodSpec {
     pub result_schema: &'static str,
 }
 
+/// One method as `session.hello` lists it, so a deck knows how careful to be
+/// before calling it (e.g. hold to confirm a Destructive one).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct MethodInfo {
+    /// "module.method", e.g. "power.shutdown".
+    pub method: String,
+    pub scope: &'static str,
+    pub risk: Risk,
+}
+
 /// A live stream a module offers, e.g. "telemetry" in module "system" = "system.telemetry".
 #[derive(Debug, Clone, Copy)]
 pub struct TopicSpec {

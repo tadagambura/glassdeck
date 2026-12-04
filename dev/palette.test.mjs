@@ -5,7 +5,7 @@ import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
 
 const require = createRequire(import.meta.url);
-const { PAL_METHODS, PAL_LISTED, palConfirm, palMatch, palRank } = require('../ui/deck-palette.js');
+const { PAL_METHODS, PAL_LISTED, palConfirm, palRisk, palMatch, palRank } = require('../ui/deck-palette.js');
 const bundle = (mod) => JSON.parse(readFileSync(new URL(`../protocol/v1/${mod}.schema.json`, import.meta.url), 'utf8'));
 
 test('every palette method exists in protocol/v1', () => {
@@ -54,4 +54,22 @@ test('palRank: best match first, labels beat keywords, pages before actions on t
   assert.equal(palRank(items, '').length, items.length);
   assert.equal(palRank(items, '', 2).length, 2);
   assert.deepEqual(palRank(items, 'zzz'), []);
+});
+
+test("palRisk: the PC's session.hello decides; older PCs use the fallback", () => {
+  const hello = { methods: [
+    { method: 'power.shutdown', scope: 'power.shutdown', risk: 'destructive' },
+    { method: 'process.end', scope: 'process.kill', risk: 'consequential' },
+    { method: 'media.next', scope: 'media', risk: 'benign' },
+    { method: 'system.info', scope: 'monitor.read', risk: 'read' },
+    { method: 'odd.thing', scope: 'x', risk: 'something-new' },
+  ] };
+  assert.equal(palRisk('power.shutdown', hello, 'control'), 'power', 'the PC wins over the fallback');
+  assert.equal(palRisk('process.end', hello, 'control'), 'power');
+  assert.equal(palRisk('media.next', hello, 'power'), 'control');
+  assert.equal(palRisk('system.info', hello, 'control'), 'read');
+  assert.equal(palRisk('odd.thing', hello, undefined), 'power', 'an unknown risk is treated as the most careful');
+  assert.equal(palRisk('media.prev', hello, 'control'), null, 'the PC lacks it: not offered');
+  assert.equal(palRisk('media.prev', { capabilities: [] }, 'control'), 'control', 'an older PC: fallback');
+  assert.equal(palRisk('media.prev', null, 'control'), 'control');
 });

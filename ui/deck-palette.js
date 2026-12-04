@@ -8,8 +8,9 @@
      power    Destructive methods and process.kill (sleep, restart, shut
               down, end a process): hold the button to confirm
 
-   The deck doesn't get risk levels from the PC, so PAL_METHODS lists them
-   here; dev/palette.test.mjs checks each one against protocol/v1. The
+   The PC lists each method's risk in session.hello (`methods`); PAL_METHODS
+   holds the labels, and the risks used for older PCs that don't send them.
+   dev/palette.test.mjs checks each one against protocol/v1. The
    matching and ordering (palMatch, palRank) have no DOM, so the test can
    run them in node. */
 'use strict';
@@ -33,6 +34,19 @@ const PAL_LISTED = [
   { method: 'apps.launch', schema: 'apps:LaunchParams', cap: 'apps.launch', risk: 'control' },
   { method: 'process.end', schema: 'process:EndParams', cap: 'process.list', risk: 'power' },
 ];
+
+/** The palette's risk for `method`. A PC that lists its methods in
+    session.hello (`methods: [{ method, scope, risk }]`) decides: destructive
+    and consequential are held, benign is tapped, read needs nothing. Returns
+    null when that PC doesn't have the method. Older PCs don't list them, so
+    `fallback` (from PAL_METHODS) is used. */
+function palRisk(method, hello, fallback) {
+  const list = hello && Array.isArray(hello.methods) ? hello.methods : null;
+  if (!list) return fallback;
+  const m = list.find((x) => x && x.method === method);
+  if (!m) return null;
+  return { destructive: 'power', consequential: 'power', benign: 'control', read: 'read' }[m.risk] || fallback || 'power';
+}
 
 /** How a risk level is confirmed: 'none', 'tap' or 'hold'. */
 const palConfirm = (risk) => (risk === 'power' ? 'hold' : risk === 'control' ? 'tap' : 'none');
@@ -67,7 +81,7 @@ function palRank(items, query, limit = 50) {
     .map((x) => x.it);
 }
 
-if (typeof module !== 'undefined') module.exports = { PAL_METHODS, PAL_LISTED, PAL_HOLD_MS, palConfirm, palMatch, palRank };
+if (typeof module !== 'undefined') module.exports = { PAL_METHODS, PAL_LISTED, PAL_HOLD_MS, palConfirm, palRisk, palMatch, palRank };
 
 /* ---- in the deck --------------------------------------------------------- */
 
@@ -96,7 +110,10 @@ function palItems() {
     items.push({ kind: 'host', label: `Switch to ${h.name}`, group: 'PC', words: 'pc computer host', risk: 'read', run: () => { deckUse(h); store.set('deckHost', h.id); deckConnect(); } });
   }
   if (DECK.host && DECK.hello) {
-    for (const m of PAL_METHODS) if (can(m.cap)) items.push({ kind: 'action', label: m.label, group: DECK.host.name, words: m.words, risk: m.risk, method: m.method, params: {} });
+    for (const m of PAL_METHODS) {
+      const risk = palRisk(m.method, DECK.hello, m.risk);
+      if (risk && can(m.cap)) items.push({ kind: 'action', label: m.label, group: DECK.host.name, words: m.words, risk, method: m.method, params: {} });
+    }
   }
   return items;
 }
@@ -105,13 +122,15 @@ async function palMore() {
   const out = [];
   const can = (cap) => { const c = deckCap(cap); return !!c && c.status !== 'unsupported'; };
   if (!DECK.host || !DECK.hello) return out;
+  const riskOf = (method) => palRisk(method, DECK.hello, PAL_LISTED.find((m) => m.method === method).risk);
+  const appRisk = riskOf('apps.launch'), endRisk = riskOf('process.end');
   const jobs = [];
-  if (can('apps.launch')) jobs.push(deckCall('apps.list').then((r) => {
-    for (const a of (r && r.apps) || []) out.push({ kind: 'app', label: `Open ${a.name}`, group: 'App', words: a.id, risk: 'control', method: 'apps.launch', params: { id: a.id } });
+  if (appRisk && can('apps.launch')) jobs.push(deckCall('apps.list').then((r) => {
+    for (const a of (r && r.apps) || []) out.push({ kind: 'app', label: `Open ${a.name}`, group: 'App', words: a.id, risk: appRisk, method: 'apps.launch', params: { id: a.id } });
   }).catch(() => {}));
-  if (can('process.list')) jobs.push(deckCall('process.list').then((r) => {
+  if (endRisk && can('process.list')) jobs.push(deckCall('process.list').then((r) => {
     const ps = ((r && r.processes) || []).filter((p) => !p.protected).sort((a, b) => (b.cpu_pct || 0) - (a.cpu_pct || 0)).slice(0, 40);
-    for (const p of ps) out.push({ kind: 'process', label: `End ${p.name}`, group: `Process ${p.pid}`, words: 'kill quit close stop', risk: 'power', method: 'process.end', params: { pid: p.pid, start_ticks: p.start_ticks } });
+    for (const p of ps) out.push({ kind: 'process', label: `End ${p.name}`, group: `Process ${p.pid}`, words: 'kill quit close stop', risk: endRisk, method: 'process.end', params: { pid: p.pid, start_ticks: p.start_ticks } });
   }).catch(() => {}));
   await Promise.all(jobs);
   return out;
