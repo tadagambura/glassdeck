@@ -103,6 +103,11 @@ pub fn telemetry_metrics(t: &Value) -> Vec<(&'static str, f64)> {
 /// The module as glassdeckd registers it: `state` is the agent's state
 /// directory, and `config` is the `modules.hub` section of its config.
 pub fn module(state: PathBuf, config: Option<&Value>) -> Arc<dyn Module> {
+    hub(state, config)
+}
+
+/// The same module, typed, for glassdeckd's recorder (`ingest_*`, `prune`).
+pub fn hub(state: PathBuf, config: Option<&Value>) -> Arc<HubModule> {
     let enabled = config.and_then(|c| c.get("enabled")).and_then(Value::as_bool).unwrap_or(false);
     Arc::new(HubModule::new(state.join("hub"), enabled))
 }
@@ -121,6 +126,16 @@ fn empty() -> Value {
 impl HubModule {
     pub fn new(dir: PathBuf, enabled: bool) -> Self {
         Self { dir, enabled, lock: Mutex::new(()), db: std::sync::OnceLock::new() }
+    }
+
+    /// Whether the agent config turned the hub on.
+    pub fn enabled(&self) -> bool {
+        self.enabled
+    }
+
+    /// Applies the retention limits (store::prune) as of now.
+    pub fn prune(&self) -> Result<(usize, usize), RpcError> {
+        self.store()?.prune(now_ms()).map_err(RpcError::backend)
     }
 
     /// The history database, opened on first use.

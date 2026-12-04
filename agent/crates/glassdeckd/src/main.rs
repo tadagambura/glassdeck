@@ -7,6 +7,7 @@ mod config;
 mod control;
 mod facts;
 mod paths;
+mod recorder;
 
 use std::io::Write as _;
 use std::process::ExitCode;
@@ -113,7 +114,7 @@ fn schema_store() -> Result<SchemaStore, String> {
 }
 
 /// The modules this build serves. Others join as their implementations land.
-fn modules(paths: &Paths, cfg: &config::Config) -> Vec<Arc<dyn Module>> {
+fn modules(hub: Arc<gd_mod_hub::HubModule>) -> Vec<Arc<dyn Module>> {
     vec![
         gd_mod_system::module(),
         gd_mod_process::module(),
@@ -126,7 +127,7 @@ fn modules(paths: &Paths, cfg: &config::Config) -> Vec<Arc<dyn Module>> {
         gd_mod_soundboard::module(),
         gd_mod_display::module(),
         // off unless config.json turns it on (docs/HUB.md)
-        gd_mod_hub::module(paths.state.clone(), cfg.modules.get("hub")),
+        hub,
     ]
 }
 
@@ -157,7 +158,9 @@ async fn run(paths: Paths) -> Result<(), String> {
 
     let blobs = Arc::new(gd_core::blob::MemoryBlobs::new());
     let mut router = Router::new(schema_store()?, AuditLog::new(paths.audit())).with_blobs(blobs.clone());
-    let mods = modules(&paths, &cfg);
+    // off unless config.json turns it on (docs/HUB.md)
+    let hub = gd_mod_hub::hub(paths.state.clone(), cfg.modules.get("hub"));
+    let mods = modules(hub.clone());
     let mut ids: Vec<String> = mods.iter().map(|m| m.id().to_string()).collect();
     ids.insert(0, "agent".into());
     router.register(Arc::new(agent_module::AgentModule::new(ids.clone()))).map_err(|e| e.to_string())?;
@@ -177,10 +180,11 @@ async fn run(paths: Paths) -> Result<(), String> {
     let system_bus = host.system_bus.clone();
     #[cfg(not(unix))]
     let system_bus: Option<zbus::Connection> = None; // DNS-SD goes through Avahi on Linux only
+    let router = Arc::new(router);
     let server = Server::new(
         identity,
         Arc::new(host),
-        Arc::new(router),
+        router.clone(),
         devices.clone(),
         pairing.clone(),
         blobs,
@@ -189,6 +193,9 @@ async fn run(paths: Paths) -> Result<(), String> {
     .map_err(|e| e.to_string())?;
     server.set_wake_macs(facts::wake_macs());
     let stop = CancellationToken::new();
+    if hub.enabled() {
+        tokio::spawn(recorder::run(router.clone(), hub.clone(), name.clone(), stop.clone()));
+    }
 
     let mut listening = Vec::new();
     for addr in &cfg.listen {
