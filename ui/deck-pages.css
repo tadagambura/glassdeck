@@ -267,3 +267,8 @@
 .hs-health { margin: 0; }
 .hs-acts { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .hs-acts .btn { min-height: 44px; }
+.hi-box { display: flex; flex-direction: column; gap: 6px; }
+.hi-row { display: grid; grid-template-columns: 80px 1fr 64px; gap: 8px; align-items: center; font-size: 13px; }
+.hi-svg { width: 100%; height: 40px; background: rgba(255, 255, 255, .03); border-radius: 6px; }
+.hi-line { fill: none; stroke: #4ade80; stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+.hi-v { text-align: right; }
