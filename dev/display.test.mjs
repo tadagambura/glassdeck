@@ -109,3 +109,30 @@ test('touch points map into the letterboxed picture', async () => {
   assert.deepEqual({ ...d.toDisplay(900, 0) }, { x: 1, y: 0 });
   assert.equal(d.toDisplay(50, 250), null, 'the black bars are outside');
 });
+
+// The page shows on PCs without Extra Display, to say why (KDE, Sway, X11...)
+function renderPage(cap) {
+  const pages = [];
+  const ctx = vm.createContext({
+    deckPage: (p) => pages.push(p), deckCap: () => cap, window: { devicePixelRatio: 1.5 }, screen: { width: 1280, height: 720 },
+    DECK: { host: { name: 'i7' } }, SVG: {}, esc: (s) => String(s), toast() {}, VideoDecoder: function () {}, TextDecoder, Object, JSON, Math,
+  });
+  vm.runInContext(SRC, ctx);
+  const sec = { innerHTML: '', querySelector: () => ({ addEventListener() {} }) };
+  pages[0].render(sec);
+  return { page: pages[0], html: sec.innerHTML };
+}
+
+test('an unsupported PC gets the reason and no Start', () => {
+  const note = "Extra Display doesn't work on KDE Plasma yet.";
+  const { page, html } = renderPage({ status: 'unsupported', note });
+  assert.equal(page.showUnsupported, true);
+  assert.match(html, /KDE Plasma/);
+  assert.match(html, /data-start disabled/);
+});
+
+test('an available PC can start', () => {
+  const { html } = renderPage({ status: 'available' });
+  assert.doesNotMatch(html, /deck-err/);
+  assert.doesNotMatch(html, /data-start disabled/);
+});

@@ -341,6 +341,7 @@ if (typeof deckPage === 'function') {
     label: 'Extra display',
     icon: SVG.monitor,
     cap: 'display.virtual',
+    showUnsupported: true, // say why there's no Extra Display (KDE, Sway, X11...)
     order: 15,
     render(sec) {
       const cap = deckCap('display.virtual') || {};
@@ -349,9 +350,10 @@ if (typeof deckPage === 'function') {
       sec.innerHTML = `<div class="card deck-card">
         <h3>Use this screen as a monitor</h3>
         <p class="hint">${esc(DECK.host ? DECK.host.name : 'The PC')} gets an extra ${size.width}×${size.height} monitor here. Drag windows onto it, and touch or use the pen on it like the PC's own screen.</p>
+        ${cap.status === 'unsupported' ? `<p class="deck-err">${esc(cap.note || 'This PC can\'t make an extra display.')}</p>` : ''}
         ${cap.status === 'needs_setup' || cap.status === 'degraded' ? `<p class="hint">${esc(cap.note || '')}</p>` : ''}
         ${decodes ? '' : '<p class="deck-err">This deck can\'t decode video (no WebCodecs).</p>'}
-        <div class="row"><button class="btn" type="button" data-start ${decodes && cap.status !== 'needs_setup' ? '' : 'disabled'}>Start</button></div>
+        <div class="row"><button class="btn" type="button" data-start ${decodes && cap.status !== 'needs_setup' && cap.status !== 'unsupported' ? '' : 'disabled'}>Start</button></div>
         <p class="hint">To stop, hold the button in the corner for a second, or hold Esc for 2 seconds.</p></div>`;
       sec.querySelector('[data-start]').addEventListener('click', () => startDeckDisplay().catch((e) => toast(e.message, true)));
       return () => {};

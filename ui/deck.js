@@ -15,6 +15,8 @@
      icon    SVG markup, e.g. SVG.heart
      cap     the capability that must not be 'unsupported' for the page to
              show (null: always). Without a connection only cap-less pages show.
+     showUnsupported  true: show the page even when cap is 'unsupported', so
+             it can say why (it still hides if the PC lacks the module)
      order   Home 0, Health 10, Processes 20, Sound 30, Media 40, Apps 50, Power 60
      render  render(section): fill the section. May return (or resolve to) a
              cleanup function, run when the page is left or the PC changes:
@@ -56,7 +58,7 @@ function deckPages() {
   return DECK_PAGES.filter((p) => {
     if (!p.cap) return true;
     const c = deckCap(p.cap);
-    return !!c && c.status !== 'unsupported';
+    return !!c && (p.showUnsupported || c.status !== 'unsupported');
   });
 }
 
