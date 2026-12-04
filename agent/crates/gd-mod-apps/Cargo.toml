@@ -10,7 +10,10 @@ rust-version.workspace = true
 gd-core = { path = "../gd-core" }
 gd-mod-process = { path = "../gd-mod-process" }
 serde_json.workspace = true
-tokio = { workspace = true, features = ["process"] }
+tokio = { workspace = true, features = ["process", "sync"] }
+
+[target.'cfg(unix)'.dependencies]
+zbus.workspace = true
 
 [dev-dependencies]
 tokio-util.workspace = true

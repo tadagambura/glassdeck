@@ -112,6 +112,11 @@
           "type": "string",
           "pattern": "^[A-Za-z0-9._-]{1,200}\\.desktop$",
           "description": "XDG desktop file id, as listed."
+        },
+        "monitor": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,64}$",
+          "description": "Open it on this screen (a connector from display.monitors, such as HDMI-1). Needs apps.place."
         }
       },
       "required": [

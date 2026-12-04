@@ -30,7 +30,91 @@ pub fn schema_id(name: &str) -> String {
 
 /// The module as glassdeckd registers it: the user's XDG dirs, launched with gio.
 pub fn module() -> Arc<dyn Module> {
-    Arc::new(AppsModule::new(Sources::from_env(), Arc::new(Gio::default())))
+    Arc::new(
+        AppsModule::new(Sources::from_env(), Arc::new(Gio::default())).with_placer(Arc::new(ShellPlacer::default())),
+    )
+}
+
+/// Puts the next window of an app on a chosen monitor. On GNOME (Wayland)
+/// only the shell can do that: GlassDeck's own small shell extension
+/// (gnome/glassdeck-windows@glassdeck) does it when asked.
+#[async_trait]
+pub trait Placer: Send + Sync {
+    /// Whether placing works on this desktop right now.
+    async fn ready(&self) -> bool;
+    /// Arms a one-shot rule: the next window of `app_id` goes to the monitor
+    /// on `connector`. `Ok(false)`: there is no such monitor.
+    async fn place_next(&self, app_id: &str, connector: &str) -> Result<bool, String>;
+}
+
+/// No placing (other desktops, tests).
+pub struct NoPlacer;
+
+#[async_trait]
+impl Placer for NoPlacer {
+    async fn ready(&self) -> bool {
+        false
+    }
+    async fn place_next(&self, _: &str, _: &str) -> Result<bool, String> {
+        Err(PLACE_MISSING.into())
+    }
+}
+
+pub const PLACE_MISSING: &str = "Opening apps on a chosen screen needs the GlassDeck window placement extension \
+     turned on in GNOME (once; then log out and back in).";
+
+/// The GNOME Shell extension, on the session bus.
+#[derive(Default)]
+pub struct ShellPlacer {
+    #[cfg(unix)]
+    bus: tokio::sync::OnceCell<Option<zbus::Connection>>,
+}
+
+#[cfg(unix)]
+impl ShellPlacer {
+    const NAME: &'static str = "org.glassdeck.Windows";
+
+    async fn bus(&self) -> Option<&zbus::Connection> {
+        self.bus.get_or_init(|| async { zbus::Connection::session().await.ok() }).await.as_ref()
+    }
+}
+
+#[async_trait]
+impl Placer for ShellPlacer {
+    #[cfg(unix)]
+    async fn ready(&self) -> bool {
+        let Some(bus) = self.bus().await else { return false };
+        let Ok(dbus) = zbus::fdo::DBusProxy::new(bus).await else { return false };
+        let Ok(name) = zbus::names::BusName::try_from(Self::NAME) else { return false };
+        dbus.name_has_owner(name).await.unwrap_or(false)
+    }
+    #[cfg(not(unix))]
+    async fn ready(&self) -> bool {
+        false
+    }
+
+    #[cfg(unix)]
+    async fn place_next(&self, app_id: &str, connector: &str) -> Result<bool, String> {
+        if !self.ready().await {
+            return Err(PLACE_MISSING.into());
+        }
+        let bus = self.bus().await.ok_or(PLACE_MISSING)?;
+        let reply = bus
+            .call_method(
+                Some(Self::NAME),
+                "/org/glassdeck/Windows",
+                Some("org.glassdeck.Windows"),
+                "PlaceNext",
+                &(app_id, connector, 20_000u32),
+            )
+            .await
+            .map_err(|e| format!("The window placement extension didn't answer: {e}"))?;
+        reply.body().deserialize::<bool>().map_err(|e| e.to_string())
+    }
+    #[cfg(not(unix))]
+    async fn place_next(&self, _: &str, _: &str) -> Result<bool, String> {
+        Err("Opening apps on a chosen screen isn't built for this PC yet.".into())
+    }
 }
 
 static METHODS: &[MethodSpec] = &[
@@ -168,11 +252,18 @@ impl Launcher for Gio {
 pub struct AppsModule {
     src: Sources,
     launcher: Arc<dyn Launcher>,
+    placer: Arc<dyn Placer>,
 }
 
 impl AppsModule {
     pub fn new(src: Sources, launcher: Arc<dyn Launcher>) -> Self {
-        Self { src, launcher }
+        Self { src, launcher, placer: Arc::new(NoPlacer) }
+    }
+
+    #[must_use]
+    pub fn with_placer(mut self, placer: Arc<dyn Placer>) -> Self {
+        self.placer = placer;
+        self
     }
 
     fn apps(&self) -> Vec<desktop::Entry> {
@@ -220,7 +311,12 @@ impl Module for AppsModule {
         } else {
             Capability::available("apps.launch", 1, &["list", "launch"])
         };
-        vec![launch, Capability::available("apps.icons", 1, &["icon_token"])]
+        let place = if self.placer.ready().await {
+            Capability::available("apps.place", 1, &["launch"])
+        } else {
+            Capability::available("apps.place", 1, &[]).with_status(CapStatus::Unsupported, PLACE_MISSING)
+        };
+        vec![launch, Capability::available("apps.icons", 1, &["icon_token"]), place]
     }
 
     fn methods(&self) -> &'static [MethodSpec] {
@@ -237,6 +333,15 @@ impl Module for AppsModule {
                     .into_iter()
                     .find(|e| e.id == id)
                     .ok_or_else(|| RpcError::not_found("That app isn't installed any more."))?;
+                if let Some(monitor) = params.get("monitor").and_then(Value::as_str) {
+                    match self.placer.place_next(&entry.id, monitor).await {
+                        Ok(true) => {}
+                        Ok(false) => {
+                            return Err(RpcError::invalid_params("/monitor", "That screen isn't connected right now."));
+                        }
+                        Err(e) => return Err(RpcError::unsupported("apps.place", e)),
+                    }
+                }
                 self.launcher
                     .launch(&entry.path)
                     .await
