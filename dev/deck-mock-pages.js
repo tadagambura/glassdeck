@@ -198,6 +198,16 @@
     ];
     return { connections: rows, total: rows.length, unowned: rows.filter((r) => r.pid === null).length };
   });
+  // a hub that keeps dashboards in this browser tab, with compare-and-set like
+  // gd-mod-hub; ?hubrev=N starts it as if another deck had saved N times
+  const hubDoc = { rev: +(new URLSearchParams(location.search).get('hubrev') || 0), boards: [] };
+  if (hubDoc.rev) hubDoc.boards = [{ id: 'b1', name: 'From the other deck', widgets: [{ id: 'w1', type: 'cpu', x: 0, y: 0, w: 2, h: 1 }] }];
+  M.on('hub.boards_get', () => JSON.parse(JSON.stringify(Object.assign({ updated_at: null, updated_by: null }, hubDoc))));
+  M.on('hub.boards_put', ({ base_rev, boards }) => {
+    if (base_rev !== hubDoc.rev) return { saved: false, doc: JSON.parse(JSON.stringify(hubDoc)) };
+    hubDoc.rev += 1; hubDoc.boards = JSON.parse(JSON.stringify(boards));
+    return { saved: true, doc: JSON.parse(JSON.stringify(hubDoc)) };
+  });
   M.on('services.list', () => ({ units: units.map((u) => Object.assign({}, u)), buses: { system: true, user: true } }));
   const find = ({ name, bus }) => units.find((u) => u.name === name && u.bus === bus);
   const polkit = (u) => { if (u.bus === 'system' && u.name === 'docker.service') { throw { kind: 'rpc', code: -32000, data: { reason: 'polkit' }, message: "The PC doesn't let GlassDeck do that to docker.service: polkit needs an administrator's password for that, and the deck can't give one." }; } };
