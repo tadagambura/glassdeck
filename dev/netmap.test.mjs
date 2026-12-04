@@ -96,7 +96,7 @@ test('My Network: centred on this PC; a probed own host on the LAN is named and 
   snap.known = [{ host: 'archie-n95', ip: '192.168.1.65', source: 'agent config' }];
   snap.neighbours.push({ ip: '192.168.1.65', mac: '02:00:00:00:00:65', dev: 'eno1', state: 'reachable' });
   const g = netGraph(snap, 'i7', 'mine');
-  const d = g.nodes.find((n) => n.id === 'ip:192.168.1.65');
+  const d = g.nodes.find((n) => n.id === 'host:archie-n95');
   assert.equal(d.label, 'archie-n95');
   const m = g.links.find((l) => l.a === d.id && l.b === 'ts:archie-n95');
   assert.ok(m && m.confirmed && m.kind === 'match');
@@ -147,9 +147,23 @@ test('Device Network Map: a known host that is offline stays, greyed, and keeps 
   const snap = structuredClone(SNAP);
   snap.known = [{ host: 'inspiron', ip: '192.168.1.126', source: 'agent config', can_wake: true, can_shutdown: true }];
   const g = netGraph(snap, 'i7', 'mine');
-  const n = g.nodes.find((x) => x.id === 'ip:192.168.1.126');
+  const n = g.nodes.find((x) => x.id === 'host:inspiron');
   assert.ok(n && n.off && n.label === 'inspiron');
   assert.equal(n.data.known.can_wake, true);
   assert.ok(g.links.some((l) => l.b === n.id && !l.confirmed));
-  assert.ok(netGraph(snap, 'i7', 'building').nodes.some((x) => x.id === n.id), 'on the Home map too');
+  assert.ok(!netGraph(snap, 'i7', 'building').nodes.some((x) => x.id === n.id), 'the Home map keeps no memory');
+});
+
+test('Device map memory: offline shows the last online state; back online it updates, no duplicate', () => {
+  const snap = structuredClone(SNAP);
+  snap.known = [{ host: 'inspiron', ip: '192.168.1.126', source: 'agent config' }];
+  const mem = { inspiron: { neighbour: { ip: '192.168.1.140', mac: '8c:ec:4b:b4:f7:c5', dev: 'eno1', state: 'reachable' }, at: 'yesterday' } };
+  const off = netGraph(snap, 'i7', 'mine', [], '', null, mem).nodes.filter((n) => n.label === 'inspiron');
+  assert.equal(off.length, 1);
+  assert.equal(off[0].sub, '192.168.1.140');
+  assert.match(off[0].data.neighbour.state, /last seen yesterday/);
+  snap.neighbours.push({ ip: '192.168.1.126', mac: '8c:ec:4b:b4:f7:c5', dev: 'eno1', state: 'reachable' });
+  const on = netGraph(snap, 'i7', 'mine', [], '', null, mem).nodes.filter((n) => n.label === 'inspiron');
+  assert.equal(on.length, 1);
+  assert.ok(!on[0].off && on[0].sub === '192.168.1.126');
 });

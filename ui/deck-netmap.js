@@ -12,7 +12,7 @@ const NM_MAX_CTR = 8; // containers drawn per Docker network; the rest are one "
 
 /** Turns a net.snapshot into { nodes, links }. A node is { id, kind, label,
     sub, group, src, data }; a link is { a, b, how, src, confirmed, why }. */
-function netGraph(snap, hostName = 'This PC', view = 'building', paired = [], deckAddr = '', local = null) {
+function netGraph(snap, hostName = 'This PC', view = 'building', paired = [], deckAddr = '', local = null, memory = {}) {
   const nodes = [], links = [];
   const add = (n) => { nodes.push(n); return n.id; };
   // kind: route (IP routing), lan (same layer-2 network, physical path unknown),
@@ -40,23 +40,29 @@ function netGraph(snap, hostName = 'This PC', view = 'building', paired = [], de
   const tsIps = new Set(((snap.tailscale && snap.tailscale.peers) || []).flatMap((p) => p.ips || []));
   for (const n of snap.neighbours || []) {
     if (!lanDevs.has(n.dev) || (gw && n.ip === gw.gateway) || !/^\d+\.\d+\.\d+\.\d+$/.test(n.ip)) continue;
-    if (nodes.some((x) => x.id === `ip:${n.ip}`)) continue; // seen on Wi-Fi and Ethernet both
     const o = own.get(n.ip);
-    add({ id: `ip:${n.ip}`, kind: 'device', label: o ? o.name : n.ip, sub: o ? n.ip : n.mac || 'no MAC', group: 'lan', mine: !!o || tsIps.has(n.ip), src: `neighbour table on ${n.dev} (${n.state || 'seen'})${o ? `; named by ${o.src}` : ''}`, data: { neighbour: n, own: o || null, known: (snap.known || []).find((k) => k.ip === n.ip) || null } });
+    // Tada's own machines are keyed by name, so a new address updates the node, never duplicates it
+    const nid = o ? `host:${o.name.toLowerCase()}` : `ip:${n.ip}`;
+    if (nodes.some((x) => x.id === nid)) continue; // seen on Wi-Fi and Ethernet both
+    add({ id: nid, kind: 'device', label: o ? o.name : n.ip, sub: o ? n.ip : n.mac || 'no MAC', group: 'lan', mine: !!o || tsIps.has(n.ip), src: `neighbour table on ${n.dev} (${n.state || 'seen'})${o ? `; named by ${o.src}` : ''}`, data: { neighbour: n, own: o || null, known: (snap.known || []).find((k) => k.ip === n.ip) || null } });
     // seen in this PC's neighbour table proves it shares the LAN, not that it
     // connects through this PC: it hangs off the router, as an inferred LAN link
     const hub = gw ? `ip:${gw.gateway}` : me;
-    link(hub, `ip:${n.ip}`, 'same LAN', 'neighbour table', false,
+    link(hub, nid, 'same LAN', 'neighbour table', false,
       `in this PC's neighbour table on ${n.dev}; how it physically connects (cable, Wi-Fi, booster) isn't discoverable`, 'lan');
   }
 
   // Tada's known hosts the neighbour table doesn't have right now: kept in
   // place, greyed (offline or not answering), never dropped from the map
   for (const k of snap.known || []) {
-    if (nodes.some((x) => x.id === `ip:${k.ip}`)) continue;
-    add({ id: `ip:${k.ip}`, kind: 'device', label: k.host, sub: k.ip, group: 'lan', mine: true, off: true,
-      src: `known hosts (${k.source || 'agent config'}); not answering now`, data: { neighbour: { ip: k.ip, mac: null, dev: '', state: 'not seen' }, own: { name: k.host, src: 'known hosts' }, known: k } });
-    if (gw) link(`ip:${gw.gateway}`, `ip:${k.ip}`, 'offline', 'known hosts', false, `${k.host} is in this PC's known hosts but isn't answering`, 'lan');
+    const kid = `host:${k.host.toLowerCase()}`;
+    if (nodes.some((x) => x.id === kid)) continue;
+    // the last state it was seen in, from this deck's memory (Device map only)
+    const last = memory[k.host.toLowerCase()];
+    const nb = last ? { ...last.neighbour, state: `offline · last seen ${last.at || ''}`.trim() } : { ip: k.ip, mac: null, dev: '', state: 'offline · not seen yet' };
+    add({ id: kid, kind: 'device', label: k.host, sub: nb.ip, group: 'lan', mine: true, off: true,
+      src: `known hosts (${k.source || 'agent config'}); not answering now`, data: { neighbour: nb, own: { name: k.host, src: 'known hosts' }, known: k } });
+    if (gw) link(`ip:${gw.gateway}`, kid, 'offline', 'known hosts', false, `${k.host} is in this PC's known hosts but isn't answering`, 'lan');
   }
   const ts = snap.tailscale;
   if (ts && ts.self) {
@@ -126,7 +132,8 @@ function netGraph(snap, hostName = 'This PC', view = 'building', paired = [], de
     return { nodes: nodes.filter((n) => keep.has(n.id)), links: links.filter((l) => keep.has(l.a) && keep.has(l.b)), view };
   }
   // building: the router and the LAN, with this PC as one machine on it
-  const keep = new Set(nodes.filter((n) => n.group === 'lan' || n.kind === 'self').map((n) => n.id));
+  // no memory here: only what's online now
+  const keep = new Set(nodes.filter((n) => (n.group === 'lan' && !n.off) || n.kind === 'self').map((n) => n.id));
   return { nodes: nodes.filter((n) => keep.has(n.id)), links: links.filter((l) => keep.has(l.a) && keep.has(l.b)), view };
 }
 
@@ -247,7 +254,13 @@ function deckRenderNetMap(sec, mode = 'building') {
   }
   function draw() {
     size();
-    g = netGraph(snap, host, mode, DECK.hosts || [], DECK.host && DECK.host.addr, local);
+    const mem = mode === 'mine' ? store.get('deckNetLast', {}) : {};
+    g = netGraph(snap, host, mode, DECK.hosts || [], DECK.host && DECK.host.addr, local, mem);
+    if (mode === 'mine') {
+      // remember each own machine's latest online state, replacing the old one
+      for (const n of g.nodes) if (n.kind === 'device' && n.mine && !n.off && n.data.own) mem[n.data.own.name.toLowerCase()] = { neighbour: n.data.neighbour, at: new Date().toLocaleString() };
+      store.set('deckNetLast', mem);
+    }
     pos = netLayout(g, W, H);
     const P = (id) => pos[id] || { x: 500, y: 300 };
     const sig = (n) => JSON.stringify(n.data);
