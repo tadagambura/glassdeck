@@ -5,7 +5,7 @@
    guessed. */
 'use strict';
 
-if (typeof deckPage === 'function') deckPage({ id: 'connections', label: 'Connections', parent: 'cyber', icon: SVG.gear, cap: 'net.connections', order: 20, render: deckRenderConns });
+if (typeof deckPage === 'function') deckPage({ id: 'connections', label: 'Connections', parent: 'cyber', more: true, icon: SVG.gear, cap: 'net.connections', order: 20, render: deckRenderConns });
 
 function ncV4(ip) {
   const m = /^(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(ip || '');

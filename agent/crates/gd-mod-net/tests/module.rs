@@ -331,3 +331,17 @@ async fn known_hosts_are_pinged_at_most_once_a_minute_and_reported() {
     m.call(&CallCtx::for_test(), "snapshot", json!({})).await.unwrap();
     assert_eq!(src.0.lock().unwrap().len(), 1, "rate-limited");
 }
+
+#[test]
+fn lan_targets_are_the_default_routes_private_subnet() {
+    let ifs = vec![json!({ "name": "eno1", "addrs": [{ "addr": "192.168.1.219", "prefix": 24 }] })];
+    let rts = vec![json!({ "dst": "default", "dev": "eno1", "gateway": "192.168.1.254" })];
+    let t = lan_targets(&ifs, &rts);
+    assert_eq!(t.len(), 253);
+    assert!(!t.contains(&"192.168.1.219".parse().unwrap()) && t.contains(&"192.168.1.65".parse().unwrap()));
+    let wide = vec![json!({ "name": "eno1", "addrs": [{ "addr": "10.0.0.5", "prefix": 16 }] })];
+    assert!(lan_targets(&wide, &rts).is_empty(), "never sweeps more than a /24");
+    let public = vec![json!({ "name": "eno1", "addrs": [{ "addr": "81.2.3.4", "prefix": 24 }] })];
+    assert!(lan_targets(&public, &rts).is_empty());
+    assert!(!scan_lan(None) && scan_lan(Some(&json!({ "scan_lan": true }))));
+}

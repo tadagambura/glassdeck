@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
 
-const { netGraph, netLayout, NM_MAX_CTR } = createRequire(import.meta.url)('../ui/deck-netmap.js');
+const { netGraph, netLayout, isAway, NM_MAX_CTR } = createRequire(import.meta.url)('../ui/deck-netmap.js');
 const SNAP = JSON.parse(readFileSync(new URL('./mock-net.json', import.meta.url), 'utf8'));
 
 test('every node and link comes from a source, and links join real nodes', () => {
@@ -118,4 +118,17 @@ test('a paired PC is named on the LAN from its address, never added without a ne
   const ip = SNAP.neighbours.find((n) => n.dev === 'eno1' && n.ip !== '192.168.1.254').ip;
   const g2 = netGraph(SNAP, 'i7', 'mine', [{ name: 'Inspiron', addr: ip }]);
   assert.ok(g2.nodes.some((n) => n.label === 'Inspiron' && n.sub === ip));
+});
+
+test('Mobile Network Map: on only when the deck comes in over Tailscale', () => {
+  assert.equal(isAway('192.168.1.224'), false);
+  assert.equal(isAway('[::ffff:192.168.1.224]:49985'), false);
+  assert.equal(isAway('100.85.145.70'), true);
+  assert.equal(isAway(''), false);
+  const peer = SNAP.tailscale.peers[0];
+  const g = netGraph(SNAP, 'i7', 'mobile', [], `${peer.ips[0]}:8788`);
+  assert.equal(g.away, true);
+  assert.ok(g.nodes.some((n) => n.id === `ts:${peer.host}`), 'the deck, as its Tailscale peer');
+  assert.ok(g.nodes.some((n) => n.kind === 'gateway') && g.nodes.some((n) => n.kind === 'self'));
+  assert.ok(!g.nodes.some((n) => n.kind === 'device'), 'no home LAN strangers');
 });
