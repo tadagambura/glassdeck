@@ -2,6 +2,8 @@
 # Install:  install -Dm755 target/release/glassdeck ~/.local/bin/glassdeck
 #           install -Dm644 packaging/glassdeck.service ~/.config/systemd/user/glassdeck.service
 #           systemctl --user daemon-reload && systemctl --user enable --now glassdeck
+# Update:  agent/packaging/deploy.sh (builds, installs, restarts, health-checks,
+#           rolls back automatically); deploy.sh --rollback / --check
 # Logs:     journalctl --user -u glassdeck -f
 [Unit]
 Description=GlassDeck agent (control this PC from a paired deck)
