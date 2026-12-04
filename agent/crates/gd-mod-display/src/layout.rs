@@ -118,14 +118,14 @@ pub fn current_layout(state: &State) -> Vec<ApplyLogical> {
         .collect()
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ReqMonitor {
     pub connector: String,
     pub mode: String,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ReqLogical {
     pub x: i32,

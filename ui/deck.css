@@ -100,3 +100,10 @@
 .vdisplay-kb [data-mod].lock { background: rgba(37, 99, 235, 1); box-shadow: inset 0 -3px 0 #fff; }
 .vdisplay-kb .k-Space { flex: 0 1 420px; }
 .vdisplay-kb .k-Backspace, .vdisplay-kb .k-Enter, .vdisplay-kb .k-Tab { min-width: 80px; }
+
+.lay-list { display: flex; flex-direction: column; gap: 10px; margin-top: 14px; }
+.lay-row { align-items: center; gap: 10px; }
+.lay-name { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+.lay-name small { color: var(--ink-3, #888); }
+.lay-save { margin-top: 16px; gap: 10px; }
+.lay-save input { flex: 1; min-width: 0; }
