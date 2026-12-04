@@ -12,12 +12,15 @@ function deckRenderApps(sec) {
   let q = '';
   let onlyRunning = store.get('deckAppsRunning', false);
   let dead = false;
+  const placeOk = (deckCap('apps.place') || {}).status === 'available' && (deckCap('display.monitors') || {}).status !== 'unsupported';
+  let onScreen = store.get('deckAppsScreen', '');
   const iconsOk = (deckCap('apps.icons') || {}).status === 'available' && typeof GD.getBlob === 'function';
 
   sec.innerHTML = `
     <div class="card deck-card deck-wide ap-card">
       <div class="pr-tools">
         <input type="search" class="pr-search" placeholder="Find an app" autocomplete="off" spellcheck="false" data-q>
+        ${placeOk ? '<label class="ap-on">Open on <select data-on><option value="">Wherever it opens</option></select></label>' : ''}
         <div class="seg" data-show><button type="button" data-k="all">All</button><button type="button" data-k="run">Running</button></div>
       </div>
       <div class="ap-grid" data-grid><span class="hint">Loading…</span></div>
@@ -71,6 +74,22 @@ function deckRenderApps(sec) {
     }
   }
 
+  // real screens only (not the Extra Display); names from display.monitors
+  async function loadScreens() {
+    const sel = sec.querySelector('[data-on]');
+    if (!sel) return;
+    try {
+      const r = await deckCall('display.monitors');
+      const used = new Set((r.logical || []).flatMap((l) => (l.monitors || []).map((m) => m.connector)));
+      const mons = (r.monitors || []).filter((m) => !m.virtual && used.has(m.connector));
+      if (dead) return;
+      if (!mons.some((m) => m.connector === onScreen)) onScreen = '';
+      sel.innerHTML = '<option value="">Wherever it opens</option>' + mons.map((m) =>
+        `<option value="${esc(m.connector)}" ${m.connector === onScreen ? 'selected' : ''}>${esc(m.name)} (${esc(m.connector)})</option>`).join('');
+    } catch (e) { sel.closest('label').hidden = true; }
+    sel.addEventListener('change', () => { onScreen = sel.value; store.set('deckAppsScreen', onScreen); });
+  }
+
   sec.querySelector('[data-q]').addEventListener('input', (e) => { q = e.target.value; draw(); });
   segs.forEach((b) => b.addEventListener('click', () => {
     onlyRunning = b.dataset.k === 'run';
@@ -83,7 +102,7 @@ function deckRenderApps(sec) {
     if (!a) return;
     b.classList.add('busy');
     try {
-      await deckCall('apps.launch', { id: a.id });
+      await deckCall('apps.launch', onScreen ? { id: a.id, monitor: onScreen } : { id: a.id });
       toast(`Starting ${a.name}`);
       setTimeout(load, 2500); // it shows as running once it's up
     } catch (err) {
@@ -92,6 +111,7 @@ function deckRenderApps(sec) {
   });
 
   load();
+  loadScreens();
   const refresh = setInterval(load, 15000);
   return () => { dead = true; clearInterval(refresh); };
 }

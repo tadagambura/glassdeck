@@ -73,3 +73,6 @@
 .mon-actions { margin-top: 10px; align-items: center; gap: 10px; flex-wrap: wrap; }
 .mon-f { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 8px; }
 .mon-f select { min-width: 0; max-width: 62%; }
+
+.ap-on{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--muted,#aaa)}
+.ap-on select{max-width:220px}
