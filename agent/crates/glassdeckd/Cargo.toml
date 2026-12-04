@@ -26,6 +26,7 @@ tracing-subscriber.workspace = true
 zbus.workspace = true
 gd-mod-apps = { path = "../gd-mod-apps" }
 gd-mod-audio = { path = "../gd-mod-audio" }
+gd-mod-devices = { path = "../gd-mod-devices" }
 gd-mod-display = { path = "../gd-mod-display" }
 gd-mod-media = { path = "../gd-mod-media" }
 gd-mod-power = { path = "../gd-mod-power" }

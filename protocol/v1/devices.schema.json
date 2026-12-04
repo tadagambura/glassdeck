@@ -1,0 +1,158 @@
+{
+  "title": "devices: Device & Peripheral Studio (usb: monitor.read, Read)",
+  "$comment": "A gd-core SchemaStore bundle; see gen_modules.py.",
+  "$defs": {
+    "UsbParams": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:devices:UsbParams",
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false,
+      "description": "No parameters."
+    },
+    "UsbDevice": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:devices:UsbDevice",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[0-9]+-[0-9.]+$",
+          "description": "The USB port path, e.g. 1-9.3."
+        },
+        "vendor_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{4}$"
+        },
+        "product_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{4}$"
+        },
+        "manufacturer": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "product": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "speed_mbps": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "kinds": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "keyboard",
+              "mouse",
+              "controller",
+              "hid",
+              "audio",
+              "storage",
+              "camera",
+              "bluetooth",
+              "hub"
+            ]
+          },
+          "maxItems": 9
+        }
+      },
+      "required": [
+        "id",
+        "kinds",
+        "manufacturer",
+        "product",
+        "product_id",
+        "speed_mbps",
+        "vendor_id"
+      ],
+      "additionalProperties": false
+    },
+    "UsbResult": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:devices:UsbResult",
+      "type": "object",
+      "properties": {
+        "devices": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[0-9]+-[0-9.]+$",
+                "description": "The USB port path, e.g. 1-9.3."
+              },
+              "vendor_id": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{4}$"
+              },
+              "product_id": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{4}$"
+              },
+              "manufacturer": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "product": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "speed_mbps": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "kinds": {
+                "type": "array",
+                "items": {
+                  "enum": [
+                    "keyboard",
+                    "mouse",
+                    "controller",
+                    "hid",
+                    "audio",
+                    "storage",
+                    "camera",
+                    "bluetooth",
+                    "hub"
+                  ]
+                },
+                "maxItems": 9
+              }
+            },
+            "required": [
+              "id",
+              "kinds",
+              "manufacturer",
+              "product",
+              "product_id",
+              "speed_mbps",
+              "vendor_id"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 256
+        }
+      },
+      "required": [
+        "devices"
+      ],
+      "additionalProperties": false
+    }
+  }
+}
