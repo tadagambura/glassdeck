@@ -46,7 +46,7 @@ function deckRenderHosts(sec) {
         <div class="hs-top"><span class="status lv-${c.state === 'offline' ? '' : 'ok'}"><i></i></span>
           <div><b>${esc(c.name)}</b><span class="hint">${esc(c.addr || '')}</span></div>
           <span class="hs-state">${c.state}</span></div>
-        ${c.state === 'in use' ? '<p class="hs-health hint" data-health></p>' : ''}
+        ${c.state === 'in use' ? '<p class="hs-health hint" data-health></p><div class="hi-box" data-hist hidden></div>' : ''}
         <div class="hs-acts">
           ${c.tools.map(([id, l]) => `<button type="button" class="btn ghost" data-go="${id}">${l}</button>`).join('')}
           ${c.wake ? '<button type="button" class="btn" data-wake>Wake</button>' : ''}
@@ -56,6 +56,9 @@ function deckRenderHosts(sec) {
       </div>`).join('') || deckNote('No PCs yet', 'Pair one from Add a PC.');
     const h = box.querySelector('[data-health]');
     if (h) h.textContent = hostHealth(DECK.tele) || 'No live health from this PC.';
+    const hist = box.querySelector('[data-hist]');
+    // the hub records each PC under its hostname (hello.host.name)
+    if (hist && typeof deckHistory === 'function') deckHistory(hist, (DECK.hello && DECK.hello.host && DECK.hello.host.name) || (DECK.host && DECK.host.name));
   }
   async function load() {
     try { hosts = await GD.hosts(); DECK.hosts = hosts; } catch (e) { /* keep what we had */ }
