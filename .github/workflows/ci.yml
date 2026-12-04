@@ -371,6 +371,30 @@ jobs:
       - name: Test
         run: cargo test -p gd-core -p gd-net -p gd-client --locked
 
+  agent-windows:
+    name: Agent (Windows)
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: agent
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain
+        run: rustup toolchain install stable --profile minimal --component clippy && rustup default stable
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            agent/target
+          key: agent-win-${{ runner.os }}-${{ hashFiles('agent/Cargo.lock') }}
+      # Phase 2 groundwork: the whole agent builds on Windows; Linux-only
+      # modules report unsupported there instead of failing to compile.
+      - name: Lint
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Test
+        run: cargo test --workspace --locked
+
   deck:
     name: Deck core (${{ matrix.os }})
     strategy:

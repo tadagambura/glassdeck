@@ -24,8 +24,16 @@ impl Paths {
         if let Some(home) = env_dir("GLASSDECK_HOME") {
             return Self::under(home);
         }
+        #[cfg(windows)]
+        if let Some(app) = env_dir("APPDATA") {
+            // %APPDATA%\GlassDeck\Agent: config, state and run side by side
+            return Self::under(app.join("GlassDeck").join("Agent"));
+        }
         let home = env_dir("HOME").unwrap_or_else(|| PathBuf::from("."));
+        #[cfg(unix)]
         let uid = std::fs::metadata("/proc/self").map(|m| std::os::unix::fs::MetadataExt::uid(&m)).unwrap_or(0);
+        #[cfg(not(unix))]
+        let uid = 0;
         Self {
             config: env_dir("XDG_CONFIG_HOME").unwrap_or_else(|| home.join(".config")).join("glassdeck"),
             state: env_dir("XDG_STATE_HOME").unwrap_or_else(|| home.join(".local/state")).join("glassdeck"),

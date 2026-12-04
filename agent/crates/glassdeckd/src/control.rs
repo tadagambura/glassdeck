@@ -3,6 +3,8 @@
 //! `$XDG_RUNTIME_DIR/glassdeck` (0700), and only processes of the agent's own
 //! user are served (checked with SO_PEERCRED).
 
+#![cfg_attr(not(unix), allow(dead_code, unused_imports))] // the socket side is Unix-only for now
+
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -11,6 +13,7 @@ use gd_net::{DeviceStore, Pairing, Server};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+#[cfg(unix)]
 use tokio::net::{UnixListener, UnixStream};
 use tokio_util::sync::CancellationToken;
 
@@ -44,10 +47,12 @@ pub enum Request {
     },
 }
 
+#[cfg(unix)]
 pub fn own_uid() -> Option<u32> {
     std::os::unix::fs::MetadataExt::uid(&std::fs::metadata("/proc/self").ok()?).into()
 }
 
+#[cfg(unix)]
 /// Binds the socket, replacing a stale one, in a directory only we can enter.
 pub fn bind(path: &Path) -> std::io::Result<UnixListener> {
     use std::os::unix::fs::PermissionsExt;
@@ -63,6 +68,7 @@ pub fn bind(path: &Path) -> std::io::Result<UnixListener> {
     Ok(l)
 }
 
+#[cfg(unix)]
 pub async fn serve(listener: UnixListener, ctx: Arc<Ctx>, stop: CancellationToken) {
     let me = own_uid();
     loop {
@@ -85,16 +91,19 @@ pub async fn serve(listener: UnixListener, ctx: Arc<Ctx>, stop: CancellationToke
     }
 }
 
+#[cfg(unix)]
 async fn send(w: &mut (impl AsyncWriteExt + Unpin), v: &Value) -> std::io::Result<()> {
     let mut line = v.to_string();
     line.push('\n');
     w.write_all(line.as_bytes()).await
 }
 
+#[cfg(unix)]
 fn err(e: impl std::fmt::Display) -> Value {
     json!({ "ok": false, "error": e.to_string() })
 }
 
+#[cfg(unix)]
 async fn handle(stream: UnixStream, ctx: &Ctx) -> std::io::Result<()> {
     let (r, mut w) = stream.into_split();
     let mut lines = BufReader::new(r).lines();
@@ -143,6 +152,7 @@ struct Answer {
     approve: bool,
 }
 
+#[cfg(unix)]
 async fn pair(
     lines: &mut tokio::io::Lines<BufReader<tokio::net::unix::OwnedReadHalf>>,
     w: &mut tokio::net::unix::OwnedWriteHalf,
@@ -204,11 +214,32 @@ async fn pair(
 
 // ------------------------------------------------------------------ client side
 
+/// The control socket isn't on Windows yet (it will be a named pipe).
+#[cfg(not(unix))]
+pub struct Conn;
+
+#[cfg(not(unix))]
+impl Conn {
+    pub async fn open(_path: &Path, _req: &Request) -> Result<Self, String> {
+        Err("`glassdeck pair`, `devices` and `status` aren't available on Windows yet.".into())
+    }
+
+    pub async fn next(&mut self) -> Result<Option<Value>, String> {
+        Ok(None)
+    }
+
+    pub async fn send(&mut self, _v: &Value) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+#[cfg(unix)]
 pub struct Conn {
     lines: tokio::io::Lines<BufReader<tokio::net::unix::OwnedReadHalf>>,
     w: tokio::net::unix::OwnedWriteHalf,
 }
 
+#[cfg(unix)]
 impl Conn {
     pub async fn open(path: &Path, req: &Request) -> Result<Self, String> {
         let s = UnixStream::connect(path).await.map_err(|e| {

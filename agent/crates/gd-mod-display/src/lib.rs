@@ -355,7 +355,10 @@ impl Module for DisplayModule {
 
     async fn probe(&self, host: &Host) -> Vec<Capability> {
         let cap = Capability::available(CAPABILITY, 1, &["start", "stop", "list"]);
+        #[cfg(unix)]
         let bus = host.session_bus.clone();
+        #[cfg(not(unix))]
+        let bus: Option<zbus::Connection> = None; // desktop_problem() already says Windows isn't supported
         let problem = if let Some(p) = desktop_problem(&host.facts.desktop.kind, &host.facts.desktop.server) {
             Some(p.to_string())
         } else {

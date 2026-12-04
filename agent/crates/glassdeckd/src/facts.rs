@@ -8,6 +8,10 @@ fn os_release() -> Option<String> {
 }
 
 pub fn hostname() -> String {
+    #[cfg(windows)]
+    if let Some(n) = std::env::var("COMPUTERNAME").ok().filter(|s| !s.is_empty()) {
+        return n;
+    }
     std::fs::read_to_string("/proc/sys/kernel/hostname")
         .map(|s| s.trim().to_string())
         .ok()
@@ -37,7 +41,17 @@ async fn gnome_version(bus: Option<&zbus::Connection>) -> Option<String> {
     p.get_property::<String>("ShellVersion").await.ok()
 }
 
+#[cfg_attr(windows, allow(unreachable_code, unused_variables))]
 pub async fn detect(name: &str, session_bus: Option<&zbus::Connection>) -> HostFacts {
+    #[cfg(windows)]
+    {
+        return HostFacts {
+            os: "windows".into(),
+            os_version: None,
+            hostname: if name.is_empty() { hostname() } else { name.to_string() },
+            desktop: DesktopFacts { kind: "windows".into(), version: None, server: "windows".into() },
+        };
+    }
     let env = |k: &str| std::env::var(k).unwrap_or_default();
     let wayland = !env("WAYLAND_DISPLAY").is_empty();
     let x11 = !env("DISPLAY").is_empty();
