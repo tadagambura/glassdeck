@@ -242,3 +242,13 @@
 .nm-node:focus-visible .nm-dot { stroke-width: 4; stroke: #fff; }
 .nm-dev .nm-sub { display: none; }
 .nm-world.zoomed .nm-dev .nm-sub, .nm-dev.on .nm-sub { display: block; }
+
+/* Cyber Networking › Connections (deck-netconns.js) */
+.nc-h { margin: 10px 0 4px; font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: #94a3b8; }
+.nc-row { display: grid; grid-template-columns: 90px 1fr auto; gap: 10px; align-items: center; }
+.nc-port { font-family: ui-monospace, monospace; font-size: 13px; color: #cbd5e1; }
+.nc-kind { font-size: 11px; padding: 2px 8px; border-radius: 6px; background: rgba(148, 163, 184, .12); color: #94a3b8; }
+.nck-peer { color: #38bdf8; } .nck-ctr { color: #a5b4fc; } .nck-gateway { color: #fbbf24; } .nck-self { color: #4ade80; } .nck-device { color: #cbd5e1; }
+.nc-trace { display: flex; flex-direction: column; gap: 2px; }
+.nc-hop { display: flex; flex-direction: column; padding: 8px 12px; border-left: 2px solid rgba(74, 222, 128, .5); }
+.nc-hop.nc-arrow::before { content: '↓'; color: #64748b; font-size: 12px; }
