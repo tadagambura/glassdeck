@@ -302,6 +302,10 @@ hub = module("hub", "hub: settings shared between decks, and the homelab invento
     "EventsParams": obj({"from": MS, "to": MS, "host": STR}, required=[]),
     "Event": obj({"ts": MS, "host": STR, "kind": STR, "key": STR, "data": {"type": ["object", "null"]}}, desc="data null: the item went away."),
     "EventsResult": obj({"events": arr(ref("Event"), maxItems=1000)}),
+    "ReportEntry": obj({"ts": MS, "kind": {"enum": ["snapshot", "telemetry"]}, "data": {"type": "object"}},
+                       desc="One reading an agent queued: a net.snapshot result or a system.telemetry event."),
+    "ReportParams": obj({"batch": arr(ref("ReportEntry"), maxItems=120)}),
+    "ReportResult": obj({"accepted": {**U64, "description": "Entries recorded now; ones already taken before are skipped, so resending is safe."}}),
 })
 
 # --------------------------------------------------------------------- net

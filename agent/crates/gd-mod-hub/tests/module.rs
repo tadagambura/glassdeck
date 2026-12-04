@@ -121,5 +121,10 @@ async fn registers_with_the_router() {
     let dir = tempfile::tempdir().unwrap();
     let mut r = Router::new(store(), AuditLog::new(dir.path().join("audit.jsonl")));
     r.register(gd_mod_hub::module(dir.path().to_path_buf(), None)).unwrap();
-    assert!(r.methods().iter().all(|m| m.scope == "hub.sync"));
+    // decks read and sync with hub.sync; only reporting agents get hub.report
+    assert!(r.methods().iter().all(|m| if m.method == "hub.report" {
+        m.scope == "hub.report"
+    } else {
+        m.scope == "hub.sync"
+    }));
 }

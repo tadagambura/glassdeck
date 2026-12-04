@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures::StreamExt;
-use gd_core::{Caller, DeviceId, Router, SessionId};
+use gd_core::{Caller, DeviceId, Router, SessionId, error};
 use gd_mod_hub::{HubModule, now_ms};
 use serde_json::json;
 use tokio_util::sync::CancellationToken;
@@ -46,6 +46,10 @@ pub async fn run(router: Arc<Router>, hub: Arc<HubModule>, host: String, stop: C
                             _ => {}
                         }
                     }
+                    // the net module is switched off on this PC: nothing to record, ever
+                    Err(e) if absent(e.code) => {
+                        if !warned { warned = true; tracing::info!("hub: net module is off; not recording network history"); }
+                    }
                     Err(e) if !warned => { warned = true; tracing::warn!(error = %e.message, "hub: no network snapshot to record"); }
                     Err(_) => {}
                 }
@@ -60,7 +64,13 @@ pub async fn run(router: Arc<Router>, hub: Arc<HubModule>, host: String, stop: C
     }
 }
 
-async fn telemetry(router: Arc<Router>, hub: Arc<HubModule>, host: String, stop: CancellationToken) {
+/// A module that isn't registered (switched off in config) answers this way.
+fn absent(code: i32) -> bool {
+    code == error::METHOD_NOT_FOUND
+}
+
+/// Returns when stopping, or at once when the system module is off.
+pub async fn telemetry(router: Arc<Router>, hub: Arc<HubModule>, host: String, stop: CancellationToken) {
     loop {
         match router
             .subscribe(&caller(), stop.child_token(), "system.telemetry", json!({ "interval_ms": TELEMETRY_EVERY_MS }))
@@ -76,9 +86,38 @@ async fn telemetry(router: Arc<Router>, hub: Arc<HubModule>, host: String, stop:
                     }
                 }
             }
+            Err(e) if absent(e.code) => {
+                tracing::info!("hub: system module is off; not recording telemetry history");
+                return;
+            }
             Err(e) => tracing::warn!(error = %e.message, "hub: no telemetry to record"),
         }
         // the stream ended or never started: try again later, unless stopping
         tokio::select! { _ = stop.cancelled() => return, _ = tokio::time::sleep(Duration::from_secs(60)) => {} }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use gd_core::{AuditLog, SchemaStore};
+
+    /// With system and net switched off (not registered), the recorder doesn't
+    /// spin: telemetry returns at once, and the snapshot loop just idles.
+    #[tokio::test]
+    async fn modules_switched_off_are_skipped_quietly() {
+        let dir = tempfile::tempdir().unwrap();
+        let router = Arc::new(Router::new(SchemaStore::new(), AuditLog::new(dir.path().join("audit.jsonl"))));
+        let hub = gd_mod_hub::hub(dir.path().to_path_buf(), Some(&json!({ "enabled": true })));
+        let stop = CancellationToken::new();
+        let t = tokio::time::timeout(
+            Duration::from_secs(2),
+            telemetry(router.clone(), hub.clone(), "h".into(), stop.clone()),
+        )
+        .await;
+        assert!(t.is_ok(), "telemetry gave up instead of retrying forever");
+        let e = router.call(&caller(), stop.child_token(), "net.snapshot", json!({})).await.unwrap_err();
+        assert!(absent(e.code), "an unregistered module reads as absent: {}", e.code);
     }
 }

@@ -650,6 +650,91 @@
         "events"
       ],
       "additionalProperties": false
+    },
+    "ReportEntry": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:hub:ReportEntry",
+      "type": "object",
+      "properties": {
+        "ts": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Unix time in milliseconds."
+        },
+        "kind": {
+          "enum": [
+            "snapshot",
+            "telemetry"
+          ]
+        },
+        "data": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "data",
+        "kind",
+        "ts"
+      ],
+      "additionalProperties": false,
+      "description": "One reading an agent queued: a net.snapshot result or a system.telemetry event."
+    },
+    "ReportParams": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:hub:ReportParams",
+      "type": "object",
+      "properties": {
+        "batch": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "ts": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Unix time in milliseconds."
+              },
+              "kind": {
+                "enum": [
+                  "snapshot",
+                  "telemetry"
+                ]
+              },
+              "data": {
+                "type": "object"
+              }
+            },
+            "required": [
+              "data",
+              "kind",
+              "ts"
+            ],
+            "additionalProperties": false,
+            "description": "One reading an agent queued: a net.snapshot result or a system.telemetry event."
+          },
+          "maxItems": 120
+        }
+      },
+      "required": [
+        "batch"
+      ],
+      "additionalProperties": false
+    },
+    "ReportResult": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:hub:ReportResult",
+      "type": "object",
+      "properties": {
+        "accepted": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Entries recorded now; ones already taken before are skipped, so resending is safe."
+        }
+      },
+      "required": [
+        "accepted"
+      ],
+      "additionalProperties": false
     }
   }
 }

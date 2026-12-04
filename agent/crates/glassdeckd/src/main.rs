@@ -197,7 +197,8 @@ async fn run(paths: Paths) -> Result<(), String> {
     server.set_wake_macs(facts::wake_macs());
     let stop = CancellationToken::new();
     if hub.enabled() {
-        tokio::spawn(recorder::run(router.clone(), hub.clone(), name.clone(), stop.clone()));
+        // history is keyed by host id (the fingerprint decks pin), like reporting agents
+        tokio::spawn(recorder::run(router.clone(), hub.clone(), server.host_id().to_string(), stop.clone()));
     }
 
     let mut listening = Vec::new();
