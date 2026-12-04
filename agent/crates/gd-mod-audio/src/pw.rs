@@ -128,6 +128,9 @@ pub fn mixer(text: &str) -> Result<Mixer, String> {
             }
             "Stream/Output/Audio" | "Stream/Input/Audio" => {
                 let Some(app) = s(p, "application.name").or_else(|| s(p, "node.name")) else { continue };
+                if app == crate::meter::METER_APP {
+                    continue; // our own level captures aren't the person's sound
+                }
                 let record = class == "Stream/Input/Audio";
                 // playback streams feed a device; record streams are fed by one
                 let device = links

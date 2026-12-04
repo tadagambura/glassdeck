@@ -241,3 +241,74 @@ fn switching_and_moving_are_consequential() {
     assert_eq!(risk("stream_set"), Risk::Benign);
     assert_eq!(risk("set_volume"), Risk::Benign);
 }
+
+// ---- levels: a fake meter that sends known samples
+struct Tone(Vec<f32>);
+#[async_trait]
+impl gd_mod_audio::meter::Meter for Tone {
+    async fn open(&self, node: &str, monitor: bool) -> Result<futures::stream::BoxStream<'static, Vec<u8>>, String> {
+        assert!(monitor, "the i7's only device is an output: read via its monitor");
+        assert_eq!(node, "alsa_output.pci-0000_01_00.1.hdmi-stereo");
+        let bytes: Vec<u8> = self.0.iter().flat_map(|v| v.to_le_bytes()).collect();
+        // split mid-sample to check partial samples carry over
+        let (a, b) = bytes.split_at(6);
+        Ok(futures::stream::iter(vec![a.to_vec(), b.to_vec()]).chain(futures::stream::pending()).boxed())
+    }
+}
+
+#[test]
+fn peaks_from_samples() {
+    use gd_mod_audio::meter::{db, peak};
+    let mut rest = Vec::new();
+    let bytes: Vec<u8> = [0.1f32, -0.5, 0.25].iter().flat_map(|v| v.to_le_bytes()).collect();
+    assert_eq!(peak(&mut rest, &bytes[..6]), 0.1, "one whole sample so far");
+    assert_eq!(rest.len(), 2);
+    assert_eq!(peak(&mut rest, &bytes[6..]), 0.5);
+    assert!(rest.is_empty());
+    assert_eq!(peak(&mut Vec::new(), &f32::NAN.to_le_bytes()), 0.0, "NaN is ignored");
+    assert_eq!(peak(&mut Vec::new(), &3.0f32.to_le_bytes()), 1.0, "clipped at full scale");
+    assert_eq!(db(0.0), -90.0);
+    assert!((db(0.5) + 6.02).abs() < 0.01);
+}
+
+#[tokio::test]
+async fn levels_topic_sends_real_peaks_then_null_when_quiet() {
+    let m = AudioModule::new(Arc::new(Fake::default())).with_meter(Arc::new(Tone(vec![0.2, -0.8, 0.1])));
+    let s = store();
+    let mut st = m.subscribe(&ctx(), "levels", json!({ "interval_ms": 50 })).await.unwrap();
+    let first = st.next().await.unwrap();
+    s.check(&schema_id("LevelsEvent"), &first).unwrap();
+    assert_eq!(first["levels"][0]["id"], 135);
+    assert_eq!(first["levels"][0]["peak"], 0.8);
+    // nothing more arrives: the next interval has no data, which is null, not a made-up 0
+    let second = st.next().await.unwrap();
+    assert_eq!(second["levels"][0]["peak"], Value::Null);
+}
+
+#[tokio::test]
+async fn meter_streams_are_not_shown_as_apps() {
+    let mut v: Vec<Value> = serde_json::from_str(&dump()).unwrap();
+    v.push(json!({ "id": 777, "type": "PipeWire:Interface:Node",
+        "info": { "state": "running", "props": { "media.class": "Stream/Input/Audio", "application.name": "glassdeck-meter", "node.name": "glassdeck-meter" }, "params": {} } }));
+    let mx = pw::mixer(&serde_json::to_string(&v).unwrap()).unwrap();
+    assert!(mx.streams.iter().all(|s| s.app != "glassdeck-meter"));
+}
+
+/// Reads real levels from this machine's PipeWire for 1 s. Read-only.
+#[tokio::test]
+#[ignore]
+async fn live_levels() {
+    let m = AudioModule::new(Arc::new(gd_mod_audio::Commands));
+    let mx = m.call(&ctx(), "mixer", json!({})).await.unwrap();
+    let ids: Vec<Value> = mx["outputs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|d| d["node_name"] == "gd-test-sink")
+        .map(|d| d["id"].clone())
+        .collect();
+    let mut st = m.subscribe(&ctx(), "levels", json!({ "interval_ms": 250, "ids": ids })).await.unwrap();
+    for _ in 0..4 {
+        eprintln!("{}", st.next().await.unwrap());
+    }
+}

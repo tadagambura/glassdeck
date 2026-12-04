@@ -835,6 +835,113 @@
         "streams"
       ],
       "additionalProperties": false
+    },
+    "LevelsTopicParams": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:audio:LevelsTopicParams",
+      "type": "object",
+      "properties": {
+        "interval_ms": {
+          "type": "integer",
+          "minimum": 50,
+          "maximum": 2000,
+          "default": 100
+        },
+        "ids": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "PipeWire node id, as listed by mixer."
+          },
+          "maxItems": 8
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "Level": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:audio:Level",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "PipeWire node id, as listed by mixer."
+        },
+        "peak": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 1
+        },
+        "db": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": -90,
+          "maximum": 0
+        }
+      },
+      "required": [
+        "db",
+        "id",
+        "peak"
+      ],
+      "additionalProperties": false,
+      "description": "The loudest sample since the last event, read from PipeWire; null when the device sent nothing in that time."
+    },
+    "LevelsEvent": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:audio:LevelsEvent",
+      "type": "object",
+      "properties": {
+        "levels": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "PipeWire node id, as listed by mixer."
+              },
+              "peak": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "minimum": 0,
+                "maximum": 1
+              },
+              "db": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "minimum": -90,
+                "maximum": 0
+              }
+            },
+            "required": [
+              "db",
+              "id",
+              "peak"
+            ],
+            "additionalProperties": false,
+            "description": "The loudest sample since the last event, read from PipeWire; null when the device sent nothing in that time."
+          },
+          "maxItems": 8
+        }
+      },
+      "required": [
+        "levels"
+      ],
+      "additionalProperties": false
     }
   }
 }
