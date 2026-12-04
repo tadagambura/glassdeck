@@ -34,7 +34,7 @@
   let caps = [
     'system.telemetry', 'system.sensors', 'system.gpu', 'process.list', 'audio.mixer', 'media.mpris',
     'soundboard', 'soundboard.upload', 'apps.launch', 'apps.icons', 'power.lock', 'power.suspend', 'power.reboot', 'power.shutdown',
-    'display.virtual', 'services',
+    'display.virtual', 'services', 'net.snapshot',
   ].map((id) => ({ id, status: 'available', consent: 'none', operations: [], note: null }));
   const MOCK_METHODS = [
     ['apps.icon_token', 'apps.launch', 'read'], ['apps.launch', 'apps.launch', 'benign'], ['apps.list', 'apps.launch', 'read'],
@@ -42,7 +42,7 @@
     ['power.cancel', 'power.shutdown', 'benign'], ['power.lock', 'power.lock', 'benign'], ['power.reboot', 'power.shutdown', 'destructive'],
     ['power.shutdown', 'power.shutdown', 'destructive'], ['power.suspend', 'power.shutdown', 'destructive'],
     ['process.end', 'process.kill', 'consequential'], ['process.list', 'monitor.read', 'read'], ['system.info', 'monitor.read', 'read'],
-    ['services.list', 'monitor.read', 'read'], ['services.start', 'services.control', 'consequential'], ['services.stop', 'services.control', 'consequential'],
+    ['services.list', 'monitor.read', 'read'], ['net.snapshot', 'monitor.read', 'read'], ['services.start', 'services.control', 'consequential'], ['services.stop', 'services.control', 'consequential'],
     ['services.restart', 'services.control', 'consequential'], ['services.enable', 'services.manage', 'destructive'], ['services.disable', 'services.manage', 'destructive'],
   ].map(([method, scope, risk]) => ({ method, scope, risk }));
   const hello = () => ({
