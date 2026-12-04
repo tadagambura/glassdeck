@@ -25,6 +25,7 @@ fn module(gpu: bool) -> SystemModule {
     SystemModule::new(Sources {
         root: fixture(),
         df: cat("df.txt"),
+        nvml: false,
         nvidia_smi: if gpu { cat("nvidia-smi-q.xml") } else { None },
     })
 }
@@ -195,4 +196,29 @@ async fn live_host() {
     let v = testing::event_from(&m, 1.0).await.unwrap();
     store().check(&schema_id("TelemetryEvent"), &v).unwrap();
     eprintln!("{}", serde_json::to_string_pretty(&v).unwrap());
+}
+
+/// On a machine with an NVIDIA driver: NVML and nvidia-smi agree, and NVML is fast.
+/// `cargo test -p gd-mod-system --test module nvml_live -- --ignored --nocapture`
+#[tokio::test]
+#[ignore = "needs an NVIDIA GPU"]
+async fn nvml_live() {
+    let smi = SystemModule::new(Sources { nvml: false, ..Sources::default() });
+    let nv = SystemModule::new(Sources { nvidia_smi: None, ..Sources::default() });
+    let info = |v: &Value| v["gpus"].clone();
+    let t = std::time::Instant::now();
+    let a = smi.call(&ctx(), "info", json!({})).await.unwrap();
+    let smi_ms = t.elapsed().as_millis();
+    let _ = nv.call(&ctx(), "info", json!({})).await.unwrap(); // loads the library
+    let t = std::time::Instant::now();
+    let b = nv.call(&ctx(), "info", json!({})).await.unwrap();
+    let nv_ms = t.elapsed().as_millis();
+    eprintln!("nvidia-smi {smi_ms} ms: {}\nNVML {nv_ms} ms: {}", info(&a), info(&b));
+    assert_eq!(info(&a), info(&b));
+    let mut s = nv.subscribe(&ctx(), "telemetry", json!({"interval_ms": 1000})).await.unwrap();
+    let _ = s.next().await.unwrap();
+    let ev = s.next().await.unwrap();
+    store().check(&schema_id("TelemetryEvent"), &ev).unwrap();
+    eprintln!("telemetry gpus: {}", ev["gpus"]);
+    assert!(ev["gpus"][0]["util_pct"].is_number());
 }
