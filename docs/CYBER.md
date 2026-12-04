@@ -4,6 +4,8 @@ Cyber Networking is one of the deck's five top-level pages (Home, Media, My Apps
 
 **Real data only.** Every host, link and number comes from a source named on screen. Nothing animates unless a reading changed. A link is labelled **confirmed** (a source reported it) or **inferred** (deduced, with the reason shown). Nothing is drawn that no source reported. Missing data is shown as missing, not as zero.
 
+> **Redesign 2026-12-04:** Services leaves this page; the main view is **Archie's Network** (Tada's devices, from the registry), and the map below is the **Network Map** of the wider home network. See docs/REGISTRY.md.
+
 ## 1. The three views
 
 ### 1.1 Network Map (2D, interactive)
