@@ -404,7 +404,6 @@ function deckRenderEmpty(state, why) {
 function deckNotYet(title, text) {
   return (sec) => { sec.innerHTML = `<div class="card deck-card deck-wide"><b class="c-title">${esc(title)}</b><p class="deck-p">${esc(text)}</p><span class="hint">Not built yet.</span></div>`; return null; };
 }
-deckPage({ id: 'monitors', label: 'Monitors', parent: 'displays', cap: null, order: 0, render: deckNotYet('Monitors', 'Monitor info and arrangement for this PC will show here.') });
 deckPage({ id: 'network', label: 'Network', parent: 'cyber', cap: null, order: 0, render: deckNotYet('Cyber Networking', 'Network tools for this PC will show here.') });
 
 deckPage({ id: 'overview', label: 'Overview', parent: 'home', cap: null, order: 0, render: deckRenderHome });

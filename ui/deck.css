@@ -61,3 +61,15 @@
 .deck-subtabs { margin-left: 16px; align-self: center; }
 .deck-subtabs button { padding: 0 14px; }
 .trow:has(.deck-subtabs) h1 { flex: none; }
+/* Displays › Monitors */
+.mon-stage { position: relative; margin-top: 10px; border-radius: 12px; background: rgba(0, 0, 0, .35); border: 1px solid var(--line); touch-action: none; }
+.mon-box { position: absolute; box-sizing: border-box; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+  border-radius: 8px; background: rgba(255, 255, 255, .08); border: 2px solid rgba(255, 255, 255, .25); color: var(--ink-1, #fff); overflow: hidden; cursor: grab; user-select: none; }
+.mon-box b { font-size: 13px; text-align: center; padding: 0 6px; }
+.mon-box small { font-size: 11px; opacity: .7; }
+.mon-box.main { border-color: var(--accent, #2fd17a); }
+.mon-box.virt { border-style: dashed; opacity: .6; cursor: default; }
+.mon-box.drag { cursor: grabbing; background: rgba(255, 255, 255, .16); z-index: 2; }
+.mon-actions { margin-top: 10px; align-items: center; gap: 10px; flex-wrap: wrap; }
+.mon-f { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 8px; }
+.mon-f select { min-width: 0; max-width: 62%; }
