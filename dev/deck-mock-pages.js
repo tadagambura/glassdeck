@@ -179,6 +179,25 @@
     });
     return Object.assign({}, netSnap, { taken_at: new Date().toISOString() });
   });
+  // made-up sockets: documentation addresses, plus the router, the LAN and the
+  // tailnet peer from the scrubbed snapshot so traces have something to name
+  M.on('net.connections', () => {
+    const c = (proto, local, lp, remote, rp, state, pid, process) => ({ proto, local, local_port: lp, remote, remote_port: rp, state, pid, process });
+    const rows = [
+      c('tcp', '0.0.0.0', 22, null, null, 'listen', null, null),
+      c('tcp', '::', 8788, null, null, 'listen', 4242, 'glassdeck'),
+      c('tcp', '127.0.0.1', 11434, null, null, 'listen', 1800, 'ollama'),
+      c('udp', '0.0.0.0', 5353, null, null, 'listen', null, null),
+      c('tcp', '192.168.1.219', 8788, '192.168.1.224', 51544, 'established', 4242, 'glassdeck'),
+      c('tcp', '192.168.1.219', 22, '192.168.1.224', 50110, 'established', null, null),
+      c('tcp', '100.88.10.30', 41022, '100.82.124.8', 22, 'established', 3001, 'ssh'),
+      c('tcp', '192.168.1.219', 53120, '198.51.100.7', 443, 'established', 2200, 'firefox'),
+      c('tcp', '192.168.1.219', 53122, '198.51.100.7', 443, 'established', 2200, 'firefox'),
+      c('tcp', '192.168.1.219', 53130, '203.0.113.20', 443, 'time_wait', null, null),
+      c('tcp', '172.19.0.1', 40100, '172.19.0.3', 5432, 'established', 5100, 'node'),
+    ];
+    return { connections: rows, total: rows.length, unowned: rows.filter((r) => r.pid === null).length };
+  });
   M.on('services.list', () => ({ units: units.map((u) => Object.assign({}, u)), buses: { system: true, user: true } }));
   const find = ({ name, bus }) => units.find((u) => u.name === name && u.bus === bus);
   const polkit = (u) => { if (u.bus === 'system' && u.name === 'docker.service') { throw { kind: 'rpc', code: -32000, data: { reason: 'polkit' }, message: "The PC doesn't let GlassDeck do that to docker.service: polkit needs an administrator's password for that, and the deck can't give one." }; } };
