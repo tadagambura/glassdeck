@@ -84,6 +84,7 @@ function monScreens(data) {
 
 function deckMonitorsPage(sec) {
   let data = null, screens = [], dirty = false, busy = false, err = '';
+  let mode = 'place', open = null, apps = [], appsErr = '', pick = null;
   const scopes = () => ((DECK.hello && DECK.hello.device && DECK.hello.device.scopes) || []);
   const canArrange = () => data && data.can_change && scopes().includes('display.configure');
   const monOf = (s) => data.monitors.find((m) => m.connector === s.connector);
@@ -107,68 +108,171 @@ function deckMonitorsPage(sec) {
       sec.innerHTML = `<div class="card deck-card deck-wide"><b class="c-title">Monitors</b><p class="deck-p">${esc(err || 'Reading the monitors…')}</p></div>`;
       return;
     }
-    const edit = screens.filter((s) => !s.virtual);
     const why = !data.can_change ? 'GNOME lets GlassDeck read the monitors but not rearrange them.'
       : !scopes().includes('display.configure') ? `Rearranging needs permission. On the PC, run: glassdeck devices grant "${(DECK.hello.device || {}).name || 'this deck'}" display.configure` : '';
+    const hint = mode === 'place'
+      ? (apps.length ? 'Drag an app onto a screen to open it there, or tap an app and then a screen.' : esc(appsErr || 'Reading your apps…'))
+      : (canArrange() ? 'Drag a screen to move it. It snaps to the others.' : esc(why));
     sec.innerHTML = `
-      <div class="card deck-card deck-wide">
-        <b class="c-title">Arrangement</b><span class="c-sub">${canArrange() ? 'Drag a screen to move it. It snaps to the others.' : esc(why)}</span>
+      <div class="card deck-card deck-wide mon-card-main">
+        <div class="row mon-top">
+          <div class="seg mon-mode" role="group" aria-label="Mode">
+            <button class="btn${mode === 'place' ? ' on' : ''}" type="button" data-m="place">Place apps</button>
+            <button class="btn${mode === 'arrange' ? ' on' : ''}" type="button" data-m="arrange">Arrange screens</button>
+          </div>
+        </div>
+        <span class="c-sub">${hint}</span>
+        ${mode === 'place' ? `<div class="mon-apps" data-noswipe>${apps.map((x, i) => `<button class="btn mon-app${pick === x.id ? ' on' : ''}" type="button" data-a="${i}">${esc(x.name)}${x.running ? ' <i class="mon-dot" title="running"></i>' : ''}</button>`).join('')}</div>` : ''}
         <div class="mon-stage" data-stage data-noswipe></div>
         ${err ? `<p class="deck-err">${esc(err)}</p>` : ''}
-        <div class="row mon-actions">
+        ${mode === 'arrange' ? `<div class="row mon-actions">
           <button class="btn primary" type="button" data-apply ${canArrange() && dirty && !busy ? '' : 'disabled'}>Apply</button>
           <button class="btn" type="button" data-reset ${dirty && !busy ? '' : 'disabled'}>Reset</button>
           <span class="hint">You get ${data.revert_after_s || 15} s to keep a change, or it goes back by itself.</span>
-        </div>
-      </div>
-      ${edit.map((s, i) => {
-        const mon = monOf(s), mode = modeOf(s);
-        const modes = mon.modes.map((m) => `<option value="${esc(m.id)}" ${m.id === s.mode ? 'selected' : ''}>${m.width}×${m.height} · ${fmtHz(m.refresh)}${m.preferred ? ' (best)' : ''}</option>`).join('');
-        const scales = mode.scales.map((v) => `<option value="${v}" ${Math.abs(v - s.scale) < 0.001 ? 'selected' : ''}>${Math.round(v * 100)}%</option>`).join('');
-        const rot = MON_ROTATIONS.map(([v, l]) => `<option value="${v}" ${v === s.transform ? 'selected' : ''}>${l}</option>`).join('');
-        const dis = canArrange() && !busy ? '' : 'disabled';
-        return `<div class="card deck-card mon-card" data-i="${i}">
-          <b class="c-title">${esc(mon.name)}</b><span class="c-sub">${esc(s.connector)}${mon.builtin ? ' · built in' : ''}${s.primary ? ' · main screen' : ''}</span>
-          <label class="mon-f"><span>Resolution</span><select data-k="mode" ${dis}>${modes}</select></label>
-          <label class="mon-f"><span>Scale</span><select data-k="scale" ${dis}>${scales}</select></label>
-          <label class="mon-f"><span>Rotation</span><select data-k="transform" ${dis}>${rot}</select></label>
-          <label class="mon-f"><span>Main screen</span><input type="radio" name="mon-primary" data-k="primary" ${s.primary ? 'checked' : ''} ${dis}></label>
-        </div>`;
-      }).join('')}
-      ${screens.some((s) => s.virtual) ? '<div class="card deck-card deck-wide"><span class="hint">Extra Display screens are shown dashed. GNOME places them; they aren\'t arranged here.</span></div>' : ''}`;
+        </div>` : ''}
+      </div>`;
     drawStage();
-    sec.querySelectorAll('.mon-card').forEach((card) => {
-      const s = edit[+card.dataset.i];
-      card.querySelectorAll('[data-k]').forEach((el) => el.addEventListener('change', () => {
-        const k = el.dataset.k;
-        if (k === 'mode') { s.mode = el.value; const sc = modeOf(s).scales; if (!sc.some((v) => Math.abs(v - s.scale) < 0.001)) s.scale = sc[0]; }
-        if (k === 'scale') s.scale = +el.value;
-        if (k === 'transform') s.transform = +el.value;
-        if (k === 'primary') edit.forEach((x) => { x.primary = x === s; });
-        resize(s);
-        // keep everything touching after a size change
-        const others = screens.filter((x) => x !== s);
-        Object.assign(s, MonLayout.snap(s, others));
-        dirty = true;
-        draw();
-      }));
-    });
+    sec.querySelectorAll('[data-m]').forEach((b) => b.addEventListener('click', () => { mode = b.dataset.m; pick = null; draw(); }));
+    sec.querySelectorAll('[data-a]').forEach((b) => wireApp(b, apps[+b.dataset.a]));
     const apply = sec.querySelector('[data-apply]');
-    apply.addEventListener('click', applyLayout);
-    sec.querySelector('[data-reset]').addEventListener('click', load);
+    if (apply) apply.addEventListener('click', applyLayout);
+    const reset = sec.querySelector('[data-reset]');
+    if (reset) reset.addEventListener('click', load);
+  }
+
+  /** The floating info and settings window for the monitor named in `open`. */
+  function popHtml() {
+    const s = screens.find((x) => x.connector === open);
+    if (!s) return '';
+    const mon = monOf(s), mode = modeOf(s);
+    const info = `${esc(s.connector)}${mon.builtin ? ' · built in' : ''}${s.virtual ? ' · Extra Display' : ''}${s.primary ? ' · main screen' : ''}`;
+    const geo = `${mode.width}×${mode.height} · ${fmtHz(mode.refresh)} · ${Math.round(s.scale * 100)}%`;
+    if (s.virtual) {
+      return `<div class="mon-pop" role="dialog" aria-label="${esc(mon.name)}"><div class="row mon-pop-h"><b>${esc(mon.name)}</b><button class="btn mon-x" type="button" data-x aria-label="Close">✕</button></div>
+        <span class="c-sub">${info}</span><p class="deck-p">${geo}</p><span class="hint">GNOME places Extra Display screens; they aren't arranged here.</span></div>`;
+    }
+    const modes = mon.modes.map((m) => `<option value="${esc(m.id)}" ${m.id === s.mode ? 'selected' : ''}>${m.width}×${m.height} · ${fmtHz(m.refresh)}${m.preferred ? ' (best)' : ''}</option>`).join('');
+    const scales = mode.scales.map((v) => `<option value="${v}" ${Math.abs(v - s.scale) < 0.001 ? 'selected' : ''}>${Math.round(v * 100)}%</option>`).join('');
+    const rot = MON_ROTATIONS.map(([v, l]) => `<option value="${v}" ${v === s.transform ? 'selected' : ''}>${l}</option>`).join('');
+    const dis = canArrange() && !busy ? '' : 'disabled';
+    return `<div class="mon-pop" role="dialog" aria-label="${esc(mon.name)}">
+      <div class="row mon-pop-h"><b>${esc(mon.name)}</b><button class="btn mon-x" type="button" data-x aria-label="Close">✕</button></div>
+      <span class="c-sub">${info}</span>
+      <label class="mon-f"><span>Resolution</span><select data-k="mode" ${dis}>${modes}</select></label>
+      <label class="mon-f"><span>Scale</span><select data-k="scale" ${dis}>${scales}</select></label>
+      <label class="mon-f"><span>Rotation</span><select data-k="transform" ${dis}>${rot}</select></label>
+      <label class="mon-f"><span>Main screen</span><input type="checkbox" data-k="primary" ${s.primary ? 'checked disabled' : ''} ${dis}></label>
+      ${dis ? `<span class="hint">${esc(why0())}</span>` : '<span class="hint">Changes apply with Apply under Arrange screens.</span>'}
+    </div>`;
+  }
+  const why0 = () => (!data.can_change ? 'GNOME doesn\'t let GlassDeck change monitors.' : 'Changing monitors needs the display.configure permission.');
+
+  function wirePop(pop) {
+    pop.querySelector('[data-x]').addEventListener('click', () => { open = null; draw(); });
+    const s = screens.find((x) => x.connector === open);
+    const edit = screens.filter((x) => !x.virtual);
+    pop.querySelectorAll('[data-k]').forEach((el) => el.addEventListener('change', () => {
+      const k = el.dataset.k;
+      if (k === 'mode') { s.mode = el.value; const sc = modeOf(s).scales; if (!sc.some((v) => Math.abs(v - s.scale) < 0.001)) s.scale = sc[0]; }
+      if (k === 'scale') s.scale = +el.value;
+      if (k === 'transform') s.transform = +el.value;
+      if (k === 'primary') edit.forEach((x) => { x.primary = x === s; });
+      resize(s);
+      Object.assign(s, MonLayout.snap(s, screens.filter((x) => x !== s)));
+      dirty = true;
+      mode = 'arrange';
+      draw();
+    }));
+  }
+
+  /** An app chip: drag it onto a screen, or tap it and then tap a screen. */
+  function wireApp(b, app) {
+    b.addEventListener('pointerdown', (e) => {
+      const sx = e.clientX, sy = e.clientY;
+      let ghost = null;
+      b.setPointerCapture(e.pointerId);
+      const over = (ev) => {
+        const el = document.elementFromPoint(ev.clientX, ev.clientY);
+        return el && el.closest('.mon-box:not(.virt)');
+      };
+      const move = (ev) => {
+        if (!ghost && Math.hypot(ev.clientX - sx, ev.clientY - sy) < 8) return;
+        if (!ghost) { ghost = document.createElement('div'); ghost.className = 'mon-ghost'; ghost.textContent = app.name; document.body.appendChild(ghost); }
+        ghost.style.left = `${ev.clientX}px`; ghost.style.top = `${ev.clientY}px`;
+        sec.querySelectorAll('.mon-box').forEach((x) => x.classList.toggle('drop', x === over(ev)));
+      };
+      const up = (ev) => {
+        b.removeEventListener('pointermove', move);
+        b.removeEventListener('pointerup', up);
+        b.removeEventListener('pointercancel', up);
+        if (!ghost) { pick = pick === app.id ? null : app.id; draw(); return; }
+        ghost.remove();
+        const box = ev.type === 'pointerup' ? over(ev) : null;
+        sec.querySelectorAll('.mon-box').forEach((x) => x.classList.remove('drop'));
+        if (box) launchOn(app, screens[+box.dataset.b]);
+      };
+      b.addEventListener('pointermove', move);
+      b.addEventListener('pointerup', up);
+      b.addEventListener('pointercancel', up);
+    });
+  }
+
+  async function launchOn(app, s) {
+    pick = null;
+    try {
+      await deckCall('apps.launch', { id: app.id, monitor: s.connector });
+      toast(`Opening ${app.name} on ${s.name}`);
+      setTimeout(loadApps, 2500);
+    } catch (e) { toast(typeof deckErrText === 'function' ? deckErrText(e) : e.message, true); }
+    draw();
+  }
+
+  async function loadApps() {
+    if (!deckCap('apps.launch')) { appsErr = 'This PC can\'t open apps from the deck.'; return; }
+    try {
+      const r = await deckCall('apps.list');
+      apps = (r.apps || []).slice().sort((x, y) => (y.running ? 1 : 0) - (x.running ? 1 : 0) || x.name.localeCompare(y.name));
+      appsErr = '';
+    } catch (e) { appsErr = e.message; }
+    if (mode === 'place') draw();
   }
 
   function drawStage() {
     const stage = sec.querySelector('[data-stage]');
-    const W = stage.clientWidth || 800, H = 260, pad = 16;
+    const W = stage.clientWidth || 800, H = 280, pad = 16, top = 34;
     const minX = Math.min(...screens.map((s) => s.x)), minY = Math.min(...screens.map((s) => s.y));
     const maxX = Math.max(...screens.map((s) => s.x + s.w)), maxY = Math.max(...screens.map((s) => s.y + s.h));
-    const k = Math.min((W - 2 * pad) / Math.max(1, maxX - minX), (H - 2 * pad) / Math.max(1, maxY - minY));
-    const ox = (W - (maxX - minX) * k) / 2, oy = (H - (maxY - minY) * k) / 2;
+    const k = Math.min((W - 2 * pad) / Math.max(1, maxX - minX), (H - top - pad) / Math.max(1, maxY - minY));
+    const ox = (W - (maxX - minX) * k) / 2, oy = top + (H - top - pad - (maxY - minY) * k) / 2;
     stage.style.height = `${H}px`;
-    stage.innerHTML = screens.map((s, i) => `<div class="mon-box${s.primary ? ' main' : ''}${s.virtual ? ' virt' : ''}" data-b="${i}"
+    stage.classList.toggle('placing', mode === 'place');
+    stage.innerHTML = screens.map((s, i) => `<div class="mon-box${s.primary ? ' main' : ''}${s.virtual ? ' virt' : ''}${open === s.connector ? ' sel' : ''}" data-b="${i}" aria-label="${esc(s.name)}"
       style="left:${ox + (s.x - minX) * k}px;top:${oy + (s.y - minY) * k}px;width:${s.w * k}px;height:${s.h * k}px">
-      <b>${esc(s.name)}</b><small>${esc(s.connector)}${s.primary ? ' · main' : ''}</small></div>`).join('');
+      <small>${s.w}×${s.h}</small></div>
+      <button class="btn mon-label${open === s.connector ? ' on' : ''}${s.virtual ? ' virt' : ''}" type="button" data-n="${i}" aria-expanded="${open === s.connector}"
+        style="left:${ox + (s.x - minX) * k + s.w * k / 2}px;top:${oy + (s.y - minY) * k - 4}px">${esc(s.name)}${s.primary ? ' ★' : ''}</button>`).join('');
+    stage.querySelectorAll('[data-n]').forEach((b) => b.addEventListener('click', () => {
+      const c = screens[+b.dataset.n].connector;
+      open = open === c ? null : c;
+      draw();
+    }));
+    const lab = (el) => stage.querySelector(`[data-n="${el.dataset.b}"]`);
+    const os = open && screens.find((x) => x.connector === open);
+    if (os) {
+      stage.insertAdjacentHTML('beforeend', popHtml());
+      const pop = stage.querySelector('.mon-pop');
+      const cx = ox + (os.x - minX) * k + os.w * k / 2;
+      pop.style.left = `${Math.max(8, Math.min(W - pop.offsetWidth - 8, cx - pop.offsetWidth / 2))}px`;
+      pop.style.top = `${Math.max(4, oy + (os.y - minY) * k + 4)}px`;
+      wirePop(pop);
+    }
+    if (mode === 'place') {
+      stage.querySelectorAll('.mon-box:not(.virt)').forEach((el) => el.addEventListener('click', () => {
+        const app = apps.find((x) => x.id === pick);
+        if (app) launchOn(app, screens[+el.dataset.b]);
+      }));
+      return;
+    }
     if (!canArrange() || busy) return;
     stage.querySelectorAll('.mon-box:not(.virt)').forEach((el) => {
       const s = screens[+el.dataset.b];
@@ -182,6 +286,8 @@ function deckMonitorsPage(sec) {
           s.y = Math.round(start.y + (ev.clientY - start.py) / k);
           el.style.left = `${ox + (s.x - minX) * k}px`;
           el.style.top = `${oy + (s.y - minY) * k}px`;
+          const l = lab(el);
+          if (l) { l.style.left = `${ox + (s.x - minX) * k + s.w * k / 2}px`; l.style.top = `${oy + (s.y - minY) * k - 4}px`; }
         };
         const up = () => {
           el.removeEventListener('pointermove', move);
@@ -240,6 +346,7 @@ function deckMonitorsPage(sec) {
   }
 
   load();
+  loadApps();
   return () => { sec.innerHTML = ''; };
 }
 

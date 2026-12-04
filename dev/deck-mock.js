@@ -34,7 +34,7 @@
   let caps = [
     'system.telemetry', 'system.sensors', 'system.gpu', 'process.list', 'audio.mixer', 'media.mpris',
     'soundboard', 'soundboard.upload', 'apps.launch', 'apps.icons', 'power.lock', 'power.suspend', 'power.reboot', 'power.shutdown',
-    'display.virtual', 'services', 'net.snapshot', 'net.connections', 'hub.history', 'hub.boards',
+    'display.virtual', 'display.monitors', 'services', 'net.snapshot', 'net.connections', 'hub.history', 'hub.boards',
   ].map((id) => ({ id, status: 'available', consent: 'none', operations: [], note: null }));
   const MOCK_METHODS = [
     ['apps.icon_token', 'apps.launch', 'read'], ['apps.launch', 'apps.launch', 'benign'], ['apps.list', 'apps.launch', 'read'],
@@ -48,7 +48,7 @@
   const hello = () => ({
     protocol: { major: 1, minor: 0 },
     host: { id: PC.id, facts: { os: 'linux', os_version: 'Ubuntu 26.04 LTS', hostname: PC.name, desktop: { kind: 'gnome', version: '50.1', server: 'wayland' } }, macs: ['02:00:00:00:00:01'] },
-    device: { id: 'cd'.repeat(32), name: 'ELITEBOOK', scopes: ['apps.launch', 'audio', 'media', 'monitor.read', 'power.lock'] },
+    device: { id: 'cd'.repeat(32), name: 'ELITEBOOK', scopes: ['apps.launch', 'audio', 'media', 'monitor.read', 'power.lock', 'display.configure'] },
     capabilities: caps,
     // what a current agent sends; &oldpc=1 leaves it out, like an older one
     ...(new URLSearchParams(location.search).get('oldpc') ? {} : { methods: MOCK_METHODS }),
@@ -74,6 +74,14 @@
     ['power.lock', () => ({})],
     ['display.start', (p) => ({ id: 'v1', stream: { path: '/v1/stream/mock-' + Date.now(), expires_s: 60 }, width: p.width, height: p.height, codec: 'avc1.42E01F' })],
     ['display.stop', () => ({})],
+    ['display.monitors', () => {
+      const m = (connector, name, w, h, builtin) => ({ connector, name, builtin, virtual: false,
+        modes: [{ id: `${w}x${h}@60`, width: w, height: h, refresh: 60, preferred: true, current: true, scales: [1, 1.25, 1.5, 2] }] });
+      return { can_change: true, layout_mode: 1, revert_after_s: 15,
+        monitors: [m('DP-1', 'Dell U2720Q', 2560, 1440, false), m('HDMI-1', 'LG 24GN600', 1920, 1080, false)],
+        logical: [{ x: 0, y: 0, scale: 1, transform: 0, primary: true, monitors: [{ connector: 'DP-1', mode: '2560x1440@60' }] },
+          { x: 2560, y: 180, scale: 1, transform: 0, primary: false, monitors: [{ connector: 'HDMI-1', mode: '1920x1080@60' }] }] };
+    }],
   ]);
   const topics = new Map([['system.telemetry', (send) => { const t = setInterval(() => { tick++; send(telemetry()); }, 1000); send(telemetry()); return () => clearInterval(t); }]]);
   const blobs = new Map();
