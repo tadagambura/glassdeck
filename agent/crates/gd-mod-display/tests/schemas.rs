@@ -48,7 +48,13 @@ async fn live_monitors_match_the_schema() {
     store().check(&gd_mod_display::schema_id("MonitorsResult"), &v).unwrap();
     for m in v["monitors"].as_array().unwrap() {
         let cur = m["modes"].as_array().unwrap().iter().find(|x| x["current"] == true);
-        println!("{} {} virtual={} current={}", m["connector"], m["name"], m["virtual"], cur.map(|c| c["id"].to_string()).unwrap_or_default());
+        println!(
+            "{} {} virtual={} current={}",
+            m["connector"],
+            m["name"],
+            m["virtual"],
+            cur.map(|c| c["id"].to_string()).unwrap_or_default()
+        );
     }
     println!("logical: {}", v["logical"]);
     assert!(!layout::current_layout(&st).is_empty());
