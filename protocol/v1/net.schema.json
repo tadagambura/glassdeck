@@ -2,6 +2,170 @@
   "title": "net: this host's interfaces, routes, LAN neighbours and Tailscale peers for the Cyber Networking map (scope monitor.read, Read). See docs/CYBER.md.",
   "$comment": "A gd-core SchemaStore bundle; see gen_modules.py.",
   "$defs": {
+    "WanParams": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:net:WanParams",
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false,
+      "description": "No parameters."
+    },
+    "WanTopicParams": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:net:WanTopicParams",
+      "type": "object",
+      "properties": {
+        "interval_ms": {
+          "type": "integer",
+          "minimum": 10000,
+          "maximum": 600000
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "WanProbe": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:net:WanProbe",
+      "type": "object",
+      "properties": {
+        "target": {
+          "enum": [
+            "gateway",
+            "first_hop",
+            "dns",
+            "internet"
+          ]
+        },
+        "host": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "latency_ms": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "loss_pct": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "ok": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "host",
+        "latency_ms",
+        "loss_pct",
+        "ok",
+        "target"
+      ],
+      "additionalProperties": false
+    },
+    "WanResult": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:net:WanResult",
+      "type": "object",
+      "properties": {
+        "taken_at": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Unix time in milliseconds."
+        },
+        "probes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "target": {
+                "enum": [
+                  "gateway",
+                  "first_hop",
+                  "dns",
+                  "internet"
+                ]
+              },
+              "host": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "latency_ms": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "minimum": 0
+              },
+              "loss_pct": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 100
+              },
+              "ok": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "host",
+              "latency_ms",
+              "loss_pct",
+              "ok",
+              "target"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 8
+        },
+        "dns_ms": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "public_ip": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "verdict": {
+          "enum": [
+            "ok",
+            "local",
+            "router",
+            "isp",
+            "external",
+            "unknown"
+          ]
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 8
+        }
+      },
+      "required": [
+        "dns_ms",
+        "evidence",
+        "probes",
+        "public_ip",
+        "taken_at",
+        "verdict"
+      ],
+      "additionalProperties": false
+    },
     "SnapshotParams": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "$id": "urn:glassdeck:v1:net:SnapshotParams",
@@ -136,12 +300,28 @@
         },
         "state": {
           "type": "string"
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name_src": {
+          "enum": [
+            "reverse-dns",
+            "mdns",
+            null
+          ],
+          "description": "Where name came from; a name is a hint, not an identity."
         }
       },
       "required": [
         "dev",
         "ip",
         "mac",
+        "name",
+        "name_src",
         "state"
       ],
       "additionalProperties": false,
@@ -766,12 +946,28 @@
               },
               "state": {
                 "type": "string"
+              },
+              "name": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "name_src": {
+                "enum": [
+                  "reverse-dns",
+                  "mdns",
+                  null
+                ],
+                "description": "Where name came from; a name is a hint, not an identity."
               }
             },
             "required": [
               "dev",
               "ip",
               "mac",
+              "name",
+              "name_src",
               "state"
             ],
             "additionalProperties": false,

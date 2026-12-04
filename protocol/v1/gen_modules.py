@@ -317,13 +317,32 @@ hub = module("hub", "hub: settings shared between decks, and the homelab invento
 # --------------------------------------------------------------------- net
 IP = {"type": "string", "minLength": 2, "maxLength": 64}
 net = module("net", "net: this host's interfaces, routes, LAN neighbours and Tailscale peers for the Cyber Networking map (scope monitor.read, Read). See docs/CYBER.md.", {
+    "WanParams": EMPTY,
+    "WanTopicParams": obj({"interval_ms": {"type": "integer", "minimum": 10000, "maximum": 600000}}, required=[]),
+    "WanProbe": obj({
+        "target": {"enum": ["gateway", "first_hop", "dns", "internet"]},
+        "host": nul({"type": "string"}),
+        "latency_ms": nul({"type": "number", "minimum": 0}),
+        "loss_pct": {"type": "number", "minimum": 0, "maximum": 100},
+        "ok": {"type": "boolean"},
+    }),
+    "WanResult": obj({
+        "taken_at": MS,
+        "probes": arr(ref("WanProbe"), maxItems=8),
+        "dns_ms": nul({"type": "number", "minimum": 0}),
+        "public_ip": nul({"type": "string"}),
+        "verdict": {"enum": ["ok", "local", "router", "isp", "external", "unknown"]},
+        "evidence": arr({"type": "string"}, maxItems=8),
+    }),
     "SnapshotParams": EMPTY,
     "Interface": obj({
         "name": NAME, "kind": {"enum": ["ethernet", "wifi", "tailscale", "docker", "bridge", "veth", "loopback", "other"]},
         "up": BOOL, "mac": nul(STR), "addrs": arr(obj({"addr": IP, "prefix": {"type": "integer", "minimum": 0, "maximum": 128}})),
     }),
     "Route": obj({"dst": STR, "gateway": nul(IP), "dev": NAME, "src": nul(IP)}),
-    "Neighbour": obj({"ip": IP, "mac": nul(STR), "dev": NAME, "state": STR}, desc="From the kernel's neighbour table: confirmed on that link."),
+    "Neighbour": obj({"ip": IP, "mac": nul(STR), "dev": NAME, "state": STR,
+                      "name": nul(STR), "name_src": {"enum": ["reverse-dns", "mdns", None], "description": "Where name came from; a name is a hint, not an identity."}},
+                     desc="From the kernel's neighbour table: confirmed on that link."),
     "Peer": obj({
         "host": NAME, "dns": STR, "os": STR, "ips": arr(IP), "online": BOOL,
         "path": {"enum": ["direct", "relay", "idle"], "description": "direct: a direct connection now; relay: through DERP; idle: no traffic, so no path yet."},
