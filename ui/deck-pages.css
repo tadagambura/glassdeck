@@ -161,3 +161,21 @@
 .wg-tip { margin: 0; min-height: 44px; display: flex; align-items: center; }
 .wg-tools .btn { min-width: 44px; min-height: 44px; padding: 0 8px; }
 .wg-pick { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 12px; }
+
+/* Command palette (deck-palette.js) */
+.pal-btn { width: 48px; height: 48px; display: grid; place-items: center; flex: none; }
+.pal-btn svg { width: 22px; height: 22px; fill: currentColor; }
+.pal { display: flex; flex-direction: column; gap: 10px; }
+.pal input[type=search] { font-size: 18px; min-height: 48px; padding: 0 14px; width: calc(100% - 56px); }
+.pal-list { display: flex; flex-direction: column; gap: 2px; max-height: min(52vh, 340px); overflow-y: auto; }
+.pal-item { display: grid; grid-template-columns: 1fr auto auto; align-items: center; gap: 12px; min-height: 48px; padding: 0 14px;
+  border: 0; border-radius: 10px; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.pal-item.on, .pal-item:hover { background: rgba(255, 255, 255, .09); }
+.pal-label { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pal-risk { font-size: 12px; padding: 3px 8px; border-radius: 10px; white-space: nowrap; }
+.pal-risk.control { background: rgba(255, 255, 255, .1); }
+.pal-risk.power { background: rgba(239, 68, 68, .2); color: #fca5a5; }
+.pal-foot, .pal-none { margin: 0; }
+.pal-hold { position: relative; overflow: hidden; user-select: none; -webkit-user-select: none; touch-action: none; }
+.pal-hold .pal-fill { position: absolute; inset: 0; background: rgba(255, 255, 255, .3); transform: scaleX(0); transform-origin: left; }
+.pal-hold span { position: relative; }
