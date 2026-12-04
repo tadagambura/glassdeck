@@ -1,14 +1,14 @@
 # The hub (Phase 3)
 
-The hub is the optional part of GlassDeck that spans machines. Decks still talk to each PC directly for anything interactive (ARCHITECTURE D4). The hub keeps what should outlive one deck or one PC: settings shared between decks first, then inventory, history and the audit copy.
+The hub is the optional part of GlassDeck that spans machines. Decks still talk to each PC directly for anything interactive (ARCHITECTURE D4). The hub is the backend of the **Cyber Networking** page (docs/CYBER.md): inventory, history and the event timeline for the homelab. It also keeps settings shared between decks.
 
-This document covers the first step: **syncing dashboards between decks**. The later parts are listed at the end so the first step doesn't block them.
+This document covers where the hub runs, how decks reach it, and its first piece: **syncing dashboards between decks**. Inventory and history are in §4 and docs/CYBER.md.
 
 ## 1. Where it runs
 
 - The hub is **`glassdeckd` with the hub module switched on** (ARCHITECTURE §2). There is no second binary or second protocol.
-- It runs on the **N95**. The N95 is always on (it's Archie's ears), and the i7 is turned on by hand, so a hub on the i7 would vanish whenever the i7 is off. ARCHITECTURE §2 said the i7; this supersedes it.
-- The module is turned on in the agent config (`"hub": { "enabled": true }`). It's off by default, so every other PC's agent stays as it is.
+- It runs on the **i7**, as ARCHITECTURE §2 says and Tada's brief confirms. The N95 and the Inspiron run plain agents that report to it. The i7 is turned on by hand, so while it's off the deck falls back to talking to each PC directly, and history has a gap that is drawn as a gap.
+- Every agent registers the module, but it's **off** unless the agent config turns it on (`"modules": { "hub": { "enabled": true } }`). While it's off, its capability is `unsupported` and its methods say so, so other PCs' agents behave as before.
 - Its data is in the agent's state directory, as `hub/boards.json`. Phase 3 history moves to SQLite (`hub/hub.db`, ARCHITECTURE §7). Dashboards stay a small JSON document, because they're one document per user, not a time series.
 
 ## 2. How decks reach it and authenticate
@@ -29,7 +29,7 @@ One document per hub, shared by every deck Tada pairs with it. It holds the `Dec
 | Method | Risk | Does |
 |---|---|---|
 | `hub.boards_get` | Read | Returns `{ rev, boards, updated_at, updated_by }`. `rev` is 0 before anything has been saved. |
-| `hub.boards_put` | Benign | Takes `{ base_rev, boards }`. Saves only if `base_rev` is still the current `rev`, then returns the new `rev`. If another deck saved in between, it returns `conflict` with the current document and nothing is saved. |
+| `hub.boards_put` | Benign | Takes `{ base_rev, boards }`. Saves only if `base_rev` is still the current `rev`, and returns `{ saved: true, doc }` with the new `rev`. If another deck saved in between, it returns `{ saved: false, doc }` with the hub's copy, and nothing is saved. |
 
 Sync on the deck:
 
@@ -44,7 +44,7 @@ Limits: the document is at most 256 KiB, with at most 32 dashboards and 64 widge
 
 ## 4. Later in Phase 3 (not in this step)
 
-- Agent registration and inventory: agents dial out to the hub, so the N95 needs no inbound hole on other machines.
+- Agent registration and inventory: agents on the N95 and the Inspiron dial out to the hub on the i7, so they need no open inbound port for it. Installing those agents waits on Tada.
 - SQLite history with rollups, the event timeline, and store-and-forward from agents (ARCHITECTURE §7).
 - A copy of each PC's audit log.
 - Commands relayed through the hub, signed end to end.
@@ -53,6 +53,6 @@ Limits: the document is at most 256 KiB, with at most 32 dashboards and 64 widge
 ## 5. Skeleton plan (small PRs)
 
 1. This document.
-2. `protocol/v1/hub.schema.json` and a `gd-mod-hub` crate: `boards_get` and `boards_put` over a JSON file, with compare-and-set and an atomic write (temp file, then rename). The module stays unregistered unless the config enables it. Tests cover rev, conflict, limits and a restart.
+2. `protocol/v1/hub.schema.json` and a `gd-mod-hub` crate: `boards_get` and `boards_put` over a JSON file, with compare-and-set and an atomic write (temp file, then rename). Off unless the config turns it on. Tests cover rev, conflict, limits and a restart.
 3. The deck: sync in `deck-widgets.js`, following §3 above. The mock serves `hub.boards` with a fake hub, and node tests cover conflicts and offline use.
-4. Turning it on for real on the N95 needs the agent there, plus pairing and a `hub.sync` grant from Tada, so it waits on Tada.
+4. Turning it on for real means setting `modules.hub.enabled` on the i7, and each deck needs a `hub.sync` grant. Pairing and grants wait on Tada.
