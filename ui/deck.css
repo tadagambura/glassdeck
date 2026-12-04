@@ -107,3 +107,29 @@
 .bri-name small { color: var(--ink-3, #888); }
 .bri-row input[type=range] { flex: 1; }
 .bri-val { min-width: 48px; text-align: right; font-variant-numeric: tabular-nums; }
+
+/* Displays › Monitors: name buttons, floating monitor window, app placement */
+.mon-card-main { position: relative; }
+.mon-top { justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 6px; }
+.mon-label { position: absolute; z-index: 3; transform: translate(-50%, -100%); padding: 4px 12px; min-height: 30px; font-size: 13px; white-space: nowrap; max-width: 46%; overflow: hidden; text-overflow: ellipsis; }
+.mon-label.virt { border-style: dashed; }
+.mon-label.on, .mon-mode .on, .mon-app.on { background: var(--accent, #2fd17a); color: #000; }
+.mon-mode { display: flex; gap: 4px; }
+.mon-apps { display: flex; gap: 8px; overflow-x: auto; padding: 8px 0 4px; touch-action: pan-x; }
+.mon-app { flex: none; white-space: nowrap; touch-action: none; }
+.mon-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--accent, #2fd17a); margin-left: 4px; vertical-align: middle; }
+.mon-stage.placing .mon-box:not(.virt) { cursor: copy; }
+.mon-box.drop { background: rgba(47, 209, 122, .28); border-color: var(--accent, #2fd17a); }
+.mon-box.sel { box-shadow: 0 0 0 2px #fff inset; }
+.mon-ghost { position: fixed; z-index: 99; transform: translate(-50%, -130%); pointer-events: none; padding: 6px 12px; border-radius: 10px; background: var(--accent, #2fd17a); color: #000; font-weight: 600; }
+.mon-pop { position: absolute; z-index: 5; width: min(340px, calc(100% - 32px)); padding: 12px 14px; border-radius: 14px;
+  background: rgba(20, 22, 28, .97); border: 1px solid var(--line); box-shadow: 0 12px 32px rgba(0, 0, 0, .5); }
+.mon-pop-h { justify-content: space-between; align-items: center; }
+.mon-x { min-width: 36px; padding: 4px 8px; }
+.mon-label, .mon-app { background: rgba(255, 255, 255, .09); color: inherit; border: 1px solid var(--line); box-shadow: none; }
+.mon-apps { scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, .25) transparent; }
+.mon-pop-h { display: flex; }
+.mon-pop-h b { flex: 1; min-width: 0; }
+.mon-x { background: rgba(255, 255, 255, .09); color: inherit; box-shadow: none; }
+.mon-mode .btn:not(.on) { background: rgba(255, 255, 255, .06); color: inherit; box-shadow: none; }
+.mon-pop select { max-width: 60%; min-height: 32px; }
