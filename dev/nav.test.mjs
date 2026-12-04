@@ -24,11 +24,19 @@ test('the main navigation is exactly the five pages of the brief', () => {
 });
 
 test('every page shipped in ui/ is a tab of a main page', () => {
-  for (const f of ['deck-apps.js', 'deck-health.js', 'deck-media.js', 'deck-processes.js', 'deck-sound.js', 'deck-power.js', 'deck-widgets.js', 'deck-display.js', 'deck-monitors.js']) {
+  for (const f of ['deck-apps.js', 'deck-health.js', 'deck-media.js', 'deck-processes.js', 'deck-sound.js', 'deck-power.js', 'deck-display.js', 'deck-monitors.js']) {
     const m = read(f).match(/deckPage\(\{[\s\S]*?parent:\s*'(\w+)'/);
     assert.ok(m, `${f} has no parent`);
     assert.ok(['home', 'media', 'apps', 'displays', 'cyber'].includes(m[1]), `${f}: ${m[1]}`);
   }
+});
+
+test('Home tabs are Sys Health, Processes, Overview, Power', () => {
+  const order = (f, id) => +read(f).match(new RegExp(`deckPage\\(\\{ id: '${id}'[^\\n]*?order: (\\d+)`))[1];
+  const o = [order('deck-health.js', 'health'), order('deck-processes.js', 'processes'), order('deck.js', 'overview'), order('deck-power.js', 'power')];
+  assert.deepEqual(o.slice().sort((a, b) => a - b), o);
+  assert.match(read('deck-health.js'), /label: 'Sys Health'/);
+  assert.doesNotMatch(read('deck-widgets.js'), /deckPage\(/, 'dashboards live on Sys Health');
 });
 
 test('pages map to their main page; one without a parent goes under More', () => {
