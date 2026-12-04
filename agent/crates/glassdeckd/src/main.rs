@@ -225,7 +225,8 @@ async fn run(paths: Paths) -> Result<(), String> {
     // never blocks: it connects and checks in from its own task (docs/REGISTRY.md §3)
     let _uplink = uplink::start(&paths.state, my_key, router.clone(), stop.clone());
     if hub.enabled() {
-        tokio::spawn(recorder::run(router.clone(), hub.clone(), name.clone(), stop.clone()));
+        // history is keyed by host id (the fingerprint decks pin), like reporting agents
+        tokio::spawn(recorder::run(router.clone(), hub.clone(), server.host_id().to_string(), stop.clone()));
     }
 
     let mut listening = Vec::new();
