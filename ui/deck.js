@@ -303,8 +303,20 @@ function deckUse(host) {
   store.set('deckHost', host ? host.id : '');
 }
 
-/** Connects to the current PC: hello, then live telemetry if it has any. */
-async function deckConnect() {
+/** The first other paired PC that answers hello, or null. */
+async function deckFallbackHost(cur) {
+  let hosts = [];
+  try { hosts = await GD.hosts(); } catch (e) { return null; }
+  for (const h of hosts) {
+    if (h.id === cur.id) continue;
+    try { await GD.hello(h.id); return h; } catch (e) { /* off too */ }
+  }
+  return null;
+}
+
+/** Connects to the current PC: hello, then live telemetry if it has any.
+    If it doesn't answer, falls back once to another paired PC that does. */
+async function deckConnect(fallback = true) {
   const host = DECK.host;
   if (!host) return;
   deckShow('connecting');
@@ -315,7 +327,17 @@ async function deckConnect() {
     // the deck has just learned the PC's MACs, if it didn't know them
     if (hello.host && Array.isArray(hello.host.macs) && hello.host.macs.length) host.can_wake = true;
   } catch (e) {
-    if (DECK.host === host) deckShow('offline', e.message);
+    if (DECK.host !== host) return;
+    deckShow('offline', e.message);
+    // this PC is off: fall back to another paired PC that answers (the N95 is always on)
+    if (fallback) {
+      const other = await deckFallbackHost(host);
+      if (other && DECK.host === host) {
+        toast(`${host.name} isn't answering. Using ${other.name}.`);
+        deckUse(other);
+        return deckConnect(false);
+      }
+    }
     return;
   }
   deckShow('online');
