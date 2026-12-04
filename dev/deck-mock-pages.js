@@ -149,6 +149,31 @@
   ];
   const apps = appList.map(([id, name, comment, categories, running]) => ({ id, name, comment, categories, running }));
   M.on('apps.list', () => ({ apps }));
+
+  // ----------------------------------------------------------- services
+  const svc = (name, bus, description, active, enabled, prot = false) => ({ name, bus, description, load: 'loaded', active,
+    sub: active === 'active' ? 'running' : active === 'failed' ? 'failed' : 'dead', enabled, protected: prot });
+  const units = [
+    svc('nginx.service', 'system', 'A high performance web server', 'active', 'enabled'),
+    svc('docker.service', 'system', 'Docker Application Container Engine', 'active', 'enabled'),
+    svc('cups.service', 'system', 'CUPS Scheduler', 'inactive', 'disabled'),
+    svc('bluetooth.service', 'system', 'Bluetooth service', 'failed', 'enabled'),
+    svc('dbus.service', 'system', 'D-Bus System Message Bus', 'active', 'static', true),
+    svc('NetworkManager.service', 'system', 'Network Manager', 'active', 'enabled', true),
+    svc('glassdeckd.service', 'user', 'GlassDeck agent', 'active', 'enabled', true),
+    svc('syncthing.service', 'user', 'Syncthing - Open Source Continuous File Synchronization', 'active', 'enabled'),
+    svc('ollama.service', 'user', 'Ollama', 'inactive', 'disabled'),
+  ];
+  M.on('services.list', () => ({ units: units.map((u) => Object.assign({}, u)), buses: { system: true, user: true } }));
+  const find = ({ name, bus }) => units.find((u) => u.name === name && u.bus === bus);
+  const polkit = (u) => { if (u.bus === 'system' && u.name === 'docker.service') { throw { kind: 'rpc', code: -32000, data: { reason: 'polkit' }, message: "The PC doesn't let GlassDeck do that to docker.service: polkit needs an administrator's password for that, and the deck can't give one." }; } };
+  for (const [verb, f] of Object.entries({
+    start: (u) => { u.active = 'active'; u.sub = 'running'; }, stop: (u) => { u.active = 'inactive'; u.sub = 'dead'; },
+    restart: (u) => { u.active = 'active'; u.sub = 'running'; }, enable: (u) => { u.enabled = 'enabled'; }, disable: (u) => { u.enabled = 'disabled'; },
+  })) {
+    const run = (p) => { const u = find(p); if (!u) throw { kind: 'rpc', code: -32007, data: null, message: 'There is no service called that.' }; polkit(u); f(u); return { ok: true }; };
+    M.on(`services.${verb}`, verb === 'enable' || verb === 'disable' ? M.confirm(run) : run);
+  }
   M.on('apps.launch', ({ id }) => { const a = apps.find((x) => x.id === id); setTimeout(() => { a.running = true; }, 1500); return { ok: true }; });
   M.on('apps.icon_token', ({ id }) => {
     const row = appList.find((x) => x[0] === id);

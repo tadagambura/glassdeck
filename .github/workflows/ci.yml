@@ -298,7 +298,7 @@ jobs:
           node -e 'const c=require("crypto"),{gdHmac}=require("./ui/hmac.js"); for (let i=0;i<300;i++){ const k=c.randomBytes(1+i%100).toString("hex"), m="glassdeck:"+c.randomBytes(i%70).toString("hex"); if (gdHmac(k,m)!==c.createHmac("sha256",Buffer.from(k)).update(m).digest("hex")) throw new Error("hmac.js is wrong at "+i); } console.log("hmac ok")'
           node dev/make-icons.mjs && git diff --exit-code ui/icons.js
       - name: Transport adapter (ui/transport.js, legacy-http and tauri)
-        run: node --test dev/transport.test.mjs dev/display.test.mjs dev/widgets.test.mjs dev/palette.test.mjs
+        run: node --test dev/transport.test.mjs dev/display.test.mjs dev/widgets.test.mjs dev/palette.test.mjs dev/services.test.mjs
       - name: Module schemas and examples (protocol/v1)
         run: |
           python3 -m pip install --quiet jsonschema

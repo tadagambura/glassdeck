@@ -1,0 +1,9 @@
+{
+  "units": [
+    { "name": "nginx.service", "bus": "system", "description": "A high performance web server", "load": "loaded", "active": "active", "sub": "running", "enabled": "enabled", "protected": false },
+    { "name": "getty@tty1.service", "bus": "system", "description": "Getty on tty1", "load": "loaded", "active": "active", "sub": "running", "enabled": null, "protected": false },
+    { "name": "dbus.service", "bus": "system", "description": "D-Bus System Message Bus", "load": "loaded", "active": "active", "sub": "running", "enabled": "static", "protected": true },
+    { "name": "syncthing.service", "bus": "user", "description": "Syncthing", "load": "loaded", "active": "failed", "sub": "failed", "enabled": "enabled", "protected": false }
+  ],
+  "buses": { "system": true, "user": true }
+}

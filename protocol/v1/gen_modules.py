@@ -243,7 +243,28 @@ power = module("power", "power: logind (lock: power.lock, Benign; the rest: powe
     "CancelResult": obj({"cancelled": {"type": "boolean", "description": "False when nothing was scheduled."}}),
 })
 
-ALL = {"system": system, "process": process, "audio": audio, "soundboard": soundboard, "media": media, "apps": apps, "power": power}
+# ---------------------------------------------------------------- services
+UNIT = {"type": "string", "pattern": "^[A-Za-z0-9:_.@\\\\-]{1,240}\\.service$", "description": "A systemd service unit, as listed (not a template)."}
+BUS = {"enum": ["system", "user"], "description": "The system manager, or the desktop user's own (systemctl --user)."}
+services = module("services", "services: systemd units (list: monitor.read; start, stop, restart: services.control, Consequential; enable, disable: services.manage, Destructive)", {
+    "Unit": obj({
+        "name": UNIT, "bus": BUS, "description": STR,
+        "load": {"type": "string", "description": "loaded, not-found, masked, ... (systemd's LoadState)."},
+        "active": {"type": "string", "description": "active, inactive, failed, activating, deactivating, ..."},
+        "sub": {"type": "string", "description": "running, exited, dead, ..."},
+        "enabled": nul({"type": "string", "description": "enabled, disabled, static, masked, ... null if it has no unit file."}),
+        "protected": {"type": "boolean", "description": "True for units the deck won't stop or disable (the desktop, D-Bus, networking, GlassDeck)."},
+    }),
+    "ListParams": obj({"bus": {"enum": ["system", "user", "all"], "default": "all"}}, required=[]),
+    "ListResult": obj({
+        "units": arr(ref("Unit")),
+        "buses": obj({"system": BOOL, "user": BOOL}, desc="Which managers answered."),
+    }),
+    "ActParams": obj({"name": UNIT, "bus": BUS}),
+    "Ok": OK,
+})
+
+ALL = {"system": system, "process": process, "audio": audio, "soundboard": soundboard, "media": media, "apps": apps, "power": power, "services": services}
 
 if __name__ == "__main__":
     for mid, schema in ALL.items():
