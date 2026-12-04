@@ -15,16 +15,20 @@ async fn main() {
     let dc = layout::DisplayConfig::new(&bus).await.unwrap();
     let st = dc.state().await.unwrap();
     match a.get(1).map(String::as_str) {
-        Some("snapshot") => std::fs::write(&a[2], serde_json::to_string(&layout::current_layout(&st)).unwrap()).unwrap(),
+        Some("snapshot") => {
+            std::fs::write(&a[2], serde_json::to_string(&layout::current_layout(&st)).unwrap()).unwrap()
+        }
         Some("place") => {
-            let prev: Vec<layout::ApplyLogical> = serde_json::from_str(&std::fs::read_to_string(&a[2]).unwrap()).unwrap();
+            let prev: Vec<layout::ApplyLogical> =
+                serde_json::from_str(&std::fs::read_to_string(&a[2]).unwrap()).unwrap();
             let side: Side = serde_json::from_value(serde_json::json!(a[3])).unwrap();
             let want = layout::with_virtual(&prev, &st, side).unwrap();
             println!("applying {want:?}");
             dc.apply(&want, false).await.unwrap();
         }
         Some("check") => {
-            let prev: Vec<layout::ApplyLogical> = serde_json::from_str(&std::fs::read_to_string(&a[2]).unwrap()).unwrap();
+            let prev: Vec<layout::ApplyLogical> =
+                serde_json::from_str(&std::fs::read_to_string(&a[2]).unwrap()).unwrap();
             println!("same as saved: {}", layout::same_layout(&st, &prev));
         }
         _ => {
