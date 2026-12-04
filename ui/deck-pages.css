@@ -272,3 +272,12 @@
 .hi-svg { width: 100%; height: 40px; background: rgba(255, 255, 255, .03); border-radius: 6px; }
 .hi-line { fill: none; stroke: #4ade80; stroke-width: 1.5; vector-effect: non-scaling-stroke; }
 .hi-v { text-align: right; }
+
+/* Sound › live levels and moving streams (deck-sound.js) */
+.mix .who .lvl { display: block; height: 4px; margin-top: 5px; border-radius: 2px; background: rgba(255, 255, 255, .08); overflow: hidden; }
+.mix .who .lvl > i { display: block; height: 100%; width: 0; background: #22c55e; transition: width 90ms linear; }
+.mix .who .lvl > i.hot { background: #f59e0b; }
+@media (prefers-reduced-motion: reduce) { .mix .who .lvl > i { transition: none; } }
+.mix .sub u { text-decoration: none; color: #5cb8f2; }
+.mv-list { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+.mv-list .mv { justify-content: flex-start; min-height: 48px; }
