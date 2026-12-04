@@ -7,6 +7,7 @@ mod config;
 mod control;
 mod facts;
 mod paths;
+mod pusher;
 mod recorder;
 mod uplink;
 
@@ -256,7 +257,11 @@ async fn run(paths: Paths) -> Result<(), String> {
     server.set_wake_macs(facts::wake_macs());
     let stop = CancellationToken::new();
     // never blocks: it connects and checks in from its own task (docs/REGISTRY.md §3)
-    let _uplink = uplink::start(&paths.state, my_key, router.clone(), stop.clone());
+    let uplink = uplink::start(&paths.state, my_key, router.clone(), stop.clone());
+    // paired with a controller: report this PC's history to its hub (pusher.rs)
+    if let Some(up) = uplink.clone() {
+        tokio::spawn(pusher::run(router.clone(), up, paths.state.clone(), stop.clone()));
+    }
     if hub.enabled() {
         // history is keyed by host id (the fingerprint decks pin), like reporting agents
         tokio::spawn(recorder::run(router.clone(), hub.clone(), server.host_id().to_string(), stop.clone()));
