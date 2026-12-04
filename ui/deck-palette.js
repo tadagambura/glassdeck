@@ -33,6 +33,9 @@ const PAL_METHODS = [
 const PAL_LISTED = [
   { method: 'apps.launch', schema: 'apps:LaunchParams', cap: 'apps.launch', risk: 'control' },
   { method: 'process.end', schema: 'process:EndParams', cap: 'process.list', risk: 'power' },
+  { method: 'services.start', schema: 'services:ActParams', cap: 'services', risk: 'power' },
+  { method: 'services.stop', schema: 'services:ActParams', cap: 'services', risk: 'power' },
+  { method: 'services.restart', schema: 'services:ActParams', cap: 'services', risk: 'power' },
 ];
 
 /** The palette's risk for `method`. A PC that lists its methods in
@@ -72,7 +75,7 @@ function palMatch(query, text) {
 
 /** Items that match `query`, best first, then by kind and label. */
 function palRank(items, query, limit = 50) {
-  const kind = { page: 0, host: 1, action: 2, app: 3, process: 4 };
+  const kind = { page: 0, host: 1, action: 2, app: 3, service: 4, process: 5 };
   return items
     .map((it) => ({ it, s: Math.max(palMatch(query, it.label) * 2, palMatch(query, `${it.label} ${it.words || ''} ${it.group || ''}`)) }))
     .filter((x) => x.s >= 0)
@@ -131,6 +134,19 @@ async function palMore() {
   if (endRisk && can('process.list')) jobs.push(deckCall('process.list').then((r) => {
     const ps = ((r && r.processes) || []).filter((p) => !p.protected).sort((a, b) => (b.cpu_pct || 0) - (a.cpu_pct || 0)).slice(0, 40);
     for (const p of ps) out.push({ kind: 'process', label: `End ${p.name}`, group: `Process ${p.pid}`, words: 'kill quit close stop', risk: endRisk, method: 'process.end', params: { pid: p.pid, start_ticks: p.start_ticks } });
+  }).catch(() => {}));
+  const svcRisk = { start: riskOf('services.start'), stop: riskOf('services.stop'), restart: riskOf('services.restart') };
+  if (can('services') && (svcRisk.start || svcRisk.restart)) jobs.push(deckCall('services.list', { bus: 'all' }).then((r) => {
+    for (const u of (r && r.units) || []) {
+      const short = u.name.replace(/\.service$/, '');
+      const on = u.active === 'active';
+      const verbs = on ? [['restart', 'Restart'], ['stop', 'Stop']] : [['start', 'Start']];
+      for (const [v, l] of verbs) {
+        if (!svcRisk[v] || (u.protected && v !== 'start')) continue;
+        out.push({ kind: 'service', label: `${l} ${short}`, group: `${u.bus === 'user' ? 'Your' : 'System'} service · ${u.active}`, words: `service systemd ${u.description || ''}`,
+          risk: svcRisk[v], method: `services.${v}`, params: { name: u.name, bus: u.bus } });
+      }
+    }
   }).catch(() => {}));
   await Promise.all(jobs);
   return out;
