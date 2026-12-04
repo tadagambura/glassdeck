@@ -87,3 +87,16 @@
   color: #fff; font: inherit; font-size: 13px; opacity: .55; }
 .vdisplay-tools button:hover, .vdisplay-tools button.on { opacity: 1; }
 .vdisplay-tools button.on { background: rgba(37, 99, 235, .85); }
+
+.vdisplay-kb { position: absolute; left: 0; right: 0; bottom: 0; z-index: 3; padding: 8px; display: flex; flex-direction: column; gap: 6px;
+  background: rgba(12, 14, 18, .92); border-top: 1px solid rgba(255,255,255,.12); }
+.vdisplay-kb .kb-row { display: flex; gap: 6px; justify-content: center; }
+.vdisplay-kb .kb-short { flex-wrap: wrap; }
+.vdisplay-kb button { min-width: 52px; height: 44px; padding: 0 10px; border-radius: 8px; border: 1px solid rgba(255,255,255,.14);
+  background: rgba(255,255,255,.08); color: #fff; font: inherit; font-size: 15px; touch-action: manipulation; }
+.vdisplay-kb button:active { background: rgba(255,255,255,.25); }
+.vdisplay-kb .kb-short button { height: 36px; font-size: 13px; }
+.vdisplay-kb [data-mod].on { background: rgba(37, 99, 235, .7); }
+.vdisplay-kb [data-mod].lock { background: rgba(37, 99, 235, 1); box-shadow: inset 0 -3px 0 #fff; }
+.vdisplay-kb .k-Space { flex: 0 1 420px; }
+.vdisplay-kb .k-Backspace, .vdisplay-kb .k-Enter, .vdisplay-kb .k-Tab { min-width: 80px; }
