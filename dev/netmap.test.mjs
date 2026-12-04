@@ -20,7 +20,8 @@ test('every node and link comes from a source, and links join real nodes', () =>
 });
 
 test('the i7: router, LAN neighbours, the tailnet and Docker', () => {
-  const g = netGraph(SNAP, 'i7');
+  const g = netGraph(SNAP, 'i7', 'mine');
+  const b = netGraph(SNAP, 'i7', 'building');
   const kinds = (k) => g.nodes.filter((n) => n.kind === k);
   assert.equal(kinds('self')[0].label, 'i7');
   assert.equal(kinds('gateway').length, 1);
@@ -29,12 +30,14 @@ test('the i7: router, LAN neighbours, the tailnet and Docker', () => {
   assert.ok(kinds('dnet').some((n) => n.label === 'app-network'));
   assert.ok(!kinds('dnet').some((n) => n.label === 'host'), 'the host network is not a separate network');
   // neighbours only from physical interfaces; Docker bridge neighbours are containers
-  assert.ok(kinds('device').every((n) => n.data.neighbour.dev === 'eno1'));
-  assert.ok(!kinds('device').some((n) => n.data.neighbour.ip === '192.168.1.254'), 'the router is not also a device');
+  const bdev = b.nodes.filter((n) => n.kind === 'device');
+  assert.ok(bdev.length > 0);
+  assert.ok(bdev.every((n) => n.data.neighbour.dev === 'eno1'));
+  assert.ok(!bdev.some((n) => n.data.neighbour.ip === '192.168.1.254'), 'the router is not also a device');
 });
 
 test('big Docker networks collapse into a +N node', () => {
-  const g = netGraph(SNAP, 'i7');
+  const g = netGraph(SNAP, 'i7', 'mine');
   for (const net of g.nodes.filter((n) => n.kind === 'dnet')) {
     const kids = g.nodes.filter((n) => n.parent === net.id && n.kind === 'ctr');
     assert.ok(kids.length <= NM_MAX_CTR);
@@ -56,7 +59,7 @@ test('a LAN device with a Tailscale address gets an inferred link only', () => {
   const snap = structuredClone(SNAP);
   const peer = snap.tailscale.peers[0];
   snap.neighbours.push({ ip: peer.ips[0], mac: '02:00:00:00:99:99', dev: 'eno1', state: 'reachable' });
-  const g = netGraph(snap, 'i7');
+  const g = netGraph(snap, 'i7', 'mine');
   const inf = g.links.filter((l) => !l.confirmed);
   assert.equal(inf.filter((l) => l.kind === 'match').length, 1);
   const m = inf.find((l) => l.kind === 'match');
@@ -64,11 +67,13 @@ test('a LAN device with a Tailscale address gets an inferred link only', () => {
 });
 
 test('the layout places every node inside the canvas', () => {
-  const g = netGraph(SNAP, 'i7'), pos = netLayout(g);
+  for (const v of ['mine', 'building']) {
+  const g = netGraph(SNAP, 'i7', v), pos = netLayout(g);
   for (const n of g.nodes) {
     const p = pos[n.id];
     assert.ok(p, n.id);
     assert.ok(p.x > -60 && p.x < 1060 && p.y > -60 && p.y < 700, `${n.id} at ${p.x},${p.y}`);
+  }
   }
 });
 
@@ -84,4 +89,33 @@ test('LAN neighbours hang off the router, not this PC, as inferred LAN links', (
     assert.ok(!g.links.some((l) => l.a === 'self' && l.b === d.id), 'never linked straight to this PC');
   }
   assert.ok(g.links.every((l) => ['route', 'lan', 'tailnet', 'docker', 'match'].includes(l.kind)));
+});
+
+test('My Network: centred on this PC; a probed own host on the LAN is named and tied to its Tailscale peer', () => {
+  const snap = structuredClone(SNAP);
+  snap.known = [{ host: 'archie-n95', ip: '192.168.1.65', source: 'agent config' }];
+  snap.neighbours.push({ ip: '192.168.1.65', mac: '02:00:00:00:00:65', dev: 'eno1', state: 'reachable' });
+  const g = netGraph(snap, 'i7', 'mine');
+  const d = g.nodes.find((n) => n.id === 'ip:192.168.1.65');
+  assert.equal(d.label, 'archie-n95');
+  const m = g.links.find((l) => l.a === d.id && l.b === 'ts:archie-n95');
+  assert.ok(m && m.confirmed && m.kind === 'match');
+  assert.ok(g.links.some((l) => l.b === d.id && l.kind === 'lan'), 'linked to the router');
+  assert.ok(!g.nodes.some((n) => n.kind === 'device' && !n.mine), 'strangers stay on My Building Network');
+  assert.equal(netLayout(g).self.x, 500, 'this PC is the centre');
+});
+
+test('My Building Network: centred on the router; no tailnet or Docker', () => {
+  const g = netGraph(SNAP, 'i7', 'building');
+  assert.ok(g.nodes.every((n) => n.group === 'lan' || n.kind === 'self'));
+  const gw = g.nodes.find((n) => n.kind === 'gateway'), pos = netLayout(g);
+  assert.deepEqual([pos[gw.id].x, Math.round(pos[gw.id].y)], [500, Math.round(640 * 0.44)]);
+});
+
+test('a paired PC is named on the LAN from its address, never added without a neighbour entry', () => {
+  const g = netGraph(SNAP, 'i7', 'mine', [{ name: 'Inspiron', addr: '192.168.1.250' }]);
+  assert.ok(!g.nodes.some((n) => n.label === 'Inspiron'), 'not in the neighbour table, so not drawn');
+  const ip = SNAP.neighbours.find((n) => n.dev === 'eno1' && n.ip !== '192.168.1.254').ip;
+  const g2 = netGraph(SNAP, 'i7', 'mine', [{ name: 'Inspiron', addr: ip }]);
+  assert.ok(g2.nodes.some((n) => n.label === 'Inspiron' && n.sub === ip));
 });

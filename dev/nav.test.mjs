@@ -24,7 +24,7 @@ test('the main navigation is exactly the five pages of the brief', () => {
 });
 
 test('every page shipped in ui/ is a tab of a main page', () => {
-  for (const f of ['deck-apps.js', 'deck-health.js', 'deck-media.js', 'deck-processes.js', 'deck-sound.js', 'deck-power.js', 'deck-services.js', 'deck-widgets.js', 'deck-display.js', 'deck-monitors.js']) {
+  for (const f of ['deck-apps.js', 'deck-health.js', 'deck-media.js', 'deck-processes.js', 'deck-sound.js', 'deck-power.js', 'deck-widgets.js', 'deck-display.js', 'deck-monitors.js']) {
     const m = read(f).match(/deckPage\(\{[\s\S]*?parent:\s*'(\w+)'/);
     assert.ok(m, `${f} has no parent`);
     assert.ok(['home', 'media', 'apps', 'displays', 'cyber'].includes(m[1]), `${f}: ${m[1]}`);
@@ -50,13 +50,10 @@ test('a swipe is long, sideways and quick', () => {
   assert.equal(deckIsSwipe(150, 0, 1500), false);  // too slow (a drag)
 });
 
-test("Cyber Networking opens on Archie's Network; Network Map is separate; Services isn't a tab", () => {
+test('Cyber Networking: My Network first, then My Building Network; no Services page', () => {
   const X = load();
-  const ctx = { deckPage: X.deckPage, SVG: new Proxy({}, { get: () => '<svg/>' }) };
-  vm.runInContext(read('deck-services.js'), vm.createContext(Object.assign(ctx, { console, Object, JSON, Math, Promise, Error, Array, String, Number, Map, Set })));
-  const all = X.DECK_PAGES.filter((p) => p.parent === 'cyber' && !p.more).map((p) => p.label);
-  assert.equal(all[0], "Archie's Network");
-  assert.ok(all.includes('Network Map'));
-  assert.ok(!all.includes('Services'));
-  assert.equal(X.DECK_PAGES.find((p) => p.id === 'services').more, true, 'still reachable from Hosts');
+  const tabs = X.DECK_PAGES.filter((p) => p.parent === 'cyber' && !p.more).map((p) => p.label);
+  assert.equal(tabs[0], 'My Network');
+  assert.equal(tabs[1], 'My Building Network');
+  assert.ok(!X.DECK_PAGES.some((p) => p.id === 'services'));
 });
