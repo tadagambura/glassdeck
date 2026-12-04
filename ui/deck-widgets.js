@@ -200,7 +200,7 @@ if (typeof deckPage === 'function') {
     ta.addEventListener('input', () => store.set(key, ta.value));
   } });
 
-  deckPage({ id: 'boards', label: 'Dashboards', parent: 'home', icon: DECK_ICONS.apps, cap: null, order: 5, render: deckRenderBoards });
+  // no page of its own: Sys Health (deck-health.js) shows the boards
 }
 
 /* ---- the page ------------------------------------------------------------ */

@@ -430,7 +430,7 @@ deckPage({ id: 'mynet', label: 'Device Network Map', parent: 'cyber', cap: null,
 deckPage({ id: 'network', label: 'Home Network Map', parent: 'cyber', cap: null, order: 10, render: deckNotYet('Home Network Map', 'The router and everything on the home network show here.') });
 deckPage({ id: 'mobile', label: 'Mobile Network Map', parent: 'cyber', cap: null, order: 15, render: deckNotYet('Mobile Network Map', "This deck's own network shows here when it's away from home.") });
 
-deckPage({ id: 'overview', label: 'Overview', parent: 'home', cap: null, order: 0, render: deckRenderHome });
+deckPage({ id: 'overview', label: 'Overview', parent: 'home', cap: null, order: 30, render: deckRenderHome });
 
 function deckRenderHome(sec) {
   const hello = DECK.hello;
