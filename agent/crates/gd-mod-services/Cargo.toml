@@ -8,10 +8,10 @@ rust-version.workspace = true
 
 [dependencies]
 gd-core = { path = "../gd-core" }
-serde.workspace = true
 serde_json.workspace = true
 
 [target.'cfg(unix)'.dependencies]
+serde.workspace = true
 zbus.workspace = true
 
 [dev-dependencies]
