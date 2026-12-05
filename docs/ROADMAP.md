@@ -2,7 +2,7 @@
 
 Follows the brief's priority order. Each phase ends with a working, tested product, and **a phase isn't done until its features work end to end on real hardware**. A page that only draws doesn't count. The design is in [ARCHITECTURE.md](ARCHITECTURE.md); the starting point is in [AUDIT.md](AUDIT.md).
 
-Status key: ☐ not started · ◐ in progress · ☑ done (verified on hardware)
+Status key: ☐ not started · ◐ in progress · ☑ done (verified on hardware) · ☒ removed
 
 ---
 
@@ -111,7 +111,7 @@ Depends on X1, X2 and D5.
 
 | | Work |
 |---|---|
-| ◐ | Widget registry (#59; dashboards saved on the deck, hub sync still to do). Add, remove, resize and move widgets. Several saved dashboards, synced through the hub. |
+| ☒ | Widget registry (#59). Removed on 2026-12-05 at Tada's request: its widgets duplicated the Sys Health cards. Sys Health now has one card per metric, with its gauge inside. The hub's `hub.boards` store is still in the agent, but no deck uses it. |
 | ☑ | Command palette across hosts, services and modules, with confirmation driven by each action's risk level |
 
 ---

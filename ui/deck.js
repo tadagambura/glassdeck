@@ -258,13 +258,12 @@ function deckStep(dir) {
   deckGo(DECK_MAIN[(i + dir + DECK_MAIN.length) % DECK_MAIN.length].id);
 }
 
-/** Swiping isn't page navigation while the deck is a monitor, a dashboard is
-    being edited, or the finger started on something that drags. */
+/** Swiping isn't page navigation while the deck is a monitor, a sheet is
+    open, or the finger started on something that drags. */
 function deckSwipeOff(target) {
   if (DECK.page === 'display' || (typeof deckDisplayOn !== 'undefined' && deckDisplayOn)) return true;
-  if (document.querySelector('.wg-grid.editing')) return true;
   if (document.querySelector('.sheet.open, #scrim.on')) return true;
-  return !!(target && target.closest && target.closest('input, textarea, select, [data-noswipe], .slider, .wg-grid, canvas'));
+  return !!(target && target.closest && target.closest('input, textarea, select, [data-noswipe], .slider, canvas'));
 }
 
 /** Horizontal swipe on the page area moves between the five main pages. */

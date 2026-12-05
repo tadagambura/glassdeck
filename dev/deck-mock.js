@@ -9,6 +9,8 @@
    app itself never loads it. Options in the URL:
      &pcs=0       start with no paired PC (first run: the Add a PC sheet)
      &offline=1   the PC doesn't answer (the offline banner, Wake PC)
+     &tele=i7    Sys Health shows a real reading taken on the i7
+     &tele=windows  telemetry as the Windows agent sends it (no temperatures or GPU)
 
    Pages add their own answers, in the console or a dev script:
      GD_MOCK.on('process.list', (params) => ({ processes: [...] }))   a method
@@ -66,7 +68,9 @@
       disks: [{ name: 'nvme0n1', mount: '/', total_bytes: 9.8e11, free_bytes: 3.9e11, read_bps: 1.2e5, write_bps: 3.4e5, temp_c: 30 }],
       net: [{ iface: 'eno1', kind: 'ethernet', up: true, rx_bps: 5.1e4, tx_bps: 1.2e4 }],
       temps: [{ id: 'hwmon:coretemp:temp1', chip: 'coretemp', label: 'Package id 0', value_c: w(42, 3) }],
-      fans: [{ id: 'hwmon:nct6687:fan1', chip: 'nct6687', label: 'CPU Fan', rpm: 1100 }],
+      fans: [{ id: 'hwmon:nct6687:fan1', chip: 'nct6687', label: 'CPU Fan', note: null, rpm: 0 },
+        { id: 'hwmon:nct6687:fan5', chip: 'nct6687', label: 'CPU FAN', note: 'AIO: pump + 2 radiator fans', rpm: Math.round(w(900, 80)) },
+        { id: 'hwmon:nct6687:fan7', chip: 'nct6687', label: 'SYS FAN', note: 'Case fan at the back', rpm: 1800 }],
       uptime_s: 360000 + tick,
     };
   };
@@ -97,7 +101,25 @@
           { x: 2560, y: 180, scale: 1, transform: 0, primary: false, monitors: [{ connector: 'HDMI-1', mode: '1920x1080@60' }] }] };
     }],
   ]);
-  const topics = new Map([['system.telemetry', (send) => { const t = setInterval(() => { tick++; send(telemetry()); }, 1000); send(telemetry()); return () => clearInterval(t); }]]);
+  // &tele=i7 replays a real reading from the i7 (protocol/v1/examples); &tele=windows
+  // is what the Windows agent sends (no temperatures or GPU yet, PROTOCOL.md §3 rule 4)
+  const teleMode = new URLSearchParams(location.search).get('tele');
+  let i7 = null;
+  if (teleMode === 'i7') fetch('/dev/i7-telemetry.json').then((r) => r.json()).then((j) => { i7 = j; });
+  if (teleMode === 'windows') {
+    caps = caps.map((c) => (c.id === 'system.sensors' ? { ...c, status: 'degraded', note: "This PC doesn't share its temperature sensors with GlassDeck." }
+      : c.id === 'system.gpu' ? { ...c, status: 'degraded', note: "GPU readings aren't read on this PC yet." } : c));
+  }
+  const reading = () => {
+    if (teleMode === 'i7') return i7 || { error: 'Loading the i7 reading…' };
+    const t = telemetry();
+    if (teleMode === 'windows') {
+      t.cpu.temp_c = null; t.cpu.load_avg = []; t.gpus = []; t.temps = []; t.fans = [];
+      t.disks = [{ name: 'C:', mount: 'C:\\', total_bytes: 2.55e11, free_bytes: 1.02e11, read_bps: null, write_bps: null, temp_c: null }];
+    }
+    return t;
+  };
+  const topics = new Map([['system.telemetry', (send) => { const t = setInterval(() => { tick++; send(reading()); }, 1000); send(reading()); return () => clearInterval(t); }]]);
   const blobs = new Map();
   const subs = new Map();
   let nextSub = 1;

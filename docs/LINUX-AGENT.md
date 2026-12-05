@@ -99,6 +99,21 @@ A permission name is lowercase words joined by dots (`a-z`, `0-9`, `_`), at most
 
 A key you leave out keeps its default. Restart the agent after editing.
 
+**Naming fans** (`modules.system.fans`). Sys Health lists fans by the board driver's names, which can be wrong: on the i7's MSI PRO H610M-G, `nct6687` calls CPU_FAN "System Fan #3" and SYS_FAN1 "System Fan #5". To name a fan and say what's plugged into it, use its id from the telemetry (`hwmon:<chip>:fan<N>`):
+
+```json
+"modules": {
+  "system": {
+    "fans": {
+      "hwmon:nct6687:fan5": { "label": "CPU FAN", "note": "AIO: pump + 2 radiator fans" },
+      "hwmon:nct6687:fan7": { "label": "SYS FAN", "note": "Case fan at the back" }
+    }
+  }
+}
+```
+
+A named fan with a note is always listed, so a stopped AIO shows as **stopped**. The board's other headers are listed only while they spin. To find which header is which, load the CPU for a minute and watch which fan speeds up: on the i7 that was fan5.
+
 ## Logs
 
 ```sh

@@ -36,7 +36,7 @@ test('Home tabs are Sys Health, Processes, Overview, Power', () => {
   const o = [order('deck-health.js', 'health'), order('deck-processes.js', 'processes'), order('deck.js', 'overview'), order('deck-power.js', 'power')];
   assert.deepEqual(o.slice().sort((a, b) => a - b), o);
   assert.match(read('deck-health.js'), /label: 'Sys Health'/);
-  assert.doesNotMatch(read('deck-widgets.js'), /deckPage\(/, 'dashboards live on Sys Health');
+  assert.doesNotMatch(read('deck-health.js'), /deckRenderBoards|data-gauges/, 'one card per metric: no editable copies, no separate gauge row');
 });
 
 test('pages map to their main page; one without a parent goes under More', () => {
