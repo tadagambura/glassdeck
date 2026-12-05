@@ -23,12 +23,7 @@ pub struct Config {
 
 impl Default for Config {
     fn default() -> Self {
-        Self {
-            listen: default_listen(),
-            advertise: true,
-            name: String::new(),
-            modules: serde_json::Map::new(),
-        }
+        Self { listen: default_listen(), advertise: true, name: String::new(), modules: serde_json::Map::new() }
     }
 }
 
