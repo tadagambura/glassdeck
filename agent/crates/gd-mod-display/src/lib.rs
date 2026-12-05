@@ -394,7 +394,10 @@ impl DisplayModule {
         });
 
         tracing::info!(display = %id, %width, %height, device = %device, "extra display created");
-        Ok(json!({ "id": id, "stream": token, "width": width, "height": height, "codec": "avc1" }))
+        // relative_pointer: this agent takes `move` (trackpad mode runs across all screens)
+        Ok(
+            json!({ "id": id, "stream": token, "width": width, "height": height, "codec": "avc1", "relative_pointer": true }),
+        )
     }
 }
 

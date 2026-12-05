@@ -201,10 +201,14 @@ class DeckDisplay {
    laptop trackpad. One finger moves (relative), a tap clicks, tap-then-hold
    drags, two fingers scroll, a two-finger tap right-clicks. Input: touches
    in CSS px with a time; output: the same pointer/wheel messages a mouse
-   sends. `size()` is the picture's size in CSS px. */
+   sends. `size()` is the picture's size in CSS px.
+   `relative` (the agent said relative_pointer): motion goes as `move`, which
+   moves the PC's real pointer, so it runs on past the display's edge onto the
+   other screens like a mouse. Without it (older agents) the pointer is an
+   absolute spot on this display and stops at its edges. */
 class DeckTrackpad {
-  constructor({ send, size, speed = 1.6 }) {
-    Object.assign(this, { send, size, speed });
+  constructor({ send, size, speed = 1.6, relative = false }) {
+    Object.assign(this, { send, size, speed, relative });
     this.at = { x: 0.5, y: 0.5 };
     this.touches = new Map(); // id -> {x, y, x0, y0, t0}
     this.held = 0;            // buttons held by a drag
@@ -215,7 +219,10 @@ class DeckTrackpad {
     this.scrollRest = { x: 0, y: 0 };
   }
 
-  pointer(buttons) { this.send({ t: 'pointer', x: +this.at.x.toFixed(5), y: +this.at.y.toFixed(5), buttons }); }
+  pointer(buttons) {
+    if (this.relative) this.send({ t: 'move', buttons });
+    else this.send({ t: 'pointer', x: +this.at.x.toFixed(5), y: +this.at.y.toFixed(5), buttons });
+  }
 
   down(id, x, y, t) {
     this.touches.set(id, { x, y, x0: x, y0: y });
@@ -238,6 +245,10 @@ class DeckTrackpad {
     if (this.touches.size === 1 && (this.gesture === 'move' || this.gesture === 'drag')) {
       const { w, h } = this.size();
       if (!w || !h) return;
+      if (this.relative) {
+        this.send({ t: 'move', dx: +((dx * this.speed) / w).toFixed(6), dy: +((dy * this.speed) / h).toFixed(6), buttons: this.held });
+        return;
+      }
       this.at.x = Math.min(1, Math.max(0, this.at.x + (dx * this.speed) / w));
       this.at.y = Math.min(1, Math.max(0, this.at.y + (dy * this.speed) / h));
       this.pointer(this.held);
@@ -533,7 +544,7 @@ async function startDeckDisplay() {
     },
   });
   on.d = d;
-  const pad = new DeckTrackpad({ send: (m) => d.send(m), size: () => { const r = d.contentRect(); return { w: r.width, h: r.height }; } });
+  const pad = new DeckTrackpad({ send: (m) => d.send(m), size: () => { const c = d.contentRect(); return { w: c.width, h: c.height }; }, relative: !!r.relative_pointer });
   let padOn = store.get('displayTrackpad', false);
   const padBtn = wrap.querySelector('[data-pad]');
   const markPad = () => { padBtn.setAttribute('aria-pressed', String(padOn)); padBtn.classList.toggle('on', padOn); };

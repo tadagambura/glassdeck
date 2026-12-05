@@ -19,6 +19,17 @@ pub enum Event {
         #[serde(default)]
         buttons: u32,
     },
+    /// Trackpad mode: relative motion in fractions of the display's size.
+    /// Moves the real pointer, so it carries on past the display's edge onto
+    /// the PC's other screens (`pointer` is pinned to the virtual monitor).
+    Move {
+        #[serde(default)]
+        dx: f64,
+        #[serde(default)]
+        dy: f64,
+        #[serde(default)]
+        buttons: u32,
+    },
     Wheel {
         #[serde(default)]
         dx: f64,
@@ -85,6 +96,25 @@ impl Input {
         (unit(x) * (self.width - 1.0), unit(y) * (self.height - 1.0))
     }
 
+    /// A relative move in fractions of the display → logical pixels; `None`
+    /// for no motion. One message moves at most a display's width or height.
+    fn delta(&self, dx: f64, dy: f64) -> Option<(f64, f64)> {
+        let f = |v: f64| if v.is_finite() { v.clamp(-1.0, 1.0) } else { 0.0 };
+        let (mx, my) = (f(dx) * self.width, f(dy) * self.height);
+        (mx != 0.0 || my != 0.0).then_some((mx, my))
+    }
+
+    /// Presses and releases whatever changed since the last message.
+    async fn set_buttons(&mut self, vm: &VirtualMonitor, buttons: u32) {
+        let changed = buttons ^ self.buttons;
+        for (bit, code) in BUTTONS {
+            if changed & bit != 0 {
+                vm.button(code, buttons & bit != 0).await;
+            }
+        }
+        self.buttons = buttons;
+    }
+
     /// A free touch slot for `id`, or the one it already has.
     fn slot(&mut self, id: i64) -> Option<u32> {
         if let Some(&s) = self.touches.get(&id) {
@@ -113,13 +143,13 @@ impl Input {
             Event::Pointer { x, y, buttons } => {
                 let (px, py) = self.px(x, y);
                 vm.pointer(px, py).await;
-                let changed = buttons ^ self.buttons;
-                for (bit, code) in BUTTONS {
-                    if changed & bit != 0 {
-                        vm.button(code, buttons & bit != 0).await;
-                    }
+                self.set_buttons(vm, buttons).await;
+            }
+            Event::Move { dx, dy, buttons } => {
+                if let Some((mx, my)) = self.delta(dx, dy) {
+                    vm.pointer_relative(mx, my).await;
                 }
-                self.buttons = buttons;
+                self.set_buttons(vm, buttons).await;
             }
             Event::Wheel { dx, dy } if dx.is_finite() && dy.is_finite() => {
                 vm.axis(dx.clamp(-2000.0, 2000.0), dy.clamp(-2000.0, 2000.0)).await;
@@ -201,6 +231,8 @@ mod tests {
             p(r#"{"t":"touch","id":3,"phase":"down","x":0,"y":1}"#),
             Event::Touch { id: 3, phase: Phase::Down, x: 0.0, y: 1.0 }
         );
+        assert_eq!(p(r#"{"t":"move","dx":-0.01,"dy":0.02}"#), Event::Move { dx: -0.01, dy: 0.02, buttons: 0 });
+        assert_eq!(p(r#"{"t":"move","buttons":2}"#), Event::Move { dx: 0.0, dy: 0.0, buttons: 2 });
         assert_eq!(p(r#"{"t":"key","code":30,"down":true}"#), Event::Key { code: 30, down: true });
         assert_eq!(p(r#"{"t":"keyframe"}"#), Event::Keyframe);
         assert_eq!(
@@ -228,6 +260,15 @@ mod tests {
             i.slot(1000 + n);
         }
         assert_eq!(i.touches.len(), MAX_TOUCHES);
+    }
+
+    #[test]
+    fn relative_moves_are_in_display_fractions_and_bounded() {
+        let i = Input::new(1920, 1080);
+        assert_eq!(i.delta(0.5, -0.25), Some((960.0, -270.0)));
+        assert_eq!(i.delta(0.0, 0.0), None, "a click alone doesn't move");
+        assert_eq!(i.delta(f64::NAN, f64::INFINITY), None);
+        assert_eq!(i.delta(-40.0, 3.0), Some((-1920.0, 1080.0)));
     }
 
     #[test]

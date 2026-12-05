@@ -72,6 +72,15 @@ impl VirtualMonitor {
         }
     }
 
+    /// Moves the real pointer by `dx, dy` logical pixels, like a mouse: it
+    /// runs on across every screen GNOME has, not only the virtual one.
+    pub async fn pointer_relative(&self, dx: f64, dy: f64) {
+        let r: Result<(), _> = self.rd.call("NotifyPointerMotionRelative", &(dx, dy)).await;
+        if let Err(e) = r {
+            tracing::debug!(error = %e, "relative pointer motion refused");
+        }
+    }
+
     /// `button` is an evdev code (BTN_LEFT = 0x110).
     pub async fn button(&self, button: i32, down: bool) {
         let _: Result<(), _> = self.rd.call("NotifyPointerButton", &(button, down)).await;

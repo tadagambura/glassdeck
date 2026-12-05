@@ -6,11 +6,11 @@ import vm from 'node:vm';
 
 const SRC = readFileSync(new URL('../ui/deck-display.js', import.meta.url), 'utf8');
 
-function pad() {
+function pad(opts = {}) {
   const ctx = vm.createContext({ Math, Number, Map, JSON, Object, TextDecoder, TextEncoder, Uint8Array, DataView, setInterval: () => 0, clearInterval() {} });
   vm.runInContext(SRC + '\nthis.DeckTrackpad = DeckTrackpad;', ctx);
   const sent = [];
-  const p = new ctx.DeckTrackpad({ send: (m) => sent.push({ ...m }), size: () => ({ w: 1000, h: 500 }), speed: 1 });
+  const p = new ctx.DeckTrackpad({ send: (m) => sent.push({ ...m }), size: () => ({ w: 1000, h: 500 }), speed: 1, ...opts });
   return { p, sent };
 }
 const clicks = (sent) => sent.filter((m) => m.t === 'pointer').map((m) => m.buttons);
@@ -28,7 +28,7 @@ test('one finger moves the pointer relative to where it was', () => {
   assert.ok(!clicks(sent).includes(1), 'moving never clicks');
 });
 
-test('the pointer stays on the screen', () => {
+test('with an older agent, the absolute pointer stays on the display', () => {
   const { p, sent } = pad();
   p.down(1, 0, 0, 0);
   p.move(1, -5000, 9000);
@@ -75,4 +75,29 @@ test('switching it off lets go of a drag', () => {
   p.down(1, 10, 10, 0); p.up(1, 100); p.down(1, 10, 10, 200);
   p.reset();
   assert.equal(clicks(sent).at(-1), 0);
+});
+
+// Tada, 2026-12-05: the pointer stuck at the Extra Display's edge, only going
+// up and down. With an agent that takes `move`, motion is relative to the
+// real pointer, so nothing on the deck pins it to this display.
+test('with a relative-pointer agent, motion is never pinned to this display', () => {
+  const { p, sent } = pad({ relative: true });
+  p.down(1, 0, 0, 0);
+  p.move(1, -5000, 250);
+  assert.deepEqual(sent.at(-1), { t: 'move', dx: -5, dy: 0.5, buttons: 0 });
+  p.move(1, -6000, 250);
+  assert.equal(sent.at(-1).dx, -1, 'still moving left past the edge');
+  assert.ok(sent.every((m) => m.t === 'move'), 'no absolute pointer at all');
+});
+
+test('with a relative-pointer agent, taps and drags click where the pointer is', () => {
+  const { p, sent } = pad({ relative: true });
+  const btn = () => sent.filter((m) => m.t === 'move' && !('dx' in m)).map((m) => m.buttons);
+  p.down(1, 10, 10, 0); p.up(1, 100);
+  assert.deepEqual(btn(), [1, 0]);
+  sent.length = 0;
+  p.down(1, 10, 10, 250); p.move(1, 110, 10);
+  assert.deepEqual(sent.at(-1), { t: 'move', dx: 0.1, dy: 0, buttons: 1 }, 'held while dragging');
+  p.up(1, 900);
+  assert.equal(sent.at(-1).buttons, 0);
 });
