@@ -16,6 +16,10 @@ sysinfo = { version = "0.37", default-features = false, features = ["system", "d
 time.workspace = true
 tokio = { workspace = true, features = ["process"] }
 
+[target.'cfg(windows)'.dependencies]
+# performance counters (temperatures, GPU use) and the GPU list; no admin needed
+windows = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Dxgi", "Win32_System_Performance"] }
+
 [dev-dependencies]
 futures.workspace = true
 tokio-util.workspace = true

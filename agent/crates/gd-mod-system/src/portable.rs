@@ -12,6 +12,7 @@ use sysinfo::{Components, Disks, Networks, System};
 use tokio::sync::Mutex;
 
 use crate::parse::round1;
+use crate::winperf;
 
 /// Readings that need the previous sample (rates).
 struct Probe {
@@ -20,6 +21,9 @@ struct Probe {
     nets: Networks,
     comps: Components,
     at: Instant,
+    /// Thermal zones and GPUs from the performance counters (Windows).
+    #[cfg(windows)]
+    win: Option<winperf::Counters>,
 }
 
 impl Probe {
@@ -33,7 +37,30 @@ impl Probe {
             nets: Networks::new_with_refreshed_list(),
             comps: Components::new_with_refreshed_list(),
             at: Instant::now(),
+            #[cfg(windows)]
+            win: winperf::Counters::new(),
         }
+    }
+
+    /// Thermal zones as (id, label, °C) and GPUs as (adapter, use %, memory
+    /// in use), from a new performance counter sample. Empty off Windows.
+    #[allow(clippy::unused_self)]
+    fn counters(&mut self) -> (Vec<winperf::Zone>, Vec<winperf::GpuReading>) {
+        #[cfg(windows)]
+        if let Some(w) = self.win.as_mut() {
+            return w.sample();
+        }
+        (vec![], vec![])
+    }
+
+    /// The GPUs this PC has (Windows: from DXGI).
+    #[allow(clippy::unused_self)]
+    fn adapters(&self) -> Vec<winperf::Adapter> {
+        #[cfg(windows)]
+        if let Some(w) = self.win.as_ref() {
+            return w.adapters().to_vec();
+        }
+        vec![]
     }
 
     /// One TelemetryEvent. Rates are over the time since the last call.
@@ -53,7 +80,8 @@ impl Probe {
         let load_avg: Vec<f64> =
             if cfg!(windows) { vec![] } else { vec![round1(load.one), round1(load.five), round1(load.fifteen)] };
 
-        let temps: Vec<Value> = self
+        let (zones, gpus) = self.counters();
+        let mut temps: Vec<Value> = self
             .comps
             .iter()
             .filter_map(|c| {
@@ -63,6 +91,8 @@ impl Probe {
                 })
             })
             .collect();
+        temps
+            .extend(zones.iter().map(|(id, label, c)| json!({"id": id, "chip": "acpi", "label": label, "value_c": c})));
         let cpu_temp = self
             .comps
             .iter()
@@ -71,7 +101,22 @@ impl Probe {
                 l.contains("cpu") || l.contains("package") || l.contains("tctl")
             })
             .and_then(|c| c.temperature())
-            .map(|t| round1(f64::from(t)));
+            .map(|t| round1(f64::from(t)))
+            .or_else(|| winperf::cpu_zone(&zones));
+        let gpus: Vec<Value> = gpus
+            .into_iter()
+            .map(|(a, util, used)| {
+                json!({
+                    "name": a.name,
+                    "util_pct": util,
+                    "temp_c": null,
+                    "fan_pct": null,
+                    "power_w": null,
+                    "mem_used_bytes": used,
+                    "mem_total_bytes": (a.mem_total_bytes > 0).then_some(a.mem_total_bytes),
+                })
+            })
+            .collect();
 
         let disks: Vec<Value> = self
             .disks
@@ -113,7 +158,7 @@ impl Probe {
                 "freq_mhz": freq,
                 "load_avg": load_avg,
             },
-            "gpus": [],
+            "gpus": gpus,
             "memory": {
                 "used_bytes": self.sys.used_memory(),
                 "total_bytes": self.sys.total_memory(),
@@ -182,7 +227,7 @@ impl PortableSystem {
             "os": { "name": os, "version": System::os_version().unwrap_or_default(), "kernel": System::kernel_version().unwrap_or_default() },
             "desktop": null,
             "cpu": { "model": model, "cores": cores, "threads": threads },
-            "gpus": [],
+            "gpus": p.adapters().iter().map(|a| json!({"name": a.name, "vendor": a.vendor, "driver": null})).collect::<Vec<_>>(),
             "memory_total_bytes": p.sys.total_memory(),
             "boot_time": boot,
         }))
@@ -196,8 +241,9 @@ impl Module for PortableSystem {
     }
 
     async fn probe(&self, _host: &Host) -> Vec<Capability> {
-        let p = self.probe.lock().await;
-        let sensors = if p.comps.iter().any(|c| c.temperature().is_some()) {
+        let mut p = self.probe.lock().await;
+        let (zones, _) = p.counters();
+        let sensors = if !zones.is_empty() || p.comps.iter().any(|c| c.temperature().is_some()) {
             Capability::available("system.sensors", 1, &[])
         } else {
             Capability::available("system.sensors", 1, &[])
@@ -206,8 +252,14 @@ impl Module for PortableSystem {
         vec![
             Capability::available("system.telemetry", 1, &["info", "telemetry"]),
             sensors,
-            Capability::available("system.gpu", 1, &[])
-                .with_status(CapStatus::Degraded, "GPU readings aren't read on this PC yet."),
+            if p.adapters().is_empty() {
+                Capability::available("system.gpu", 1, &[]).with_status(
+                    CapStatus::Degraded,
+                    "This PC didn't list a graphics card, so GPU readings are left out.",
+                )
+            } else {
+                Capability::available("system.gpu", 1, &[])
+            },
         ]
     }
 
