@@ -254,49 +254,57 @@
    "id": "hwmon:nct6687:fan1",
    "chip": "nct6687",
    "label": "CPU Fan",
-   "rpm": 0
+   "rpm": 0,
+   "note": null
   },
   {
    "id": "hwmon:nct6687:fan2",
    "chip": "nct6687",
    "label": "Pump Fan",
-   "rpm": 0
+   "rpm": 0,
+   "note": null
   },
   {
    "id": "hwmon:nct6687:fan3",
    "chip": "nct6687",
    "label": "System Fan #1",
-   "rpm": 0
+   "rpm": 0,
+   "note": null
   },
   {
    "id": "hwmon:nct6687:fan4",
    "chip": "nct6687",
    "label": "System Fan #2",
-   "rpm": 0
+   "rpm": 0,
+   "note": null
   },
   {
    "id": "hwmon:nct6687:fan5",
    "chip": "nct6687",
-   "label": "System Fan #3",
-   "rpm": 807
+   "label": "CPU FAN",
+   "rpm": 807,
+   "note": "AIO: pump + 2 radiator fans"
   },
   {
    "id": "hwmon:nct6687:fan6",
    "chip": "nct6687",
    "label": "System Fan #4",
-   "rpm": 0
+   "rpm": 0,
+   "note": null
   },
   {
    "id": "hwmon:nct6687:fan7",
    "chip": "nct6687",
-   "label": "System Fan #5",
-   "rpm": 1848
+   "label": "SYS FAN",
+   "rpm": 1848,
+   "note": "Case fan at the back"
   },
   {
    "id": "hwmon:nct6687:fan8",
    "chip": "nct6687",
    "label": "System Fan #6",
-   "rpm": 0
+   "rpm": 0,
+   "note": null
   }
  ],
  "uptime_s": 363919

@@ -241,3 +241,24 @@ async fn portable_backend_matches_the_schema() {
         assert!(!t["cpu"]["per_core_pct"].as_array().unwrap().is_empty());
     }
 }
+
+#[tokio::test]
+async fn owner_names_fans_from_config() {
+    // the i7's nct6687 calls CPU_FAN "System Fan #3"; config.json corrects it
+    let cfg = json!({ "fans": {
+        "hwmon:nct6687:fan5": { "label": "CPU FAN", "note": "AIO: pump + 2 radiator fans" },
+        "hwmon:nct6687:fan7": { "label": " SYS FAN ", "note": "" },
+        "hwmon:nct6687:fan1": { "note": "no label: ignored" },
+    } });
+    let names = gd_mod_system::fan_names(Some(&cfg));
+    assert_eq!(names.len(), 2);
+    let v = testing::event_from(&module(false).with_fan_names(names), 1.0).await.unwrap();
+    store().check(&schema_id("TelemetryEvent"), &v).unwrap();
+    let fan = |id: &str| v["fans"].as_array().unwrap().iter().find(|f| f["id"] == id).unwrap().clone();
+    assert_eq!(fan("hwmon:nct6687:fan5")["label"], "CPU FAN");
+    assert_eq!(fan("hwmon:nct6687:fan5")["note"], "AIO: pump + 2 radiator fans");
+    assert_eq!(fan("hwmon:nct6687:fan7")["label"], "SYS FAN");
+    assert_eq!(fan("hwmon:nct6687:fan7")["note"], Value::Null);
+    assert_eq!(fan("hwmon:nct6687:fan1")["label"], "CPU Fan", "unnamed fans keep the driver's label");
+    assert!(gd_mod_system::fan_names(None).is_empty());
+}
