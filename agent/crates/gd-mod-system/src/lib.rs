@@ -35,14 +35,15 @@ pub fn module() -> std::sync::Arc<dyn Module> {
 /// Fan headers are wired per machine, and some drivers name them wrongly (nct6687
 /// calls an MSI board's CPU_FAN "System Fan #3"), so the owner names them here.
 pub fn module_with(cfg: Option<&Value>) -> std::sync::Arc<dyn Module> {
-    // no procfs on Windows: read the same things through sysinfo
+    // no procfs on Windows: read the same things through sysinfo (no fans there yet)
     #[cfg(windows)]
-    {
+    let m: std::sync::Arc<dyn Module> = {
         let _ = cfg;
-        return std::sync::Arc::new(portable::PortableSystem::default());
-    }
+        std::sync::Arc::new(portable::PortableSystem::default())
+    };
     #[cfg(not(windows))]
-    std::sync::Arc::new(SystemModule::default().with_fan_names(fan_names(cfg)))
+    let m: std::sync::Arc<dyn Module> = std::sync::Arc::new(SystemModule::default().with_fan_names(fan_names(cfg)));
+    m
 }
 
 /// The owner's name for one fan header, and what is plugged into it.
