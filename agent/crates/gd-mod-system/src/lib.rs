@@ -6,6 +6,7 @@
 mod nvml;
 pub mod parse;
 pub mod portable;
+mod winwmi;
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
