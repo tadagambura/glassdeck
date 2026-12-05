@@ -38,8 +38,12 @@
     'soundboard', 'soundboard.upload', 'apps.launch', 'apps.icons', 'power.lock', 'power.suspend', 'power.reboot', 'power.shutdown',
     'display.virtual', 'display.monitors', 'apps.windows', 'services', 'net.snapshot', 'net.connections', 'hub.history', 'hub.boards',
   ].map((id) => ({ id, status: 'available', consent: 'none', operations: [], note: null }));
+  // &oldpc=1: an agent from before snapping windows (move_window only)
+  caps.find((c) => c.id === 'apps.windows').operations = q.get('oldpc') ? ['windows', 'move_window']
+    : ['windows', 'move_window', 'arrange_window', 'window_action', 'close_window'];
   const MOCK_METHODS = [
     ['apps.windows', 'apps.windows', 'read'], ['apps.move_window', 'apps.windows', 'benign'],
+    ['apps.arrange_window', 'apps.windows', 'benign'], ['apps.window_action', 'apps.windows', 'benign'], ['apps.close_window', 'apps.windows', 'consequential'],
     ['apps.icon_token', 'apps.launch', 'read'], ['apps.launch', 'apps.launch', 'benign'], ['apps.list', 'apps.launch', 'read'],
     ['media.next', 'media', 'benign'], ['media.play_pause', 'media', 'benign'], ['media.players', 'media', 'read'], ['media.prev', 'media', 'benign'],
     ['power.cancel', 'power.shutdown', 'benign'], ['power.lock', 'power.lock', 'benign'], ['power.reboot', 'power.shutdown', 'destructive'],
@@ -75,10 +79,19 @@
     };
   };
 
+  // bottom to top, as the GNOME extension lists them
   const MOCK_WINS = [
-    { id: 11, title: 'glassdeck — Visual Studio Code', app_id: 'code.desktop', app_name: 'Visual Studio Code', connector: 'DP-1', x: 120, y: 90, width: 1600, height: 1100, minimized: false, maximized: false, focused: true },
-    { id: 12, title: 'Spotify Premium', app_id: 'spotify.desktop', app_name: 'Spotify', connector: 'HDMI-1', x: 2700, y: 300, width: 1200, height: 800, minimized: false, maximized: false, focused: false },
+    { id: 14, title: 'Downloads', app_id: 'org.gnome.Nautilus.desktop', app_name: 'Files', connector: 'DP-1', x: 1380, y: 700, width: 1000, height: 650, minimized: false, maximized: false, focused: false },
+    { id: 11, title: 'glassdeck — Visual Studio Code', app_id: 'code.desktop', app_name: 'Visual Studio Code', connector: 'DP-1', x: 0, y: 32, width: 1280, height: 1408, minimized: false, maximized: false, focused: false },
+    { id: 13, title: 'Discord', app_id: 'discord.desktop', app_name: 'Discord', connector: 'DP-1', x: 0, y: 0, width: 0, height: 0, minimized: true, maximized: false, focused: false },
+    { id: 12, title: 'Spotify Premium', app_id: 'spotify.desktop', app_name: 'Spotify', connector: 'HDMI-1', x: 2560, y: 212, width: 1920, height: 1048, minimized: false, maximized: true, focused: false },
+    { id: 15, title: 'GlassDeck · Pull requests — Mozilla Firefox', app_id: 'firefox_firefox.desktop', app_name: 'Firefox', connector: 'DP-1', x: 1280, y: 32, width: 1280, height: 1408, minimized: false, maximized: false, focused: true },
   ];
+  const MOCK_MONS = { 'DP-1': [0, 32, 2560, 1408], 'HDMI-1': [2560, 212, 1920, 1048] }; // work areas (top bar on each)
+  const ZONE = { left: [0, 0, 0.5, 1], right: [0.5, 0, 0.5, 1], top: [0, 0, 1, 0.5], bottom: [0, 0.5, 1, 0.5],
+    tl: [0, 0, 0.5, 0.5], tr: [0.5, 0, 0.5, 0.5], bl: [0, 0.5, 0.5, 0.5], br: [0.5, 0.5, 0.5, 0.5] };
+  const gone = () => { throw Object.assign(new Error('That window or screen isn\'t there any more.'), { kind: 'rpc', code: -32011 }); };
+  const raise = (w) => { MOCK_WINS.forEach((x) => { x.focused = false; }); w.focused = true; w.minimized = false; MOCK_WINS.splice(MOCK_WINS.indexOf(w), 1); MOCK_WINS.push(w); };
   const methods = new Map([
     ['power.lock', () => ({})],
     ['display.start', (p) => ({ id: 'v1', stream: { path: '/v1/stream/mock-' + Date.now(), expires_s: 60 }, width: p.width, height: p.height, codec: 'avc1.42E01F' })],
@@ -86,10 +99,43 @@
     ['apps.windows', () => ({ windows: MOCK_WINS })],
     ['apps.move_window', (p) => {
       const w = MOCK_WINS.find((x) => x.id === p.id);
-      const mon = { 'DP-1': [0, 0, 2560, 1440], 'HDMI-1': [2560, 180, 1920, 1080] }[p.monitor];
-      if (!w || !mon) throw Object.assign(new Error('That window or screen isn\'t there any more.'), { code: -32011 });
+      const a = MOCK_MONS[p.monitor];
+      if (!w || !a) gone();
       w.connector = p.monitor;
-      w.x = mon[0] + Math.round(Math.max(0, p.fx) * (mon[2] - w.width)); w.y = mon[1] + Math.round(Math.max(0, p.fy) * (mon[3] - w.height));
+      if (!w.maximized) { w.x = a[0] + Math.round(Math.max(0, p.fx) * (a[2] - w.width)); w.y = a[1] + Math.round(Math.max(0, p.fy) * (a[3] - w.height)); }
+      raise(w);
+      return { ok: true };
+    }],
+    ['apps.arrange_window', (p) => {
+      const w = MOCK_WINS.find((x) => x.id === p.id);
+      const a = MOCK_MONS[p.monitor];
+      if (!w || !a) gone();
+      const wasMax = w.maximized;
+      w.connector = p.monitor;
+      w.maximized = p.zone === 'full';
+      if (p.zone === 'full') Object.assign(w, { x: a[0], y: a[1], width: a[2], height: a[3] });
+      else if (p.zone === 'move') {
+        const nw = Math.min(a[2], wasMax || !w.width ? Math.round(a[2] * 0.7) : w.width), nh = Math.min(a[3], wasMax || !w.height ? Math.round(a[3] * 0.7) : w.height);
+        const x = Math.round(a[0] + p.fx * a[2] - nw / 2), y = Math.round(a[1] + p.fy * a[3] - nh / 2);
+        Object.assign(w, { width: nw, height: nh, x: Math.max(a[0], Math.min(x, a[0] + a[2] - nw)), y: Math.max(a[1], Math.min(y, a[1] + a[3] - nh)) });
+      } else {
+        const z = ZONE[p.zone];
+        Object.assign(w, { x: a[0] + Math.round(z[0] * a[2]), y: a[1] + Math.round(z[1] * a[3]), width: Math.round(z[2] * a[2]), height: Math.round(z[3] * a[3]) });
+      }
+      raise(w);
+      return { ok: true };
+    }],
+    ['apps.window_action', (p) => {
+      const w = MOCK_WINS.find((x) => x.id === p.id);
+      if (!w) gone();
+      if (p.action === 'focus') raise(w);
+      else if (p.action === 'minimize') { w.minimized = true; w.focused = false; }
+      return { ok: true };
+    }],
+    ['apps.close_window', (p) => {
+      const i = MOCK_WINS.findIndex((x) => x.id === p.id);
+      if (i < 0) gone();
+      MOCK_WINS.splice(i, 1);
       return { ok: true };
     }],
     ['display.monitors', () => {
