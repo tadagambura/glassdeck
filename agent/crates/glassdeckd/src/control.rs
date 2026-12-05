@@ -1,9 +1,9 @@
 //! The local control socket: how `glassdeck pair` and `glassdeck devices`
-//! talk to the running agent. Newline-delimited JSON over a Unix socket in
+//! talk to the running agent. Newline-delimited JSON. On Unix it's a socket in
 //! `$XDG_RUNTIME_DIR/glassdeck` (0700), and only processes of the agent's own
-//! user are served (checked with SO_PEERCRED).
-
-#![cfg_attr(not(unix), allow(dead_code, unused_imports))] // the socket side is Unix-only for now
+//! user are served (checked with SO_PEERCRED). On Windows it's a named pipe,
+//! `\\.\pipe\glassdeck-control-<user>`, that refuses remote clients; the
+//! pipe's default DACL lets other users only read, so they can't send a request.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -12,10 +12,14 @@ use std::time::Duration;
 use gd_net::{DeviceStore, Pairing, Server};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
 #[cfg(unix)]
 use tokio::net::{UnixListener, UnixStream};
 use tokio_util::sync::CancellationToken;
+
+type Rd = Box<dyn AsyncRead + Send + Unpin>;
+type Wr = Box<dyn AsyncWrite + Send + Unpin>;
+type Lines = tokio::io::Lines<BufReader<Rd>>;
 
 pub struct Ctx {
     pub server: Arc<Server>,
@@ -83,30 +87,81 @@ pub async fn serve(listener: UnixListener, ctx: Arc<Ctx>, stop: CancellationToke
             continue;
         }
         let ctx = ctx.clone();
+        let (r, w) = stream.into_split();
         tokio::spawn(async move {
-            if let Err(e) = handle(stream, &ctx).await {
+            if let Err(e) = handle(Box::new(r), Box::new(w), &ctx).await {
                 tracing::debug!(error = %e, "control connection ended");
             }
         });
     }
 }
 
-#[cfg(unix)]
+/// The pipe name for this user (the agent and the CLI run as the same user).
+#[cfg(windows)]
+pub fn pipe_name() -> String {
+    let user: String = std::env::var("USERNAME")
+        .unwrap_or_default()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .collect();
+    format!(r"\\.\pipe\glassdeck-control-{}", if user.is_empty() { "user" } else { &user })
+}
+
+#[cfg(windows)]
+fn pipe_server(first: bool) -> std::io::Result<tokio::net::windows::named_pipe::NamedPipeServer> {
+    tokio::net::windows::named_pipe::ServerOptions::new()
+        .first_pipe_instance(first)
+        .reject_remote_clients(true)
+        .create(pipe_name())
+}
+
+/// Creates the first pipe instance; fails if another agent already serves it.
+#[cfg(windows)]
+pub fn bind(_path: &Path) -> std::io::Result<tokio::net::windows::named_pipe::NamedPipeServer> {
+    pipe_server(true)
+}
+
+#[cfg(windows)]
+pub async fn serve(
+    mut server: tokio::net::windows::named_pipe::NamedPipeServer,
+    ctx: Arc<Ctx>,
+    stop: CancellationToken,
+) {
+    loop {
+        tokio::select! {
+            _ = stop.cancelled() => break,
+            c = server.connect() => if c.is_err() { continue },
+        }
+        let next = match pipe_server(false) {
+            Ok(n) => n,
+            Err(e) => {
+                tracing::warn!(error = %e, "control pipe: can't make the next instance");
+                break;
+            }
+        };
+        let conn = std::mem::replace(&mut server, next);
+        let ctx = ctx.clone();
+        tokio::spawn(async move {
+            let (r, w) = tokio::io::split(conn);
+            if let Err(e) = handle(Box::new(r), Box::new(w), &ctx).await {
+                tracing::debug!(error = %e, "control connection ended");
+            }
+        });
+    }
+}
+
 async fn send(w: &mut (impl AsyncWriteExt + Unpin), v: &Value) -> std::io::Result<()> {
     let mut line = v.to_string();
     line.push('\n');
     w.write_all(line.as_bytes()).await
 }
 
-#[cfg(unix)]
 fn err(e: impl std::fmt::Display) -> Value {
     json!({ "ok": false, "error": e.to_string() })
 }
 
-#[cfg(unix)]
-async fn handle(stream: UnixStream, ctx: &Ctx) -> std::io::Result<()> {
-    let (r, mut w) = stream.into_split();
-    let mut lines = BufReader::new(r).lines();
+async fn handle(r: Rd, mut w: Wr, ctx: &Ctx) -> std::io::Result<()> {
+    let mut lines: Lines = BufReader::new(r).lines();
     let Some(line) = lines.next_line().await? else { return Ok(()) };
     let req: Request = match serde_json::from_str(&line) {
         Ok(r) => r,
@@ -152,13 +207,7 @@ struct Answer {
     approve: bool,
 }
 
-#[cfg(unix)]
-async fn pair(
-    lines: &mut tokio::io::Lines<BufReader<tokio::net::unix::OwnedReadHalf>>,
-    w: &mut tokio::net::unix::OwnedWriteHalf,
-    ctx: &Ctx,
-    minutes: u64,
-) -> std::io::Result<()> {
+async fn pair(lines: &mut Lines, w: &mut Wr, ctx: &Ctx, minutes: u64) -> std::io::Result<()> {
     let ttl = Duration::from_secs(minutes.clamp(1, 15) * 60);
     let mut window = ctx.pairing.open(ttl);
     send(
@@ -214,34 +263,14 @@ async fn pair(
 
 // ------------------------------------------------------------------ client side
 
-/// The control socket isn't on Windows yet (it will be a named pipe).
-#[cfg(not(unix))]
-pub struct Conn;
-
-#[cfg(not(unix))]
-impl Conn {
-    pub async fn open(_path: &Path, _req: &Request) -> Result<Self, String> {
-        Err("`glassdeck pair`, `devices` and `status` aren't available on Windows yet.".into())
-    }
-
-    pub async fn next(&mut self) -> Result<Option<Value>, String> {
-        Ok(None)
-    }
-
-    pub async fn send(&mut self, _v: &Value) -> Result<(), String> {
-        Ok(())
-    }
-}
-
-#[cfg(unix)]
 pub struct Conn {
-    lines: tokio::io::Lines<BufReader<tokio::net::unix::OwnedReadHalf>>,
-    w: tokio::net::unix::OwnedWriteHalf,
+    lines: Lines,
+    w: Wr,
 }
 
-#[cfg(unix)]
 impl Conn {
-    pub async fn open(path: &Path, req: &Request) -> Result<Self, String> {
+    #[cfg(unix)]
+    async fn connect(path: &Path) -> Result<(Rd, Wr), String> {
         let s = UnixStream::connect(path).await.map_err(|e| {
             format!(
                 "Can't reach the GlassDeck agent ({e}). Is it running? Try: systemctl --user status glassdeck\n(socket: {})",
@@ -249,6 +278,33 @@ impl Conn {
             )
         })?;
         let (r, w) = s.into_split();
+        Ok((Box::new(r), Box::new(w)))
+    }
+
+    #[cfg(windows)]
+    async fn connect(_path: &Path) -> Result<(Rd, Wr), String> {
+        // the agent makes a new instance after each client; wait briefly if all are busy
+        let name = pipe_name();
+        for _ in 0..50 {
+            match tokio::net::windows::named_pipe::ClientOptions::new().open(&name) {
+                Ok(c) => {
+                    let (r, w) = tokio::io::split(c);
+                    return Ok((Box::new(r), Box::new(w)));
+                }
+                Err(e) if e.raw_os_error() == Some(231) => tokio::time::sleep(Duration::from_millis(50)).await, // ERROR_PIPE_BUSY
+                Err(e) => return Err(format!("Can't reach the GlassDeck agent ({e}). Is it running?\n(pipe: {name})")),
+            }
+        }
+        Err("The GlassDeck agent is busy; try again.".into())
+    }
+
+    #[cfg(not(any(unix, windows)))]
+    async fn connect(_path: &Path) -> Result<(Rd, Wr), String> {
+        Err("No control channel on this system.".into())
+    }
+
+    pub async fn open(path: &Path, req: &Request) -> Result<Self, String> {
+        let (r, w) = Self::connect(path).await?;
         let mut c = Self { lines: BufReader::new(r).lines(), w };
         let v = serde_json::to_value(req).map_err(|e| e.to_string())?;
         send(&mut c.w, &v).await.map_err(|e| e.to_string())?;

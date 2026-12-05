@@ -269,17 +269,11 @@ async fn run(paths: Paths) -> Result<(), String> {
         tokio::spawn(server.clone().serve(l, stop.clone()));
     }
 
-    #[cfg(unix)]
     {
         let ctl = control::bind(&paths.control_socket()).map_err(|e| format!("control socket: {e}"))?;
         let ctx =
             Arc::new(control::Ctx { server: server.clone(), devices, pairing, name: name.clone(), port: cfg.port() });
         tokio::spawn(control::serve(ctl, ctx, stop.clone()));
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = (devices, pairing);
-        tracing::warn!("no control socket on Windows yet: `glassdeck pair` and `devices` won't reach this agent");
     }
 
     let _advert = match (cfg.advertise, system_bus) {
