@@ -165,7 +165,7 @@ pub struct Capability {
 | `audio` | 88 | `mixer`, `set_volume`, `set_mute`, `set_default`, `app_volume` | `audio.mixer` | `audio` / Benign |
 | `soundboard` | 88 | `list`, `play`, `stop`, `update`, `delete`, `upload_token` | `soundboard.playing` | `audio` / Benign; `delete` Consequential |
 | `media` | 88 | `players`, `play_pause`, `next`, `prev` (MPRIS) | `media.now_playing` | `media` / Benign |
-| `apps` | 88 | `list`, `launch`, `icon_token`; `windows`, `move_window` | n/a | `apps.launch` / Benign; `apps.windows` (Read / Benign, needs the GNOME windows extension) |
+| `apps` | 88 | `list`, `launch`, `icon_token`; `windows`, `move_window`, `arrange_window`, `window_action`, `close_window` | n/a | `apps.launch` / Benign; `apps.windows` (Read / Benign; `close_window` Consequential; needs the GNOME windows extension, v3 for snapping, focus, minimise and close) |
 | `power` | 88 | `lock`, `suspend`, `reboot`, `shutdown`, `cancel` (logind) | n/a | `power.lock` Benign; the rest `power.shutdown` / Destructive |
 | `services` | 52 | `list` (system and user units), `start`, `stop`, `restart`, `enable`, `disable` (systemd over D-Bus; protected units can't be stopped) | n/a | `list` `monitor.read` / Read; start, stop, restart `services.control` / Consequential; enable, disable `services.manage` / Destructive. Never asks polkit interactively: a refusal is a plain error |
 | `windows` | later | GNOME Shell extension needed | n/a | n/a |

@@ -64,6 +64,45 @@ const MonLayout = {
   },
 };
 
+/** Where a dragged window lands on a screen, as in the first GlassDeck's
+    Displays page: top edge = full screen, sides = halves, corners =
+    quarters, anywhere else = moved there with its own size. A portrait
+    screen splits top and bottom instead. fx, fy: the pointer, 0..1 of the
+    screen. */
+const WinZones = {
+  BOX: {
+    full: [0, 0, 1, 1, 'Full screen'], left: [0, 0, 0.5, 1, 'Left half'], right: [0.5, 0, 0.5, 1, 'Right half'],
+    top: [0, 0, 1, 0.5, 'Top half'], bottom: [0, 0.5, 1, 0.5, 'Bottom half'],
+    tl: [0, 0, 0.5, 0.5, 'Top-left quarter'], tr: [0.5, 0, 0.5, 0.5, 'Top-right quarter'],
+    bl: [0, 0.5, 0.5, 0.5, 'Bottom-left quarter'], br: [0.5, 0.5, 0.5, 0.5, 'Bottom-right quarter'],
+  },
+  at(fx, fy, portrait) {
+    if (portrait) {
+      if (fy < 0.1) return 'full';
+      if (fy < 0.38) return 'top';
+      if (fy > 0.62) return 'bottom';
+      return 'move';
+    }
+    const L = fx < 0.18, R = fx > 0.82;
+    if (L && fy < 0.25) return 'tl';
+    if (R && fy < 0.25) return 'tr';
+    if (L && fy > 0.75) return 'bl';
+    if (R && fy > 0.75) return 'br';
+    if (L) return 'left';
+    if (R) return 'right';
+    if (fy < 0.14) return 'full';
+    return 'move';
+  },
+  /** [x, y, w, h, label] in 0..1 of the screen, for the drop preview. For
+      move: the window's own size (70% if it was maximized), centred on the
+      pointer and kept on the screen. */
+  box(zone, fx, fy, win, screen) {
+    if (WinZones.BOX[zone]) return WinZones.BOX[zone];
+    const bw = Math.min(1, win.maximized ? 0.7 : win.width / screen.w), bh = Math.min(1, win.maximized ? 0.7 : win.height / screen.h);
+    return [Math.max(0, Math.min(1 - bw, fx - bw / 2)), Math.max(0, Math.min(1 - bh, fy - bh / 2)), bw, bh, 'Move here'];
+  },
+};
+
 /** The editable model from a display.monitors result: one screen per
     logical monitor that holds a real (non-virtual) monitor. */
 function monScreens(data) {
@@ -84,7 +123,11 @@ function monScreens(data) {
 
 function deckMonitorsPage(sec) {
   let data = null, screens = [], dirty = false, busy = false, err = '';
-  let mode = 'place', open = null, apps = [], appsErr = '', pick = null, wins = [], winTimer = null;
+  let open = null, apps = [], appsErr = '', pick = null, wins = [], winTimer = null;
+  let held = false; // a window is being dragged or its menu is open: don't redraw under it
+  const icons = new Map(); // app id -> object URL, null (none), or 'loading'
+  const winOps = () => ((deckCap('apps.windows') || {}).operations || []);
+  const canSnap = () => winOps().includes('arrange_window');
   const scopes = () => ((DECK.hello && DECK.hello.device && DECK.hello.device.scopes) || []);
   const canArrange = () => data && data.can_change && scopes().includes('display.configure');
   const monOf = (s) => data.monitors.find((m) => m.connector === s.connector);
@@ -108,31 +151,19 @@ function deckMonitorsPage(sec) {
       sec.innerHTML = `<div class="card deck-card deck-wide"><b class="c-title">Monitors</b><p class="deck-p">${esc(err || 'Reading the monitors…')}</p></div>`;
       return;
     }
-    const why = !data.can_change ? 'GNOME lets GlassDeck read the monitors but not rearrange them.'
-      : !scopes().includes('display.configure') ? `Rearranging needs permission. On the PC, run: glassdeck devices grant "${(DECK.hello.device || {}).name || 'this deck'}" display.configure` : '';
-    const hint = mode === 'place'
-      ? (apps.length ? `Drag an app onto a screen to open it there${wins.length ? ', or drag an open window to move it' : ''}.` : esc(appsErr || 'Reading your apps…'))
-      : (canArrange() ? 'Drag a screen to move it. It snaps to the others.' : esc(why));
     sec.innerHTML = `
       <div class="card deck-card deck-wide mon-card-main">
-        <div class="row mon-top">
-          <div class="seg mon-mode" role="group" aria-label="Mode">
-            <button class="btn${mode === 'place' ? ' on' : ''}" type="button" data-m="place">Place apps</button>
-            <button class="btn${mode === 'arrange' ? ' on' : ''}" type="button" data-m="arrange">Arrange screens</button>
-          </div>
-        </div>
-        <span class="c-sub">${hint}</span>
-        ${mode === 'place' ? `<div class="mon-apps" data-noswipe>${apps.map((x, i) => `<button class="btn mon-app${pick === x.id ? ' on' : ''}" type="button" data-a="${i}">${esc(x.name)}${x.running ? ' <i class="mon-dot" title="running"></i>' : ''}</button>`).join('')}</div>` : ''}
+        <div class="mon-apps" data-noswipe>${apps.length ? apps.map((x, i) => `<button class="btn mon-app${pick === x.id ? ' on' : ''}" type="button" data-a="${i}">${appIcon(x.id, x.name)}${esc(x.name)}${x.running ? ' <i class="mon-dot" title="running"></i>' : ''}</button>`).join('') : `<span class="c-sub">${esc(appsErr || 'Reading your apps…')}</span>`}</div>
         <div class="mon-stage" data-stage data-noswipe></div>
+        ${wins.length ? `<div class="mon-tray" data-tray data-noswipe><span class="mon-tray-l">Minimised</span></div>` : ''}
         ${err ? `<p class="deck-err">${esc(err)}</p>` : ''}
-        ${mode === 'arrange' ? `<div class="row mon-actions">
-          <button class="btn primary" type="button" data-apply ${canArrange() && dirty && !busy ? '' : 'disabled'}>Apply</button>
-          <button class="btn" type="button" data-reset ${dirty && !busy ? '' : 'disabled'}>Reset</button>
-          <span class="hint">You get ${data.revert_after_s || 15} s to keep a change, or it goes back by itself.</span>
+        ${dirty ? `<div class="row mon-actions">
+          <button class="btn primary" type="button" data-apply ${canArrange() && !busy ? '' : 'disabled'}>Apply</button>
+          <button class="btn" type="button" data-reset ${busy ? 'disabled' : ''}>Reset</button>
+          <span class="hint">You get ${data.revert_after_s || 15} s to keep it, or it goes back by itself.</span>
         </div>` : ''}
       </div>`;
     drawStage();
-    sec.querySelectorAll('[data-m]').forEach((b) => b.addEventListener('click', () => { mode = b.dataset.m; pick = null; draw(); }));
     sec.querySelectorAll('[data-a]').forEach((b) => wireApp(b, apps[+b.dataset.a]));
     const apply = sec.querySelector('[data-apply]');
     if (apply) apply.addEventListener('click', applyLayout);
@@ -162,10 +193,11 @@ function deckMonitorsPage(sec) {
       <label class="mon-f"><span>Scale</span><select data-k="scale" ${dis}>${scales}</select></label>
       <label class="mon-f"><span>Rotation</span><select data-k="transform" ${dis}>${rot}</select></label>
       <label class="mon-f"><span>Main screen</span><input type="checkbox" data-k="primary" ${s.primary ? 'checked disabled' : ''} ${dis}></label>
-      ${dis ? `<span class="hint">${esc(why0())}</span>` : '<span class="hint">Changes apply with Apply under Arrange screens.</span>'}
+      ${dis ? `<span class="hint">${esc(why0())}</span>` : ''}
     </div>`;
   }
-  const why0 = () => (!data.can_change ? 'GNOME doesn\'t let GlassDeck change monitors.' : 'Changing monitors needs the display.configure permission.');
+  const why0 = () => (!data.can_change ? 'GNOME doesn\'t let GlassDeck change monitors.'
+    : `Changing monitors needs permission. On the PC: glassdeck devices grant "${(DECK.hello.device || {}).name || 'this deck'}" display.configure`);
 
   function wirePop(pop) {
     pop.querySelector('[data-x]').addEventListener('click', () => { open = null; draw(); });
@@ -180,7 +212,6 @@ function deckMonitorsPage(sec) {
       resize(s);
       Object.assign(s, MonLayout.snap(s, screens.filter((x) => x !== s)));
       dirty = true;
-      mode = 'arrange';
       draw();
     }));
   }
@@ -227,53 +258,202 @@ function deckMonitorsPage(sec) {
     draw();
   }
 
-  /** Open windows as small boxes on their screens; drag one to move it. */
-  function drawWindows(stage, g) {
-    const px = (x, y) => [g.ox + (x - g.minX) * g.k, g.oy + (y - g.minY) * g.k];
-    const shown = wins.filter((w) => !w.minimized && screens.some((s) => s.connector === w.connector));
-    stage.insertAdjacentHTML('beforeend', shown.map((w) => {
-      const [l, t] = px(w.x, w.y);
-      return `<div class="mon-win${w.focused ? ' focus' : ''}" data-w="${w.id}" title="${esc(w.title)}"
-        style="left:${l}px;top:${t}px;width:${Math.max(28, w.width * g.k)}px;height:${Math.max(18, w.height * g.k)}px"><span>${esc(w.app_name || w.title)}</span></div>`;
-    }).join(''));
-    stage.querySelectorAll('.mon-win').forEach((el) => {
-      const w = wins.find((x) => String(x.id) === el.dataset.w);
-      el.addEventListener('pointerdown', (e) => {
-        e.preventDefault(); e.stopPropagation();
-        el.setPointerCapture(e.pointerId);
-        const sx = e.clientX, sy = e.clientY, l0 = el.offsetLeft, t0 = el.offsetTop;
-        el.classList.add('drag');
-        const move = (ev) => { el.style.left = `${l0 + ev.clientX - sx}px`; el.style.top = `${t0 + ev.clientY - sy}px`; };
-        const up = async (ev) => {
-          el.removeEventListener('pointermove', move); el.removeEventListener('pointerup', up); el.removeEventListener('pointercancel', up);
-          el.classList.remove('drag');
-          if (ev.type !== 'pointerup' || Math.hypot(ev.clientX - sx, ev.clientY - sy) < 6) { draw(); return; }
-          // the screen under the window's centre, and where in it the window's corner landed
-          const cx = el.offsetLeft + el.offsetWidth / 2, cy = el.offsetTop + el.offsetHeight / 2;
-          const s = screens.find((m) => {
-            const [l, t] = px(m.x, m.y);
-            return !m.virtual && cx >= l && cx <= l + m.w * g.k && cy >= t && cy <= t + m.h * g.k;
-          });
-          if (!s) { draw(); return; }
-          const [l, t] = px(s.x, s.y);
-          const freeW = Math.max(1, (s.w - w.width) * g.k), freeH = Math.max(1, (s.h - w.height) * g.k);
-          const fx = Math.max(0, Math.min(1, (el.offsetLeft - l) / freeW)), fy = Math.max(0, Math.min(1, (el.offsetTop - t) / freeH));
-          try {
-            await deckCall('apps.move_window', { id: w.id, monitor: s.connector, fx, fy });
-            toast(`Moved ${w.app_name || 'the window'} to ${s.name}`);
-          } catch (err) { toast(typeof deckErrText === 'function' ? deckErrText(err) : err.message, true); }
-          loadWindows();
-        };
-        el.addEventListener('pointermove', move); el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
+  /** An app's icon from the PC (apps.icon_token), cached; a letter until it
+      arrives or if it has none. */
+  function appIcon(id, name, cls = 'mon-ic') {
+    const url = id ? icons.get(id) : null;
+    if (url && url !== 'loading') return `<img class="${cls}" src="${url}" alt="" draggable="false">`;
+    if (id && !icons.has(id) && deckCap('apps.icons')) {
+      icons.set(id, 'loading');
+      deckCall('apps.icon_token', { id, size: 96 }).then(deckBlobUrl, () => null).then((u) => {
+        icons.set(id, u || null);
+        if (u && !held) draw();
       });
+    }
+    return deckLetter(name, `${cls} dk-letter`);
+  }
+
+  const winName = (w) => w.app_name || w.title || 'Window';
+
+  /** Open windows inside their own screens, at their real place and size,
+      bottom to top (the PC lists them in stacking order). */
+  function drawWindows(stage, rects) {
+    for (const r of rects) {
+      if (r.s.virtual) continue;
+      const box = stage.querySelector(`.mon-box[data-b="${r.i}"]`);
+      const layer = document.createElement('div');
+      layer.className = 'mon-wins';
+      box.appendChild(layer);
+      const mine = wins.filter((w) => !w.minimized && w.connector === r.s.connector);
+      for (const w of mine) {
+        const k = r.k;
+        let l = (w.x - r.s.x) * k, t = (w.y - r.s.y) * k;
+        let ww = w.width * k, wh = w.height * k;
+        if (w.maximized) { l = 0; t = 0; ww = r.w; wh = r.h; }
+        l = Math.max(0, Math.min(l, r.w - 28)); t = Math.max(0, Math.min(t, r.h - 22));
+        ww = Math.max(28, Math.min(ww, r.w - l)); wh = Math.max(22, Math.min(wh, r.h - t));
+        const el = document.createElement('div');
+        el.className = `mon-win${w.focused ? ' focus' : ''}${w.maximized ? ' max' : ''}${ww < 120 || wh < 60 ? ' tiny' : ''}`;
+        el.dataset.w = w.id;
+        el.title = w.title;
+        Object.assign(el.style, { left: `${l}px`, top: `${t}px`, width: `${ww}px`, height: `${wh}px` });
+        el.innerHTML = `<div class="mon-win-bar">${appIcon(w.app_id, winName(w))}<span>${esc(w.title || winName(w))}</span></div>`;
+        layer.appendChild(el);
+        wireWindow(el, w, stage, rects);
+      }
+    }
+    const tray = sec.querySelector('[data-tray]');
+    if (!tray) return;
+    const mins = wins.filter((w) => w.minimized);
+    tray.insertAdjacentHTML('beforeend', mins.length ? '' : '<span class="mon-tray-none">Nothing minimised</span>');
+    for (const w of mins) {
+      const c = document.createElement('div');
+      c.className = 'mon-chip';
+      c.dataset.w = w.id;
+      c.title = w.title;
+      c.innerHTML = `${appIcon(w.app_id, winName(w))}<span>${esc(w.title || winName(w))}</span>`;
+      tray.appendChild(c);
+      wireWindow(c, w, stage, rects);
+    }
+  }
+
+  /** Tap: bring to the front. Hold: the window's menu. Drag: onto any
+      screen, with the zone it'll fill shown under the finger. */
+  function wireWindow(el, w, stage, rects) {
+    el.addEventListener('contextmenu', (e) => e.preventDefault());
+    el.addEventListener('pointerdown', (e) => {
+      if (e.button > 0 || held) return;
+      e.preventDefault(); e.stopPropagation();
+      try { el.setPointerCapture(e.pointerId); } catch (err) { /* */ }
+      held = true;
+      const st = { sx: e.clientX, sy: e.clientY, started: false, long: false, ghost: null, target: null };
+      el.classList.add('pressed');
+      st.timer = setTimeout(() => {
+        if (st.started) return;
+        st.long = true;
+        if (typeof haptic === 'function') haptic(22);
+        el.classList.remove('pressed');
+        windowMenu(el, w);
+      }, 520);
+      const clear = () => stage.querySelectorAll('.mon-box').forEach((b) => { b.classList.remove('drop'); const z = b.querySelector('.mon-zone'); if (z) z.remove(); });
+      const move = (ev) => {
+        if (st.long) return;
+        if (!st.started) {
+          if (Math.hypot(ev.clientX - st.sx, ev.clientY - st.sy) < 8) return;
+          st.started = true; clearTimeout(st.timer);
+          if (typeof haptic === 'function') haptic(10);
+          const r = el.getBoundingClientRect();
+          st.gw = Math.min(Math.max(r.width, 110), 220); st.gh = Math.min(Math.max(r.height, 70), 140);
+          st.ghost = document.createElement('div');
+          st.ghost.className = 'mon-win mon-ghostwin';
+          st.ghost.innerHTML = `<div class="mon-win-bar">${appIcon(w.app_id, winName(w))}<span>${esc(w.title || winName(w))}</span></div>`;
+          Object.assign(st.ghost.style, { width: `${st.gw}px`, height: `${st.gh}px` });
+          document.body.appendChild(st.ghost);
+          el.classList.add('drag');
+        }
+        st.ghost.style.transform = `translate(${ev.clientX - st.gw / 2}px, ${ev.clientY - st.gh / 2}px)`;
+        clear();
+        st.target = null;
+        const hit = rects.find((r) => {
+          if (r.s.virtual) return false;
+          const b = stage.querySelector(`.mon-box[data-b="${r.i}"]`).getBoundingClientRect();
+          return ev.clientX >= b.left && ev.clientX <= b.right && ev.clientY >= b.top && ev.clientY <= b.bottom;
+        });
+        if (!hit) return;
+        const boxEl = stage.querySelector(`.mon-box[data-b="${hit.i}"]`);
+        const b = boxEl.getBoundingClientRect();
+        const fx = (ev.clientX - b.left) / b.width, fy = (ev.clientY - b.top) / b.height;
+        const zone = canSnap() ? WinZones.at(fx, fy, hit.s.h > hit.s.w) : 'move';
+        if (st.zone !== zone && typeof haptic === 'function') haptic(5);
+        st.zone = zone;
+        st.target = { s: hit.s, zone, fx, fy };
+        boxEl.classList.add('drop');
+        const z = WinZones.box(zone, fx, fy, w, hit.s);
+        boxEl.insertAdjacentHTML('beforeend', `<div class="mon-zone" style="left:${z[0] * 100}%;top:${z[1] * 100}%;width:${z[2] * 100}%;height:${z[3] * 100}%"><span>${esc(z[4])}</span></div>`);
+      };
+      const up = (ev) => {
+        el.removeEventListener('pointermove', move); el.removeEventListener('pointerup', up); el.removeEventListener('pointercancel', up);
+        clearTimeout(st.timer);
+        el.classList.remove('pressed', 'drag');
+        if (st.ghost) st.ghost.remove();
+        clear();
+        if (st.long) return; // the menu owns `held` now
+        held = false;
+        if (ev.type !== 'pointerup') { draw(); return; }
+        if (!st.started) { winOp(w, 'focus'); return; }
+        if (!st.target) { draw(); return; }
+        placeWindow(w, st.target);
+      };
+      el.addEventListener('pointermove', move); el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
     });
+  }
+
+  async function placeWindow(w, t) {
+    try {
+      if (canSnap()) {
+        await deckCall('apps.arrange_window', { id: w.id, monitor: t.s.connector, zone: t.zone, fx: +t.fx.toFixed(4), fy: +t.fy.toFixed(4) });
+      } else {
+        // an older PC: top-left corner as a fraction of the free room
+        const z = WinZones.box('move', t.fx, t.fy, w, t.s);
+        const fx = z[2] >= 1 ? 0 : z[0] / (1 - z[2]), fy = z[3] >= 1 ? 0 : z[1] / (1 - z[3]);
+        await deckCall('apps.move_window', { id: w.id, monitor: t.s.connector, fx: +fx.toFixed(4), fy: +fy.toFixed(4) });
+      }
+      if (t.s.connector !== w.connector || w.minimized) toast(`${winName(w)} → ${t.s.name}`);
+    } catch (err) { toast(typeof deckErrText === 'function' ? deckErrText(err) : err.message, true); }
+    refreshSoon();
+  }
+
+  async function winOp(w, op) {
+    try {
+      if (op === 'close') await deckCall('apps.close_window', { id: w.id });
+      else if (winOps().includes('window_action')) await deckCall('apps.window_action', { id: w.id, action: op });
+      else if (op === 'focus' && w.connector) await deckCall('apps.move_window', { id: w.id, monitor: w.connector, fx: -1, fy: -1 });
+      else return;
+      if (op === 'close') toast(`Asked ${winName(w)} to close. Unsaved work asks on the PC.`);
+      if (op === 'minimize') toast(`Minimised ${winName(w)}`);
+    } catch (err) { toast(typeof deckErrText === 'function' ? deckErrText(err) : err.message, true); }
+    refreshSoon();
+  }
+
+  function refreshSoon() {
+    draw();
+    setTimeout(loadWindows, 350);
+    setTimeout(loadWindows, 1500);
+  }
+
+  function windowMenu(el, w) {
+    const here = screens.find((s) => s.connector === w.connector) || {};
+    const zone = (z, s = here) => () => placeWindow(w, { s, zone: z, fx: 0.5, fy: 0.5 });
+    const portrait = here.h > here.w;
+    const snap = canSnap();
+    const halves = portrait
+      ? [{ label: 'Top half', action: zone('top') }, { label: 'Bottom half', action: zone('bottom') }, { label: 'Left half', action: zone('left') }, { label: 'Right half', action: zone('right') }]
+      : [{ label: 'Left half', action: zone('left') }, { label: 'Right half', action: zone('right') }, { label: 'Top half', action: zone('top') }, { label: 'Bottom half', action: zone('bottom') }];
+    const others = screens.filter((s) => !s.virtual && s.connector !== w.connector);
+    const acts = winOps().includes('window_action');
+    const done = () => { held = false; };
+    const wrap = (it) => it && it !== '-' ? Object.assign({}, it, it.action ? { action: () => { done(); it.action(); } } : {}, it.sub ? { sub: () => it.sub().map(wrap) } : {}) : it;
+    const items = [
+      { label: w.minimized ? 'Restore' : 'Bring to front', icon: 'open', action: () => winOp(w, 'focus') },
+      snap ? { label: 'Full screen', icon: 'monitor', action: zone('full') } : null,
+      snap ? { label: 'Snap', sub: () => halves.concat(['-', { label: 'Top-left quarter', action: zone('tl') }, { label: 'Top-right quarter', action: zone('tr') },
+        { label: 'Bottom-left quarter', action: zone('bl') }, { label: 'Bottom-right quarter', action: zone('br') }]) } : null,
+      others.length ? { label: 'Move to screen', sub: () => others.map((o) => ({ label: o.name, icon: 'monitor', action: () => placeWindow(w, { s: o, zone: snap ? (w.maximized ? 'full' : 'move') : 'move', fx: 0.5, fy: 0.5 }) })) } : null,
+      acts ? '-' : null,
+      acts && !w.minimized ? { label: 'Minimise', icon: 'remove', action: () => winOp(w, 'minimize') } : null,
+      winOps().includes('close_window') ? { label: 'Close window', icon: 'close', danger: true, action: () => winOp(w, 'close') } : null,
+    ].map(wrap);
+    openMenu(el, `${appIcon(w.app_id, winName(w))}<div><b>${esc(w.title || winName(w))}</b><span>${esc(winName(w))} · ${esc(here.name || '')}</span></div>`, items);
+    // the scrim closes the menu without an item: let redraws back in then
+    const scrim = document.getElementById('scrim');
+    const watch = setInterval(() => { if (!scrim || scrim.hidden) { clearInterval(watch); done(); } }, 300);
   }
 
   async function loadWindows() {
     const cap = deckCap('apps.windows');
     if (!cap || cap.status === 'unsupported' || !scopes().includes('apps.windows')) { wins = []; return; }
     try { wins = (await deckCall('apps.windows')).windows || []; } catch (e) { wins = []; }
-    if (mode === 'place' && !sec.querySelector('.mon-win.drag')) draw();
+    if (!held) draw();
   }
 
   async function loadApps() {
@@ -283,74 +463,90 @@ function deckMonitorsPage(sec) {
       apps = (r.apps || []).slice().sort((x, y) => (y.running ? 1 : 0) - (x.running ? 1 : 0) || x.name.localeCompare(y.name));
       appsErr = '';
     } catch (e) { appsErr = e.message; }
-    if (mode === 'place') draw();
+    if (!held) draw();
   }
 
   function drawStage() {
     const stage = sec.querySelector('[data-stage]');
-    const W = stage.clientWidth || 800, H = 280, pad = 16, top = 34;
+    // as big as the page allows: down to the bottom of the screen, less
+    // the tray and the Apply row under it
+    const below = 24 + (sec.querySelector('[data-tray]') ? 72 : 0) + (dirty ? 56 : 0);
+    const W = stage.clientWidth || 800;
+    const H = Math.max(300, Math.round(window.innerHeight - stage.getBoundingClientRect().top - below));
+    const pad = 16, top = 52, gap = 14;
     const minX = Math.min(...screens.map((s) => s.x)), minY = Math.min(...screens.map((s) => s.y));
     const maxX = Math.max(...screens.map((s) => s.x + s.w)), maxY = Math.max(...screens.map((s) => s.y + s.h));
-    const k = Math.min((W - 2 * pad) / Math.max(1, maxX - minX), (H - top - pad) / Math.max(1, maxY - minY));
-    const ox = (W - (maxX - minX) * k) / 2, oy = top + (H - top - pad - (maxY - minY) * k) / 2;
+    // a little gap between screens, so each reads as its own
+    const gx = (s) => screens.filter((o) => o !== s && o.x + o.w <= s.x).length;
+    const gy = (s) => screens.filter((o) => o !== s && o.y + o.h <= s.y).length;
+    const nx = Math.max(0, ...screens.map(gx)), ny = Math.max(0, ...screens.map(gy));
+    const k = Math.min((W - 2 * pad - nx * gap) / Math.max(1, maxX - minX), (H - top - pad - ny * gap) / Math.max(1, maxY - minY));
+    const ox = (W - (maxX - minX) * k - nx * gap) / 2, oy = top + (H - top - pad - (maxY - minY) * k - ny * gap) / 2;
+    const rects = screens.map((s, i) => ({ s, i, k, l: ox + (s.x - minX) * k + gx(s) * gap, t: oy + (s.y - minY) * k + gy(s) * gap, w: s.w * k, h: s.h * k }));
     stage.style.height = `${H}px`;
-    stage.classList.toggle('placing', mode === 'place');
-    stage.innerHTML = screens.map((s, i) => `<div class="mon-box${s.primary ? ' main' : ''}${s.virtual ? ' virt' : ''}${open === s.connector ? ' sel' : ''}" data-b="${i}" aria-label="${esc(s.name)}"
-      style="left:${ox + (s.x - minX) * k}px;top:${oy + (s.y - minY) * k}px;width:${s.w * k}px;height:${s.h * k}px">
+    stage.innerHTML = rects.map(({ s, i, l, t, w, h }) => `<div class="mon-box${s.primary ? ' main' : ''}${s.virtual ? ' virt' : ''}${open === s.connector ? ' sel' : ''}" data-b="${i}" aria-label="${esc(s.name)}"
+      style="left:${l}px;top:${t}px;width:${w}px;height:${h}px">
       <small>${s.w}×${s.h}</small></div>
       <button class="btn mon-label${open === s.connector ? ' on' : ''}${s.virtual ? ' virt' : ''}" type="button" data-n="${i}" aria-expanded="${open === s.connector}"
-        style="left:${ox + (s.x - minX) * k + s.w * k / 2}px;top:${oy + (s.y - minY) * k - 4}px">${esc(s.name)}${s.primary ? ' ★' : ''}</button>`).join('');
-    stage.querySelectorAll('[data-n]').forEach((b) => b.addEventListener('click', () => {
-      const c = screens[+b.dataset.n].connector;
-      open = open === c ? null : c;
-      draw();
-    }));
-    const lab = (el) => stage.querySelector(`[data-n="${el.dataset.b}"]`);
+        style="left:${l + w / 2}px;top:${t - 4}px">${esc(s.name)}${s.primary ? ' ★' : ''}</button>`).join('');
+    stage.querySelectorAll('[data-n]').forEach((b) => wireLabel(b, rects[+b.dataset.n], stage));
     const os = open && screens.find((x) => x.connector === open);
     if (os) {
       stage.insertAdjacentHTML('beforeend', popHtml());
       const pop = stage.querySelector('.mon-pop');
-      const cx = ox + (os.x - minX) * k + os.w * k / 2;
+      const or = rects.find((r) => r.s === os);
+      const cx = or.l + or.w / 2;
       pop.style.left = `${Math.max(8, Math.min(W - pop.offsetWidth - 8, cx - pop.offsetWidth / 2))}px`;
-      pop.style.top = `${Math.max(4, oy + (os.y - minY) * k + 4)}px`;
+      pop.style.top = `${Math.max(4, or.t + 4)}px`;
       wirePop(pop);
     }
-    if (mode === 'place') {
-      drawWindows(stage, { k, ox, oy, minX, minY });
-      stage.querySelectorAll('.mon-box:not(.virt)').forEach((el) => el.addEventListener('click', () => {
-        const app = apps.find((x) => x.id === pick);
-        if (app) launchOn(app, screens[+el.dataset.b]);
-      }));
-      return;
-    }
-    if (!canArrange() || busy) return;
-    stage.querySelectorAll('.mon-box:not(.virt)').forEach((el) => {
-      const s = screens[+el.dataset.b];
-      el.addEventListener('pointerdown', (e) => {
-        e.preventDefault();
-        el.setPointerCapture(e.pointerId);
-        const start = { px: e.clientX, py: e.clientY, x: s.x, y: s.y };
-        el.classList.add('drag');
-        const move = (ev) => {
-          s.x = Math.round(start.x + (ev.clientX - start.px) / k);
-          s.y = Math.round(start.y + (ev.clientY - start.py) / k);
-          el.style.left = `${ox + (s.x - minX) * k}px`;
-          el.style.top = `${oy + (s.y - minY) * k}px`;
-          const l = lab(el);
-          if (l) { l.style.left = `${ox + (s.x - minX) * k + s.w * k / 2}px`; l.style.top = `${oy + (s.y - minY) * k - 4}px`; }
-        };
-        const up = () => {
-          el.removeEventListener('pointermove', move);
-          el.removeEventListener('pointerup', up);
-          el.removeEventListener('pointercancel', up);
-          Object.assign(s, MonLayout.snap(s, screens.filter((x) => x !== s)));
-          if (s.x !== start.x || s.y !== start.y) dirty = true;
+    drawWindows(stage, rects);
+    stage.querySelectorAll('.mon-box:not(.virt)').forEach((el) => el.addEventListener('click', () => {
+      const app = apps.find((x) => x.id === pick);
+      if (app) launchOn(app, screens[+el.dataset.b]);
+    }));
+  }
+
+  /** A screen's name: tap for its settings, drag to move the screen (it
+      snaps to the others; Apply makes it real). */
+  function wireLabel(b, r, stage) {
+    const s = r.s;
+    const box = stage.querySelector(`.mon-box[data-b="${r.i}"]`);
+    b.addEventListener('pointerdown', (e) => {
+      if (e.button > 0 || held) return;
+      e.preventDefault();
+      try { b.setPointerCapture(e.pointerId); } catch (err) { /* */ }
+      held = true;
+      const sx = e.clientX, sy = e.clientY, l0 = box.offsetLeft, t0 = box.offsetTop, bl = b.offsetLeft, bt = b.offsetTop;
+      let moved = false;
+      const can = !s.virtual && canArrange() && !busy;
+      const move = (ev) => {
+        const dx = ev.clientX - sx, dy = ev.clientY - sy;
+        if (!moved && Math.hypot(dx, dy) < 8) return;
+        moved = true;
+        if (!can) return;
+        box.classList.add('drag');
+        box.style.left = `${l0 + dx}px`; box.style.top = `${t0 + dy}px`;
+        b.style.left = `${bl + dx}px`; b.style.top = `${bt + dy}px`;
+      };
+      const up = (ev) => {
+        b.removeEventListener('pointermove', move); b.removeEventListener('pointerup', up); b.removeEventListener('pointercancel', up);
+        held = false;
+        if (ev.type !== 'pointerup') { draw(); return; }
+        if (!moved) { open = open === s.connector ? null : s.connector; draw(); return; }
+        if (!can) {
+          toast(s.virtual ? 'GNOME places Extra Display screens itself.' : why0(), true);
           draw();
-        };
-        el.addEventListener('pointermove', move);
-        el.addEventListener('pointerup', up);
-        el.addEventListener('pointercancel', up);
-      });
+          return;
+        }
+        const nx = Math.round(s.x + (ev.clientX - sx) / r.k), ny = Math.round(s.y + (ev.clientY - sy) / r.k);
+        const was = { x: s.x, y: s.y };
+        Object.assign(s, { x: nx, y: ny });
+        Object.assign(s, MonLayout.snap(s, screens.filter((x) => x !== s)));
+        if (s.x !== was.x || s.y !== was.y) dirty = true;
+        draw();
+      };
+      b.addEventListener('pointermove', move); b.addEventListener('pointerup', up); b.addEventListener('pointercancel', up);
     });
   }
 
@@ -398,7 +594,7 @@ function deckMonitorsPage(sec) {
   load();
   loadApps();
   loadWindows();
-  winTimer = setInterval(() => { if (mode === 'place') loadWindows(); }, 4000);
+  winTimer = setInterval(loadWindows, 4000);
   return () => { clearInterval(winTimer); sec.innerHTML = ''; };
 }
 
@@ -414,4 +610,4 @@ if (typeof deckPage === 'function') {
     } });
 }
 
-if (typeof module !== 'undefined') module.exports = { MonLayout, monScreens };
+if (typeof module !== 'undefined') module.exports = { MonLayout, WinZones, monScreens };

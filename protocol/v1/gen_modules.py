@@ -234,6 +234,7 @@ media = module("media", "media: MPRIS players (scope media, Benign)", {
 
 # -------------------------------------------------------------------- apps
 APP = {"type": "string", "pattern": "^[A-Za-z0-9._-]{1,200}\\.desktop$", "description": "XDG desktop file id, as listed."}
+WIN_ID = {"type": "integer", "minimum": 0, "maximum": 4294967295, "description": "A window id from windows."}
 apps = module("apps", "apps: installed applications (scope apps.launch, Benign); open windows (scope apps.windows)", {
     "App": obj({"id": APP, "name": NAME, "comment": nul(STR), "categories": arr(STR), "running": BOOL}),
     "ListParams": EMPTY,
@@ -251,6 +252,14 @@ apps = module("apps", "apps: installed applications (scope apps.launch, Benign);
                              "fx": {"type": "number", "minimum": -1, "maximum": 1, "default": -1, "description": "Left edge as a fraction of the free width; negative keeps GNOME's spot."},
                              "fy": {"type": "number", "minimum": -1, "maximum": 1, "default": -1, "description": "Top edge as a fraction of the free height; negative keeps GNOME's spot."}},
                             ["id", "monitor"]),
+    "ArrangeWindowParams": obj({"id": WIN_ID, "monitor": {"type": "string", "pattern": "^[A-Za-z0-9._-]{1,64}$", "description": "Connector to put it on."},
+                                "zone": {"enum": ["full", "left", "right", "top", "bottom", "tl", "tr", "bl", "br", "move"],
+                                         "description": "full: maximized; left/right/top/bottom: that half; tl/tr/bl/br: that quarter; move: its own size, centred at fx, fy."},
+                                "fx": {"type": "number", "minimum": 0, "maximum": 1, "default": 0.5, "description": "For move: the window's centre as a fraction of the work area's width."},
+                                "fy": {"type": "number", "minimum": 0, "maximum": 1, "default": 0.5, "description": "For move: the window's centre as a fraction of the work area's height."}},
+                               ["id", "monitor", "zone"]),
+    "WindowActionParams": obj({"id": WIN_ID, "action": {"enum": ["focus", "minimize"], "description": "focus: bring it to the front (unminimizing it); minimize."}}, ["id", "action"]),
+    "CloseWindowParams": obj({"id": WIN_ID}, ["id"]),
     "Ok": OK,
 })
 

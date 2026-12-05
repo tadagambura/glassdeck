@@ -101,24 +101,17 @@
 .vdisplay-kb .k-Space { flex: 0 1 420px; }
 .vdisplay-kb .k-Backspace, .vdisplay-kb .k-Enter, .vdisplay-kb .k-Tab { min-width: 80px; }
 
-.bri-list { display: flex; flex-direction: column; gap: 14px; margin-top: 14px; }
-.bri-row { align-items: center; gap: 14px; }
-.bri-name { display: flex; flex-direction: column; min-width: 180px; }
-.bri-name small { color: var(--ink-3, #888); }
-.bri-row input[type=range] { flex: 1; }
-.bri-val { min-width: 48px; text-align: right; font-variant-numeric: tabular-nums; }
 
 /* Displays › Monitors: name buttons, floating monitor window, app placement */
 .mon-card-main { position: relative; }
 .mon-top { justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 6px; }
 .mon-label { position: absolute; z-index: 3; transform: translate(-50%, -100%); padding: 4px 12px; min-height: 30px; font-size: 13px; white-space: nowrap; max-width: 46%; overflow: hidden; text-overflow: ellipsis; }
 .mon-label.virt { border-style: dashed; }
-.mon-label.on, .mon-mode .on, .mon-app.on { background: var(--accent, #2fd17a); color: #000; }
-.mon-mode { display: flex; gap: 4px; }
+.mon-label.on, .mon-app.on { background: var(--accent, #2fd17a); color: #000; }
 .mon-apps { display: flex; gap: 8px; overflow-x: auto; padding: 8px 0 4px; touch-action: pan-x; }
 .mon-app { flex: none; white-space: nowrap; touch-action: none; }
 .mon-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--accent, #2fd17a); margin-left: 4px; vertical-align: middle; }
-.mon-stage.placing .mon-box:not(.virt) { cursor: copy; }
+
 .mon-box.drop { background: rgba(47, 209, 122, .28); border-color: var(--accent, #2fd17a); }
 .mon-box.sel { box-shadow: 0 0 0 2px #fff inset; }
 .mon-ghost { position: fixed; z-index: 99; transform: translate(-50%, -130%); pointer-events: none; padding: 6px 12px; border-radius: 10px; background: var(--accent, #2fd17a); color: #000; font-weight: 600; }
@@ -131,7 +124,6 @@
 .mon-pop-h { display: flex; }
 .mon-pop-h b { flex: 1; min-width: 0; }
 .mon-x { background: rgba(255, 255, 255, .09); color: inherit; box-shadow: none; }
-.mon-mode .btn:not(.on) { background: rgba(255, 255, 255, .06); color: inherit; box-shadow: none; }
 .mon-pop select { max-width: 60%; min-height: 32px; }
 
 /* Sys Health gauges */
@@ -146,8 +138,39 @@
 .sh-l { font-weight: 600; font-size: 13px; text-align: center; max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sh-boards { display: flex; flex-direction: column; gap: 12px; grid-column: 1 / -1; min-width: 0; }
 
-.mon-win { position: absolute; z-index: 2; box-sizing: border-box; border-radius: 4px; border: 1px solid rgba(255, 255, 255, .55); background: rgba(100, 160, 255, .28);
-  overflow: hidden; cursor: grab; touch-action: none; display: flex; align-items: flex-start; }
-.mon-win span { font-size: 10px; line-height: 1.2; padding: 2px 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.mon-win.focus { border-color: #fff; background: rgba(100, 160, 255, .42); }
-.mon-win.drag { cursor: grabbing; z-index: 4; box-shadow: 0 6px 18px rgba(0, 0, 0, .5); }
+.mon-stage { overflow: hidden; }
+.mon-stage .mon-box { justify-content: flex-end; align-items: flex-end; overflow: hidden; }
+.mon-stage .mon-box > small { position: relative; z-index: 3; margin: 0 8px 6px 0; font-size: 11px; opacity: .55; pointer-events: none; }
+.mon-wins { position: absolute; inset: 0; }
+.mon-win { position: absolute; box-sizing: border-box; border-radius: 6px; border: 1px solid rgba(255, 255, 255, .3);
+  background: linear-gradient(#283039, #1a1e26); box-shadow: 0 4px 14px rgba(0, 0, 0, .45);
+  overflow: hidden; cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; transition: transform .12s, opacity .12s; }
+.mon-win.focus { border-color: rgba(120, 180, 255, .95); box-shadow: 0 0 0 1px rgba(120, 180, 255, .6), 0 6px 18px rgba(0, 0, 0, .5); }
+.mon-win.max { border-radius: 3px; }
+.mon-win.pressed { transform: scale(.97); }
+.mon-win.drag { opacity: .35; }
+.mon-win-bar { display: flex; align-items: center; gap: 7px; padding: 6px 8px; min-width: 0; background: rgba(255, 255, 255, .06); border-bottom: 1px solid rgba(255, 255, 255, .08); }
+.mon-win-bar span { font-size: 12px; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #fff; }
+.mon-win.tiny .mon-win-bar { height: 100%; justify-content: center; padding: 2px; border: 0; background: none; }
+.mon-win.tiny .mon-win-bar span { display: none; }
+.mon-ic { flex: none; width: 22px; height: 22px; border-radius: 5px; object-fit: contain; }
+.mon-ic.dk-letter { display: grid; place-items: center; font-size: 12px; font-weight: 700; }
+.mon-app { display: inline-flex; align-items: center; gap: 8px; }
+.mon-app .mon-ic { width: 24px; height: 24px; }
+.mon-ghostwin { position: fixed; left: 0; top: 0; z-index: 100; pointer-events: none; opacity: .92; border-color: rgba(120, 180, 255, .95); box-shadow: 0 14px 34px rgba(0, 0, 0, .6); transition: none; }
+.mon-zone { position: absolute; z-index: 4; box-sizing: border-box; border-radius: 6px; border: 2px solid var(--accent, #2fd17a); background: rgba(47, 209, 122, .22);
+  display: flex; align-items: flex-start; justify-content: center; padding-top: 8px; pointer-events: none; transition: left .1s, top .1s, width .1s, height .1s; }
+.mon-zone span { padding: 4px 10px; border-radius: 999px; background: rgba(0, 0, 0, .7); font-size: 12px; font-weight: 600; white-space: nowrap; }
+.mon-tray { display: flex; align-items: center; gap: 8px; margin-top: 10px; min-height: 52px; padding: 6px 10px; border-radius: 12px;
+  background: rgba(0, 0, 0, .3); border: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; touch-action: pan-x; }
+.mon-tray-l { flex: none; font-size: 12px; font-weight: 600; opacity: .6; margin-right: 4px; }
+.mon-tray-none { font-size: 12px; opacity: .45; }
+.mon-chip { flex: none; display: flex; align-items: center; gap: 8px; max-width: 240px; min-height: 40px; padding: 4px 12px 4px 6px; border-radius: 10px;
+  background: rgba(255, 255, 255, .08); border: 1px solid var(--line); cursor: grab; touch-action: none; user-select: none; }
+.mon-chip span { font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mon-chip.pressed { transform: scale(.97); }
+.mon-chip.drag { opacity: .35; }
+.menu .m-head .mon-ic { width: 32px; height: 32px; }
+.mon-label { cursor: grab; touch-action: none; }
+.mon-box.drag { opacity: .85; }
+.mon-card-main .mon-apps { padding-top: 0; }
