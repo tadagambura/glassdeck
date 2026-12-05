@@ -79,6 +79,8 @@ pub trait Placer: Send + Sync {
 /// moved with its own size.
 pub const ZONES: &[&str] = &["full", "left", "right", "top", "bottom", "tl", "tr", "bl", "br", "move"];
 
+const WINDOW_REFUSED: &str = "That window has closed, or it doesn't allow that.";
+
 /// What `window_action` does ("close" goes through `close_window`).
 pub const WINDOW_ACTIONS: &[&str] = &["focus", "minimize"];
 
@@ -425,9 +427,15 @@ impl AppsModule {
     }
 
     fn window_done(r: Result<bool, String>) -> Result<Value, RpcError> {
+        Self::window_done_or(r, "That window or screen isn't there any more.")
+    }
+
+    /// For arrange, focus, minimize and close, where `false` can also mean
+    /// the window doesn't allow it.
+    fn window_done_or(r: Result<bool, String>, gone: &str) -> Result<Value, RpcError> {
         match r {
             Ok(true) => Ok(json!({ "ok": true })),
-            Ok(false) => Err(RpcError::not_found("That window or screen isn't there any more.")),
+            Ok(false) => Err(RpcError::not_found(gone)),
             Err(e) => Err(RpcError::unsupported("apps.windows", e)),
         }
     }
@@ -520,7 +528,10 @@ impl Module for AppsModule {
                     .filter(|z| ZONES.contains(z))
                     .ok_or_else(|| RpcError::invalid_params("/zone", "Where on the screen?"))?;
                 let f = |k: &str| params.get(k).and_then(Value::as_f64).unwrap_or(0.5).clamp(0.0, 1.0);
-                Self::window_done(self.placer.arrange_window(id, monitor, zone, f("fx"), f("fy")).await)
+                Self::window_done_or(
+                    self.placer.arrange_window(id, monitor, zone, f("fx"), f("fy")).await,
+                    WINDOW_REFUSED,
+                )
             }
             "window_action" => {
                 let id = Self::window_id(&params)?;
@@ -529,11 +540,11 @@ impl Module for AppsModule {
                     .and_then(Value::as_str)
                     .filter(|a| WINDOW_ACTIONS.contains(a))
                     .ok_or_else(|| RpcError::invalid_params("/action", "Bring it to the front, or minimise it?"))?;
-                Self::window_done(self.placer.window_action(id, action).await)
+                Self::window_done_or(self.placer.window_action(id, action).await, WINDOW_REFUSED)
             }
             "close_window" => {
                 let id = Self::window_id(&params)?;
-                Self::window_done(self.placer.window_action(id, "close").await)
+                Self::window_done_or(self.placer.window_action(id, "close").await, WINDOW_REFUSED)
             }
             "icon_token" => {
                 let id = Self::id_of(&params)?;

@@ -142,7 +142,7 @@ fn schema_store() -> Result<SchemaStore, String> {
 /// The plain modules, by id. Each is built only if enabled (`builtins`).
 type Ctor = fn(Option<&Value>) -> Arc<dyn Module>;
 const BUILTINS: &[(&str, Ctor)] = &[
-    ("system", |_| gd_mod_system::module()),
+    ("system", gd_mod_system::module_with),
     ("process", |_| gd_mod_process::module()),
     ("power", |_| gd_mod_power::module()),
     ("services", |_| gd_mod_services::module()),

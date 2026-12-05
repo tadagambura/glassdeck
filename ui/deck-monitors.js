@@ -124,10 +124,15 @@ function monScreens(data) {
 function deckMonitorsPage(sec) {
   let data = null, screens = [], dirty = false, busy = false, err = '';
   let open = null, apps = [], appsErr = '', pick = null, wins = [], winTimer = null;
-  let held = false; // a window is being dragged or its menu is open: don't redraw under it
+  // A window or label is pressed, or a window's menu is open: redrawing then
+  // would pull the DOM out from under the finger, so it waits (redraw).
+  let held = false, pendingDraw = false, noSnap = false;
+  const redraw = () => { if (held) { pendingDraw = true; return; } pendingDraw = false; draw(); };
+  const release = () => { held = false; if (pendingDraw) redraw(); };
   const icons = new Map(); // app id -> object URL, null (none), or 'loading'
   const winOps = () => ((deckCap('apps.windows') || {}).operations || []);
-  const canSnap = () => winOps().includes('arrange_window');
+  // noSnap: the PC lists arrange_window but its window extension is older
+  const canSnap = () => winOps().includes('arrange_window') && !noSnap;
   const scopes = () => ((DECK.hello && DECK.hello.device && DECK.hello.device.scopes) || []);
   const canArrange = () => data && data.can_change && scopes().includes('display.configure');
   const monOf = (s) => data.monitors.find((m) => m.connector === s.connector);
@@ -142,7 +147,7 @@ function deckMonitorsPage(sec) {
       dirty = false;
       err = '';
     } catch (e) { err = e.message; }
-    draw();
+    redraw();
   }
 
   function draw() {
@@ -255,7 +260,7 @@ function deckMonitorsPage(sec) {
       toast(`Opening ${app.name} on ${s.name}`);
       setTimeout(loadApps, 2500);
     } catch (e) { toast(typeof deckErrText === 'function' ? deckErrText(e) : e.message, true); }
-    draw();
+    redraw();
   }
 
   /** An app's icon from the PC (apps.icon_token), cached; a letter until it
@@ -267,7 +272,7 @@ function deckMonitorsPage(sec) {
       icons.set(id, 'loading');
       deckCall('apps.icon_token', { id, size: 96 }).then(deckBlobUrl, () => null).then((u) => {
         icons.set(id, u || null);
-        if (u && !held) draw();
+        if (u) redraw();
       });
     }
     return deckLetter(name, `${cls} dk-letter`);
@@ -326,10 +331,10 @@ function deckMonitorsPage(sec) {
       e.preventDefault(); e.stopPropagation();
       try { el.setPointerCapture(e.pointerId); } catch (err) { /* */ }
       held = true;
-      const st = { sx: e.clientX, sy: e.clientY, started: false, long: false, ghost: null, target: null };
+      const st = { sx: e.clientX, sy: e.clientY, started: false, long: false, ghost: null, target: null, done: false };
       el.classList.add('pressed');
       st.timer = setTimeout(() => {
-        if (st.started) return;
+        if (st.started || st.done || !el.isConnected) return;
         st.long = true;
         if (typeof haptic === 'function') haptic(22);
         el.classList.remove('pressed');
@@ -371,28 +376,44 @@ function deckMonitorsPage(sec) {
         const z = WinZones.box(zone, fx, fy, w, hit.s);
         boxEl.insertAdjacentHTML('beforeend', `<div class="mon-zone" style="left:${z[0] * 100}%;top:${z[1] * 100}%;width:${z[2] * 100}%;height:${z[3] * 100}%"><span>${esc(z[4])}</span></div>`);
       };
+      // pointerup, pointercancel, or lostpointercapture when a redraw took
+      // the element away mid-press; whichever comes first
       const up = (ev) => {
-        el.removeEventListener('pointermove', move); el.removeEventListener('pointerup', up); el.removeEventListener('pointercancel', up);
+        if (st.done) return;
+        st.done = true;
+        el.removeEventListener('pointermove', move); el.removeEventListener('pointerup', up);
+        el.removeEventListener('pointercancel', up); el.removeEventListener('lostpointercapture', up);
         clearTimeout(st.timer);
         el.classList.remove('pressed', 'drag');
         if (st.ghost) st.ghost.remove();
         clear();
         if (st.long) return; // the menu owns `held` now
-        held = false;
-        if (ev.type !== 'pointerup') { draw(); return; }
+        release();
+        if (ev.type !== 'pointerup' || !el.isConnected) { redraw(); return; }
         if (!st.started) { winOp(w, 'focus'); return; }
-        if (!st.target) { draw(); return; }
+        if (!st.target) { redraw(); return; }
         placeWindow(w, st.target);
       };
-      el.addEventListener('pointermove', move); el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
+      el.addEventListener('pointermove', move); el.addEventListener('pointerup', up);
+      el.addEventListener('pointercancel', up); el.addEventListener('lostpointercapture', up);
     });
   }
 
   async function placeWindow(w, t) {
     try {
+      let snapped = false;
       if (canSnap()) {
-        await deckCall('apps.arrange_window', { id: w.id, monitor: t.s.connector, zone: t.zone, fx: +t.fx.toFixed(4), fy: +t.fy.toFixed(4) });
-      } else {
+        try {
+          await deckCall('apps.arrange_window', { id: w.id, monitor: t.s.connector, zone: t.zone, fx: +t.fx.toFixed(4), fy: +t.fy.toFixed(4) });
+          snapped = true;
+        } catch (e) {
+          // the agent knows arrange_window but the PC's window extension is
+          // older (not reloaded yet): move it the old way from now on
+          if (e.code !== GD.CODES.unsupported) throw e;
+          noSnap = true;
+        }
+      }
+      if (!snapped) {
         // an older PC: top-left corner as a fraction of the free room
         const z = WinZones.box('move', t.fx, t.fy, w, t.s);
         const fx = z[2] >= 1 ? 0 : z[0] / (1 - z[2]), fy = z[3] >= 1 ? 0 : z[1] / (1 - z[3]);
@@ -416,7 +437,7 @@ function deckMonitorsPage(sec) {
   }
 
   function refreshSoon() {
-    draw();
+    redraw();
     setTimeout(loadWindows, 350);
     setTimeout(loadWindows, 1500);
   }
@@ -431,7 +452,8 @@ function deckMonitorsPage(sec) {
       : [{ label: 'Left half', action: zone('left') }, { label: 'Right half', action: zone('right') }, { label: 'Top half', action: zone('top') }, { label: 'Bottom half', action: zone('bottom') }];
     const others = screens.filter((s) => !s.virtual && s.connector !== w.connector);
     const acts = winOps().includes('window_action');
-    const done = () => { held = false; };
+    let watch = 0, finished = false;
+    const done = () => { if (finished) return; finished = true; clearInterval(watch); release(); redraw(); };
     const wrap = (it) => it && it !== '-' ? Object.assign({}, it, it.action ? { action: () => { done(); it.action(); } } : {}, it.sub ? { sub: () => it.sub().map(wrap) } : {}) : it;
     const items = [
       { label: w.minimized ? 'Restore' : 'Bring to front', icon: 'open', action: () => winOp(w, 'focus') },
@@ -446,14 +468,14 @@ function deckMonitorsPage(sec) {
     openMenu(el, `${appIcon(w.app_id, winName(w))}<div><b>${esc(w.title || winName(w))}</b><span>${esc(winName(w))} · ${esc(here.name || '')}</span></div>`, items);
     // the scrim closes the menu without an item: let redraws back in then
     const scrim = document.getElementById('scrim');
-    const watch = setInterval(() => { if (!scrim || scrim.hidden) { clearInterval(watch); done(); } }, 300);
+    watch = setInterval(() => { if (!scrim || scrim.hidden) done(); }, 300);
   }
 
   async function loadWindows() {
     const cap = deckCap('apps.windows');
     if (!cap || cap.status === 'unsupported' || !scopes().includes('apps.windows')) { wins = []; return; }
     try { wins = (await deckCall('apps.windows')).windows || []; } catch (e) { wins = []; }
-    if (!held) draw();
+    redraw();
   }
 
   async function loadApps() {
@@ -463,7 +485,7 @@ function deckMonitorsPage(sec) {
       apps = (r.apps || []).slice().sort((x, y) => (y.running ? 1 : 0) - (x.running ? 1 : 0) || x.name.localeCompare(y.name));
       appsErr = '';
     } catch (e) { appsErr = e.message; }
-    if (!held) draw();
+    redraw();
   }
 
   function drawStage() {
@@ -501,7 +523,8 @@ function deckMonitorsPage(sec) {
       wirePop(pop);
     }
     drawWindows(stage, rects);
-    stage.querySelectorAll('.mon-box:not(.virt)').forEach((el) => el.addEventListener('click', () => {
+    stage.querySelectorAll('.mon-box:not(.virt)').forEach((el) => el.addEventListener('click', (e) => {
+      if (e.target.closest('.mon-win, .mon-chip, .mon-label, .mon-pop')) return;
       const app = apps.find((x) => x.id === pick);
       if (app) launchOn(app, screens[+el.dataset.b]);
     }));
@@ -518,7 +541,7 @@ function deckMonitorsPage(sec) {
       try { b.setPointerCapture(e.pointerId); } catch (err) { /* */ }
       held = true;
       const sx = e.clientX, sy = e.clientY, l0 = box.offsetLeft, t0 = box.offsetTop, bl = b.offsetLeft, bt = b.offsetTop;
-      let moved = false;
+      let moved = false, done = false;
       const can = !s.virtual && canArrange() && !busy;
       const move = (ev) => {
         const dx = ev.clientX - sx, dy = ev.clientY - sy;
@@ -530,9 +553,13 @@ function deckMonitorsPage(sec) {
         b.style.left = `${bl + dx}px`; b.style.top = `${bt + dy}px`;
       };
       const up = (ev) => {
-        b.removeEventListener('pointermove', move); b.removeEventListener('pointerup', up); b.removeEventListener('pointercancel', up);
+        if (done) return;
+        done = true;
+        b.removeEventListener('pointermove', move); b.removeEventListener('pointerup', up);
+        b.removeEventListener('pointercancel', up); b.removeEventListener('lostpointercapture', up);
         held = false;
-        if (ev.type !== 'pointerup') { draw(); return; }
+        pendingDraw = false; // the draw below covers it
+        if (ev.type !== 'pointerup' || !b.isConnected) { draw(); return; }
         if (!moved) { open = open === s.connector ? null : s.connector; draw(); return; }
         if (!can) {
           toast(s.virtual ? 'GNOME places Extra Display screens itself.' : why0(), true);
@@ -546,7 +573,8 @@ function deckMonitorsPage(sec) {
         if (s.x !== was.x || s.y !== was.y) dirty = true;
         draw();
       };
-      b.addEventListener('pointermove', move); b.addEventListener('pointerup', up); b.addEventListener('pointercancel', up);
+      b.addEventListener('pointermove', move); b.addEventListener('pointerup', up);
+      b.addEventListener('pointercancel', up); b.addEventListener('lostpointercapture', up);
     });
   }
 

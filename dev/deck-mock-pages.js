@@ -223,16 +223,6 @@
     ];
     return { connections: rows, total: rows.length, unowned: rows.filter((r) => r.pid === null).length };
   });
-  // a hub that keeps dashboards in this browser tab, with compare-and-set like
-  // gd-mod-hub; ?hubrev=N starts it as if another deck had saved N times
-  const hubDoc = { rev: +(new URLSearchParams(location.search).get('hubrev') || 0), boards: [] };
-  if (hubDoc.rev) hubDoc.boards = [{ id: 'b1', name: 'From the other deck', widgets: [{ id: 'w1', type: 'cpu', x: 0, y: 0, w: 2, h: 1 }] }];
-  M.on('hub.boards_get', () => JSON.parse(JSON.stringify(Object.assign({ updated_at: null, updated_by: null }, hubDoc))));
-  M.on('hub.boards_put', ({ base_rev, boards }) => {
-    if (base_rev !== hubDoc.rev) return { saved: false, doc: JSON.parse(JSON.stringify(hubDoc)) };
-    hubDoc.rev += 1; hubDoc.boards = JSON.parse(JSON.stringify(boards));
-    return { saved: true, doc: JSON.parse(JSON.stringify(hubDoc)) };
-  });
   // a day of minute history with a 2-hour gap (the hub's PC was off), so
   // the charts show that gaps stay gaps
   M.on('hub.history', ({ metric, from, to }) => {

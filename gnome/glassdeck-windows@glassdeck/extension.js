@@ -27,11 +27,13 @@
 //       Puts window `id` on the monitor on `connector`, in `zone` of its work
 //       area: full (maximized), left, right, top, bottom (halves), tl, tr, bl,
 //       br (quarters), or move: its own size, its centre at fraction fx, fy.
-//       Unminimizes it and brings it to the front. False if it's gone.
+//       Unminimizes it and brings it to the front. False if it's gone or
+//       can be neither moved nor resized.
 //
 //   WindowAction(id, action) -> done
 //       focus (bring to the front), minimize, or close (asks the app to close,
-//       as its X button does, so unsaved work still asks on the PC).
+//       as its X button does, so unsaved work still asks on the PC). False
+//       if it's gone or doesn't allow that.
 //
 // No input, no screen contents, nothing evaluated.
 
@@ -98,8 +100,12 @@ function maximize(w) {
         w.maximize(Meta.MaximizeFlags.BOTH);
 }
 
+// any maximize flag: also a window tiled to one side (Super+Left), which
+// is maximized vertically only and would otherwise keep its tile size
+const maxFlags = w => (w.get_maximize_flags ? w.get_maximize_flags() : w.get_maximized());
+
 function unmaximize(w) {
-    if (!isMax(w))
+    if (!maxFlags(w))
         return;
     if (w.unmaximize.length === 0)
         w.unmaximize();
@@ -201,11 +207,13 @@ class Placer {
         w.unmake_fullscreen();
         if (w.get_monitor() !== i)
             w.move_to_monitor(i);
-        if (zone === 'full') {
+        if (zone === 'full' && w.can_maximize()) {
             maximize(w);
             w.activate(now);
             return true;
         }
+        if (!w.allows_resize() && !w.allows_move())
+            return false;
         const wasMax = isMax(w);
         unmaximize(w);
         const wa = w.get_work_area_for_monitor(i);
@@ -215,13 +223,15 @@ class Placer {
             // a maximized window comes out at 70% of the screen
             width = Math.min(wa.width, wasMax ? Math.round(wa.width * 0.7) : r.width);
             height = Math.min(wa.height, wasMax ? Math.round(wa.height * 0.7) : r.height);
-            const cx = Math.min(1, Math.max(0, Number(fx) || 0.5)), cy = Math.min(1, Math.max(0, Number(fy) || 0.5));
+            const at = v => (Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0.5);
+            const cx = at(fx), cy = at(fy);
             x = Math.round(wa.x + cx * wa.width - width / 2);
             y = Math.round(wa.y + cy * wa.height - height / 2);
             x = Math.max(wa.x, Math.min(x, wa.x + wa.width - width));
             y = Math.max(wa.y, Math.min(y, wa.y + wa.height - height));
         } else {
-            const [zx, zy, zw, zh] = ZONES[zone];
+            // full on a window that can't maximize: as big as the work area
+            const [zx, zy, zw, zh] = zone === 'full' ? [0, 0, 1, 1] : ZONES[zone];
             x = wa.x + Math.round(zx * wa.width);
             y = wa.y + Math.round(zy * wa.height);
             width = Math.round(zw * wa.width);

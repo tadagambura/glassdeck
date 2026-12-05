@@ -10,7 +10,8 @@ pub const DEFAULT_PORT: u16 = 8788;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
-    /// Addresses to listen on. "[::]:8788" covers IPv4 and IPv6 on Linux.
+    /// Addresses to listen on. "[::]:8788" covers IPv4 and IPv6 on Linux; on Windows an
+    /// IPv6 socket is IPv6-only, so the Windows default lists 0.0.0.0 as well.
     pub listen: Vec<String>,
     /// Advertise `_glassdeck._tcp` on the LAN through Avahi so decks can find this PC.
     pub advertise: bool,
@@ -22,13 +23,18 @@ pub struct Config {
 
 impl Default for Config {
     fn default() -> Self {
-        Self {
-            listen: vec![format!("[::]:{DEFAULT_PORT}")],
-            advertise: true,
-            name: String::new(),
-            modules: serde_json::Map::new(),
-        }
+        Self { listen: default_listen(), advertise: true, name: String::new(), modules: serde_json::Map::new() }
     }
+}
+
+#[cfg(not(windows))]
+fn default_listen() -> Vec<String> {
+    vec![format!("[::]:{DEFAULT_PORT}")]
+}
+
+#[cfg(windows)]
+fn default_listen() -> Vec<String> {
+    vec![format!("0.0.0.0:{DEFAULT_PORT}"), format!("[::]:{DEFAULT_PORT}")]
 }
 
 impl Config {

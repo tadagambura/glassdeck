@@ -80,7 +80,16 @@
 /* the header has no room for the dim card next to page tabs; it is in the deck settings sheet */
 .deck-app .head .pill-toggle { display: none; }
 .deck-app .trow { flex: 1 1 auto; min-width: 0; }
-.deck-app .deck-subtabs { overflow-x: auto; scrollbar-width: none; flex-wrap: nowrap; }
+/* page tabs shrink and scroll rather than run under the search and PC buttons;
+   their buttons keep their width so a label is never clipped */
+.deck-app .deck-subtabs { overflow-x: auto; scrollbar-width: none; flex-wrap: nowrap; flex: 0 1 auto; min-width: 0; }
+.deck-app .deck-subtabs button { flex: none; }
+/* portrait: tabs that don't fit beside the title get their own line */
+@media (orientation: portrait) {
+  .deck-app .trow { flex-wrap: wrap; row-gap: 6px; }
+  .deck-app .trow:has(.deck-subtabs) h1 { flex: 1 0 100%; }
+  .deck-app .deck-subtabs { margin-left: 0; }
+}
 
 .vdisplay-tools { position: absolute; top: 10px; left: 10px; display: flex; gap: 6px; z-index: 2; }
 .vdisplay-tools button { padding: 8px 14px; border-radius: 999px; border: 1px solid rgba(255,255,255,.18); background: rgba(0,0,0,.55);
@@ -126,6 +135,7 @@
 .mon-x { background: rgba(255, 255, 255, .09); color: inherit; box-shadow: none; }
 .mon-pop select { max-width: 60%; min-height: 32px; }
 
+<<<<<<< HEAD
 /* Sys Health gauges */
 .sh-row { display: flex; flex-wrap: wrap; gap: 14px 18px; justify-content: space-around; }
 .sh-g { display: flex; flex-direction: column; align-items: center; gap: 4px; min-width: 96px; --c: var(--accent, #2fd17a); }
@@ -174,3 +184,10 @@
 .mon-label { cursor: grab; touch-action: none; }
 .mon-box.drag { opacity: .85; }
 .mon-card-main .mon-apps { padding-top: 0; }
+=======
+.mon-win { position: absolute; z-index: 2; box-sizing: border-box; border-radius: 4px; border: 1px solid rgba(255, 255, 255, .55); background: rgba(100, 160, 255, .28);
+  overflow: hidden; cursor: grab; touch-action: none; display: flex; align-items: flex-start; }
+.mon-win span { font-size: 10px; line-height: 1.2; padding: 2px 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mon-win.focus { border-color: #fff; background: rgba(100, 160, 255, .42); }
+.mon-win.drag { cursor: grabbing; z-index: 4; box-shadow: 0 6px 18px rgba(0, 0, 0, .5); }
+>>>>>>> origin/main

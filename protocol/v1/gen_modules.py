@@ -121,7 +121,10 @@ system = module("system", "system: host facts and live telemetry (scope monitor.
             "rx_bps": nul(NUM), "tx_bps": nul(NUM),
         })),
         "temps": arr(obj({"id": SENSOR_ID, "chip": NAME, "label": NAME, "value_c": NUM})),
-        "fans": arr(obj({"id": SENSOR_ID, "chip": NAME, "label": NAME, "rpm": U64})),
+        "fans": arr(obj({
+            "id": SENSOR_ID, "chip": NAME, "label": NAME, "rpm": U64,
+            "note": nul({**STR, "description": "What the owner says is plugged into this header (config.json modules.system.fans)."}),
+        })),
         "uptime_s": U64,
     }, desc="First event after subscribing has null rates (no earlier sample yet)."),
 })
