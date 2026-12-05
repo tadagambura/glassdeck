@@ -12,6 +12,7 @@ gd-core = { path = "../gd-core" }
 # loads libnvidia-ml at run time; builds and runs without NVIDIA
 nvml-wrapper = "0.13"
 serde_json.workspace = true
+sysinfo = { version = "0.37", default-features = false, features = ["system", "disk", "network", "component"] }
 time.workspace = true
 tokio = { workspace = true, features = ["process"] }
 

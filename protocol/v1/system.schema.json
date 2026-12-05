@@ -200,8 +200,9 @@
               "items": {
                 "type": "number"
               },
-              "minItems": 3,
-              "maxItems": 3
+              "minItems": 0,
+              "maxItems": 3,
+              "description": "1, 5 and 15 minute load; empty where the OS has none (Windows)."
             }
           },
           "required": [

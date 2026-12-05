@@ -68,7 +68,7 @@ function deckRenderHealth(sec) {
     const model = info && info.cpu ? info.cpu.model : '';
     const cores = (cpu.per_core_pct || []).map((p) => `<i style="--p:${Math.min(100, p || 0)}%" title="${Math.round(p || 0)}%"></i>`).join('');
     const cpuSub = [cpu.temp_c != null ? `${Math.round(cpu.temp_c)}°C` : '', cpu.freq_mhz ? `${(cpu.freq_mhz / 1000).toFixed(2)} GHz` : '',
-      cpu.load_avg ? `load ${cpu.load_avg.map((l) => l.toFixed(2)).join(' ')}` : ''].filter(Boolean).join(' · ');
+      cpu.load_avg && cpu.load_avg.length ? `load ${cpu.load_avg.map((l) => l.toFixed(2)).join(' ')}` : ''].filter(Boolean).join(' · ');
     const swap = mem.swap_total_bytes ? `Swap ${fmtBytes(mem.swap_used_bytes)} of ${fmtBytes(mem.swap_total_bytes)}` : '';
 
     const gpus = (t.gpus || []).map((g, i) => `

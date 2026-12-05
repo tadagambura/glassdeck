@@ -8,6 +8,7 @@
 //!
 //! Schemas: `protocol/v1/process.schema.json` (written by `protocol/v1/gen_modules.py`).
 
+pub mod portable;
 pub mod proc;
 
 use std::collections::HashMap;
@@ -29,6 +30,10 @@ pub fn schema_id(name: &str) -> String {
 
 /// The module as glassdeckd registers it: the live host's `/proc`.
 pub fn module() -> std::sync::Arc<dyn Module> {
+    // no procfs on Windows: the same list through sysinfo
+    #[cfg(windows)]
+    return std::sync::Arc::new(portable::PortableProcess::default());
+    #[cfg(not(windows))]
     std::sync::Arc::new(ProcessModule::default())
 }
 
