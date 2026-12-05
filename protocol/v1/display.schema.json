@@ -102,6 +102,10 @@
         "codec": {
           "type": "string",
           "description": "Codec family. The exact WebCodecs string comes in the stream's 0x01 config message."
+        },
+        "relative_pointer": {
+          "type": "boolean",
+          "description": "The agent takes the relative `move` input message, so trackpad mode can carry the pointer past the display's edge onto the PC's other screens. Older agents leave it out: the deck then sends absolute `pointer`."
         }
       },
       "additionalProperties": false
