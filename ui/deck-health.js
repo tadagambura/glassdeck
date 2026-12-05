@@ -3,11 +3,16 @@
    (deckOnTele), with the hub's history below.
 
    Each card carries its own round usage gauge, and the processor and graphics
-   cards a temperature bar too. A reading the PC can't take says so in place
+   cards a temperature bar too. With three or more columns, Disks is two rows
+   tall and Sensors, two columns wide, fills the space under Fans and Network,
+   ending level with Disks. Sensors that don't fit there are behind a dropdown
+   that opens a small window with all of them. A reading the PC can't take says so in place
    ("not available"); it is never drawn as an empty gauge or a 0. */
 'use strict';
 
 deckPage({ id: 'health', label: 'Sys Health', parent: 'home', icon: SVG.heart, cap: 'system.telemetry', order: 0, render: deckRenderHealth });
+
+const SH_CHEVRON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5z"/></svg>';
 
 /** Colour class for a percentage and a temperature: '' (fine), 'warn' or 'bad'. */
 const shPctCls = (p) => (p == null ? '' : p >= 90 ? 'bad' : p >= 75 ? 'warn' : '');
@@ -122,7 +127,7 @@ function deckRenderHealth(sec) {
       return `<div class="sh-disk">${used == null ? '' : shGauge(`Disk ${d.mount || d.name}`, used, 'sm')}
         <div class="sh-disk-text"><div class="hl-row-head"><b>${esc(d.mount || d.name)}</b><span class="hint">${esc(d.mount ? d.name : '')}${temp ? ` · ${temp}` : ''}</span></div>${lines}</div></div>`;
     }).join('');
-    return rows ? card('Disks', '', `<div class="hl-rows">${rows}</div>`) : '';
+    return rows ? card('Disks', '', `<div class="hl-rows">${rows}</div>`, 'sh-disks') : '';
   }
 
   function netCard(t) {
@@ -131,10 +136,81 @@ function deckRenderHealth(sec) {
     return rows ? card('Network', '', `<div class="deck-kvs">${rows}</div>`) : '';
   }
 
+  const sensorRows = (t) => (t.temps || []).filter((s) => s.value_c != null).map((s) => `<div class="deck-kv"><span>${esc(s.label || s.id)} <em class="hint">${esc(s.chip || '')}</em></span><b class="${shTempCls(s.value_c)}">${Math.round(s.value_c)}°C</b></div>`);
+
   function sensorCard(t) {
-    const rows = (t.temps || []).filter((s) => s.value_c != null).map((s) => `<div class="deck-kv"><span>${esc(s.label || s.id)} <em class="hint">${esc(s.chip || '')}</em></span><b class="${shTempCls(s.value_c)}">${Math.round(s.value_c)}°C</b></div>`).join('');
-    return rows ? card('Sensors', '', `<div class="deck-kvs">${rows}</div>`) : '';
+    const rows = sensorRows(t);
+    if (!rows.length) return '';
+    return `<div class="card deck-card hl-card sh-sensors"><div class="hl-head"><b class="c-title">Sensors</b>
+        <button type="button" class="sh-more" data-sens-more hidden aria-haspopup="dialog" aria-expanded="${pop ? 'true' : 'false'}"><span>All ${rows.length}</span>${SH_CHEVRON}</button></div>
+      <div class="deck-kvs sh-sens-list">${rows.join('')}</div></div>`;
   }
+
+  /* --- Sensors: what fits beside Disks, and the small window with all of them --- */
+  let pop = null;
+  const cols = () => getComputedStyle(sec).gridTemplateColumns.split(' ').filter(Boolean).length;
+
+  /** Hides the sensor rows that don't fit the card and shows the dropdown when any are hidden. */
+  function fitSensors() {
+    sec.dataset.cols = cols();
+    const list = live.querySelector('.sh-sens-list'), btn = live.querySelector('[data-sens-more]');
+    if (!list || !btn) { closePop(); return; }
+    const rows = [...list.children];
+    rows.forEach((r) => { r.hidden = false; });
+    let hidden = 0;
+    if (list.scrollHeight > list.clientHeight + 1) {
+      rows.forEach((r) => { if (r.offsetTop + r.offsetHeight > list.clientHeight) { r.hidden = true; hidden++; } });
+    }
+    btn.hidden = !hidden;
+    if (!hidden) closePop(); else placePop();
+  }
+
+  function placePop() {
+    const btn = live.querySelector('[data-sens-more]');
+    if (!pop || !btn || btn.hidden) return;
+    const r = btn.getBoundingClientRect();
+    const top = Math.min(r.bottom + 8, innerHeight - 160);
+    pop.style.top = `${top}px`;
+    pop.style.right = `${Math.max(8, innerWidth - r.right)}px`;
+    pop.style.maxHeight = `${innerHeight - top - 12}px`;
+  }
+
+  function fillPop(t) {
+    if (pop && t && !t.error) pop.querySelector('.deck-kvs').innerHTML = sensorRows(t).join('');
+  }
+
+  function openPop() {
+    pop = document.createElement('div');
+    pop.className = 'card deck-card sh-pop';
+    pop.setAttribute('role', 'dialog');
+    pop.setAttribute('aria-label', 'All sensors');
+    pop.innerHTML = '<div class="hl-head"><b class="c-title">All sensors</b><button type="button" class="sh-more" data-pop-close aria-label="Close">✕</button></div><div class="deck-kvs"></div>';
+    document.body.appendChild(pop);
+    fillPop(DECK.tele);
+    placePop();
+    const b = live.querySelector('[data-sens-more]');
+    if (b) b.setAttribute('aria-expanded', 'true');
+  }
+
+  function closePop() {
+    if (!pop) return;
+    pop.remove();
+    pop = null;
+    const b = live.querySelector('[data-sens-more]');
+    if (b) b.setAttribute('aria-expanded', 'false');
+  }
+
+  const onDocDown = (e) => {
+    if (!pop) return;
+    if (e.target.closest('[data-pop-close]') || (!pop.contains(e.target) && !e.target.closest('[data-sens-more]'))) closePop();
+  };
+  const onKey = (e) => { if (e.key === 'Escape') closePop(); };
+  sec.addEventListener('click', (e) => { if (e.target.closest('[data-sens-more]')) { if (pop) closePop(); else openPop(); } });
+  document.addEventListener('pointerdown', onDocDown, true);
+  document.addEventListener('keydown', onKey);
+  sec.addEventListener('scroll', placePop, { passive: true });
+  const resized = new ResizeObserver(() => fitSensors());
+  resized.observe(sec);
 
   /** Fans the owner named (config.json modules.system.fans, which adds a note)
       always show, stopped or not; the board's other headers only when spinning. */
@@ -152,8 +228,16 @@ function deckRenderHealth(sec) {
     if (!t) return;
     if (t.error) { live.innerHTML = deckNote("The PC isn't sending readings", t.error); return; }
     live.innerHTML = cpuCard(t) + gpuCards(t) + memCard(t) + diskCard(t) + fanCard(t) + netCard(t) + sensorCard(t);
+    fitSensors();
+    fillPop(t);
   }
 
   const stopTele = deckOnTele((t) => { record(t); draw(t); });
-  return () => { if (stopTele) stopTele(); };
+  return () => {
+    if (stopTele) stopTele();
+    closePop();
+    resized.disconnect();
+    document.removeEventListener('pointerdown', onDocDown, true);
+    document.removeEventListener('keydown', onKey);
+  };
 }

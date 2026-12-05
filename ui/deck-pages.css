@@ -76,6 +76,28 @@
 .sh-fan > span b { color: var(--ink); text-align: left; letter-spacing: .02em; }
 .sh-fan em { font-style: normal; font-size: 12.5px; }
 
+/* Three or more columns (deck-health.js sets data-cols): Disks is two rows tall
+   and Sensors, two columns wide, sits under Fans and Network, ending level with
+   Disks. The list adds no height of its own there (contain: size); rows that
+   don't fit are hidden and the dropdown opens .sh-pop with all of them. */
+.deck-health { grid-auto-flow: row dense; }
+.deck-health:not([data-cols="1"]) .sh-sensors { grid-column: span 2; }
+.deck-health:not([data-cols="1"]):not([data-cols="2"]):has(.sh-sensors) .sh-disks { grid-row: span 2; }
+.deck-health:not([data-cols="1"]):not([data-cols="2"]) .sh-sens-list { flex: 1; min-height: 120px; contain: size; overflow: hidden; }
+.sh-sensors { display: flex; flex-direction: column; }
+.sh-sens-list { position: relative; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 28px; align-content: start; margin-top: 12px; }
+.deck-health[data-cols="1"] .sh-sens-list { grid-template-columns: minmax(0, 1fr); }
+.sh-sens-list .deck-kv span, .sh-pop .deck-kv span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sh-more { display: inline-flex; align-items: center; gap: 2px; min-height: 36px; min-width: 44px; padding: 0 8px 0 12px; border-radius: 18px;
+  border: 1px solid var(--line-2); background: var(--raise); color: var(--ink-2); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+.sh-more[hidden] { display: none; }
+.sh-more svg { width: 20px; height: 20px; fill: currentColor; }
+.sh-more[aria-expanded="true"] svg { transform: rotate(180deg); }
+.sh-pop { position: fixed; z-index: 40; width: min(340px, calc(100vw - 24px)); overflow-y: auto; padding: 14px 16px;
+  background: rgba(20, 22, 28, .98); border: 1px solid var(--line-2); box-shadow: 0 16px 40px rgba(0, 0, 0, .55); }
+.sh-pop .deck-kvs { margin-top: 10px; gap: 8px; }
+.sh-pop [data-pop-close] { padding: 0 12px; }
+
 /* ------------------------------------------------------------- processes */
 .pr-card { gap: 10px; }
 .pr-head, .pr-row { display: grid; grid-template-columns: minmax(0, 1fr) 120px 76px 90px; gap: 12px; align-items: center; }
