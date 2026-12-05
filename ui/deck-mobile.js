@@ -64,7 +64,7 @@ async function mobileCallOn(hostId, method, params, ask) {
     return await GD.call(hostId, method, params);
   } catch (e) {
     if (e.code !== GD.CODES.confirm_required || !e.data || !e.data.confirm_token) throw e;
-    if (!(await confirmSheet(ask.title, ask.text, ask.ok, true))) return null;
+    if (!(await pinConfirm(ask.title, ask.text, ask.ok))) return null;
     return GD.call(hostId, method, Object.assign({}, params, { $confirm: e.data.confirm_token }));
   }
 }

@@ -210,9 +210,6 @@
 .pal-risk.control { background: rgba(255, 255, 255, .1); }
 .pal-risk.power { background: rgba(239, 68, 68, .2); color: #fca5a5; }
 .pal-foot, .pal-none { margin: 0; }
-.pal-hold { position: relative; overflow: hidden; user-select: none; -webkit-user-select: none; touch-action: none; }
-.pal-hold .pal-fill { position: absolute; inset: 0; background: rgba(255, 255, 255, .3); transform: scaleX(0); transform-origin: left; }
-.pal-hold span { position: relative; }
 
 /* Services (deck-services.js) */
 .sv-row { grid-template-columns: minmax(0, 1fr) 70px 150px 80px; }
