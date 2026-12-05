@@ -103,7 +103,7 @@ system = module("system", "system: host facts and live telemetry (scope monitor.
             "per_core_pct": arr(PCT),
             "temp_c": nul(NUM),
             "freq_mhz": nul(NUM),
-            "load_avg": arr(NUM, minItems=3, maxItems=3),
+            "load_avg": arr(NUM, minItems=0, maxItems=3, description="1, 5 and 15 minute load; empty where the OS has none (Windows)."),
         }),
         "gpus": arr(obj({
             "name": NAME,
