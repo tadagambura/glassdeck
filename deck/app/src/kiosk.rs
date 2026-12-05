@@ -46,6 +46,54 @@ pub fn deck_keep_awake(app: AppHandle, on: bool) {
     apply(&app);
 }
 
+/// A host name, IPv4 or bracketed IPv6 for the RDP client: letters, digits,
+/// '.', '-', ':' and brackets only, so it can't become a client option.
+pub fn rdp_target_ok(t: &str) -> bool {
+    !t.is_empty()
+        && t.len() <= 253
+        && !t.starts_with(['-', '/', '.', ':'])
+        && t.chars().all(|c| c.is_ascii_alphanumeric() || ".-:[]".contains(c))
+}
+
+/// Opens a PC's screen in the system's remote desktop client (Mobile Display).
+#[tauri::command]
+pub fn deck_remote_desktop(target: String) -> Result<(), String> {
+    if !rdp_target_ok(&target) {
+        return Err(format!("\u{201c}{target}\u{201d} isn't a PC address."));
+    }
+    open_rdp(&target)
+}
+
+#[cfg(windows)]
+fn open_rdp(target: &str) -> Result<(), String> {
+    std::process::Command::new("mstsc.exe")
+        .arg(format!("/v:{target}"))
+        .spawn()
+        .map(drop)
+        .map_err(|e| format!("Couldn't open Remote Desktop: {e}"))
+}
+
+#[cfg(not(windows))]
+fn open_rdp(_target: &str) -> Result<(), String> {
+    Err("Remote desktop opens from the Windows deck. Here, use an RDP app.".into())
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::rdp_target_ok;
+
+    #[test]
+    fn rdp_targets() {
+        for ok in ["100.88.10.30", "archie-ms-7d46.tailc1b5c5.ts.net", "[fd7a:115c::1]", "pc:3390"] {
+            assert!(rdp_target_ok(ok), "{ok}");
+        }
+        for bad in ["", "-admin", "/prompt", "a b", "pc /admin", "pc\\x", "pc;calc", "..", ".x"] {
+            assert!(!rdp_target_ok(bad), "{bad}");
+        }
+    }
+}
+
 #[cfg(windows)]
 #[allow(unsafe_code)]
 mod power {

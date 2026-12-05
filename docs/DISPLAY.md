@@ -126,3 +126,21 @@ Read live from the i7 (2026-12-04): DP-1 Lenovo 24" main, at 1920×1080@60. It a
 - **On-screen keyboard** (#99): a QWERTY board, sticky Ctrl/Alt/Super/Shift (one tap = next key, two = locked), and shortcut buttons.
 - **Quality** (#101): the Sharpness preset scales this screen's size (full, 3/4, half). The Smoothness preset is adaptive (up to 20 Mbit/s), sharp at 60 fps, or weak Wi-Fi (30 fps, up to 5 Mbit/s). Within the cap, `abr::Abr` picks 3, 5, 8, 12 or 20 Mbit/s from the deck's 2 s stats (decoder backlog, new drops, arrival jitter). It steps down after about 4 s of trouble, up after about 10 s clean, and at most once every 10 s. A change restarts the encoder; the new key frame comes in about 0.2 s (measured on the i7).
 - **Not measured yet:** latency with the adaptive bitrate, and trackpad and keyboard on the real touchscreen. Both wait for a deploy and a deck install.
+
+## 10. Displays › Mobile Display: Archie's screen while travelling (2026-12-05)
+
+Not the same as Extra Display. Extra Display uses the deck as a second monitor
+for the PC. Mobile Display is for reaching a PC at home from anywhere:
+
+- The deck saves each PC by its Tailscale name (for example
+  `archie-ms-7d46.<tailnet>.ts.net:8788`), not its LAN IP, so it connects both at
+  home and away. Discovery never replaces a saved name, only a stale IP.
+- **Power on / Shut down** go to a paired PC that stays on at home (the N95):
+  `net.wake` / `net.shutdown` for the known hosts in its config. That PC must
+  grant the deck `power.shutdown` (`glassdeck devices grant "<deck>" power.shutdown`).
+  When no such PC answers, the deck falls back to its own Wake-on-LAN, which only
+  works on the same network.
+- **Remote desktop** opens the system's RDP client (`mstsc /v:<host>` on the
+  Windows deck) at the PC's host name, through the `deck_remote_desktop` command.
+  On the i7 this is GNOME Remote Desktop in system mode (port 3389): sign in at
+  the login screen, then to Tada's desktop.

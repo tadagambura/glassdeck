@@ -212,6 +212,7 @@ fn main() {
             gd_stream_close,
             kiosk::deck_fullscreen,
             kiosk::deck_keep_awake,
+            kiosk::deck_remote_desktop,
         ])
         .run(tauri::generate_context!())
         .expect("GlassDeck couldn't start");

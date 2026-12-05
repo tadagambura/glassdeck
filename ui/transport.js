@@ -133,6 +133,9 @@
       app: {
         fullscreen: (on) => invoke('deck_fullscreen', { on: !!on }),
         keepAwake: (on) => invoke('deck_keep_awake', { on: !!on }),
+        /** Opens a PC's screen in the system's remote desktop client
+            (mstsc on Windows) at a host name or IP. */
+        remoteDesktop: (target) => invoke('deck_remote_desktop', { target: String(target || '') }),
       },
     };
   }
