@@ -1,0 +1,24 @@
+/* The 4-digit PIN pad (deck-pin.js). Keys are big enough for a thumb and fit
+   a 1024×640 tablet sheet; no text box, so no system keyboard pops up. */
+.pin { display: flex; flex-direction: column; align-items: center; text-align: center; }
+.pin h2 { align-self: stretch; }
+.pin .sub { margin-bottom: 6px; }
+.pin-what { margin: 0 0 4px; color: var(--ink-2); font-weight: 600; }
+.pin-dots { display: flex; gap: 16px; margin: 10px 0 4px; }
+.pin-dots i { width: 16px; height: 16px; border-radius: 50%; border: 2px solid var(--ink-3); transition: background .12s, border-color .12s; }
+.pin-dots i.on { background: var(--ink); border-color: var(--ink); }
+.pin-dots.bad i { border-color: var(--red); }
+.pin-dots.bad { animation: pin-shake .32s var(--ease); }
+@keyframes pin-shake { 20%, 60% { transform: translateX(-8px); } 40%, 80% { transform: translateX(8px); } }
+.pin-note { min-height: 20px; margin: 0 0 8px; font-size: 13.5px; color: var(--ink-3); }
+.pin-note.bad { color: var(--red-ink); }
+.pin-count { font-family: var(--display); font-size: 44px; font-weight: 700; margin: 12px 0 18px; font-variant-numeric: tabular-nums; }
+.pin-pad { display: grid; grid-template-columns: repeat(3, 76px); gap: 10px; margin-bottom: 14px;
+  touch-action: manipulation; user-select: none; -webkit-user-select: none; }
+.pin-key { height: 56px; border-radius: 14px; background: var(--raise); border: 1px solid var(--line-2); color: var(--ink);
+  font-family: var(--display); font-size: 24px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.pin-key:active { transform: scale(.94); background: var(--raise-2); }
+.pin-key.pin-aux { background: none; border-color: transparent; font-size: 13.5px; font-family: inherit; color: var(--ink-2); }
+.pin-key.pin-aux[data-back] { font-size: 22px; }
+.pin .row { justify-content: center; }
+@media (prefers-reduced-motion: reduce) { .pin-dots.bad { animation: none; } }

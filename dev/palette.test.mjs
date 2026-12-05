@@ -18,9 +18,9 @@ test('every palette method exists in protocol/v1', () => {
   }
 });
 
-test('risk levels follow PROTOCOL.md: Destructive and process.kill are hold, Benign is tap', () => {
+test('risk levels follow PROTOCOL.md: Destructive and process.kill ask for the PIN, Benign is tap', () => {
   const risk = Object.fromEntries([...PAL_METHODS, ...PAL_LISTED].map((m) => [m.method, m.risk]));
-  for (const m of ['power.suspend', 'power.reboot', 'power.shutdown', 'process.end']) assert.equal(palConfirm(risk[m]), 'hold', m);
+  for (const m of ['power.suspend', 'power.reboot', 'power.shutdown', 'process.end']) assert.equal(palConfirm(risk[m]), 'pin', m);
   for (const m of ['power.lock', 'power.cancel', 'media.play_pause', 'media.next', 'media.prev', 'apps.launch']) assert.equal(palConfirm(risk[m]), 'tap', m);
   assert.equal(palConfirm('read'), 'none');
   assert.equal(palConfirm(undefined), 'none');

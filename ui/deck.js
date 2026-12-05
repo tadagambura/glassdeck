@@ -95,7 +95,8 @@ function deckTele(reading) {
 const CAP_STATUS = { available: ['ok', 'Available'], degraded: ['warn', 'Partly available'], needs_setup: ['warn', 'Needs setup'], unsupported: ['bad', 'Not on this PC'] };
 
 /** Calls a method on the current PC. A destructive one (code -32004) asks
-    first with `ask` = { title, text, ok }, then calls again with the token.
+    for the PIN first with `ask` = { title, text, ok } (deck-pin.js), then
+    calls again with the token.
     Resolves to null if the person says no. Always pass `ask` for a
     destructive method: the PC's own message is a generic one. */
 async function deckCall(method, params = {}, ask = null) {
@@ -105,7 +106,7 @@ async function deckCall(method, params = {}, ask = null) {
   } catch (e) {
     if (e.code !== GD.CODES.confirm_required || !e.data || !e.data.confirm_token) throw e;
     const a = ask || { title: 'Are you sure?', text: e.message, ok: 'Do it' };
-    if (!(await confirmSheet(a.title, a.text, a.ok, true))) return null;
+    if (!(await pinConfirm(a.title, a.text, a.ok))) return null;
     return GD.call(DECK.host.id, method, Object.assign({}, params, { $confirm: e.data.confirm_token }));
   }
 }

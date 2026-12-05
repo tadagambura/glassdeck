@@ -226,7 +226,7 @@ function deckPadSheet(it, reload) {
   s.querySelector('[data-del]').addEventListener('click', async () => {
     closeSheet();
     const ask = { title: `Move ${it.name} to the trash?`, text: "It goes to the PC's trash, so it can be restored there.", ok: 'Move to trash' };
-    if (!(await confirmSheet(ask.title, ask.text, ask.ok, true))) return;
+    if (!(await pinConfirm(ask.title, ask.text, ask.ok))) return;
     try { if (await deckCall('soundboard.delete', { id: it.id }, ask)) { toast('Moved to the trash'); reload(); } } catch (e) { toast(deckErrText(e), true); }
   });
 }
