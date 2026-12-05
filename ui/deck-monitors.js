@@ -224,9 +224,13 @@ function deckMonitorsPage(sec) {
   /** An app chip: drag it onto a screen, or tap it and then tap a screen. */
   function wireApp(b, app) {
     b.addEventListener('pointerdown', (e) => {
+      if (e.button > 0 || held) return;
       const sx = e.clientX, sy = e.clientY;
-      let ghost = null;
-      b.setPointerCapture(e.pointerId);
+      let ghost = null, done = false;
+      try { b.setPointerCapture(e.pointerId); } catch (err) { /* a pointer the browser no longer tracks */ }
+      // held: the 4 s window poll would otherwise redraw the chip away
+      // mid-drag, and its pointerup (and the launch) would never come
+      held = true;
       const over = (ev) => {
         const el = document.elementFromPoint(ev.clientX, ev.clientY);
         return el && el.closest('.mon-box:not(.virt)');
@@ -237,19 +241,25 @@ function deckMonitorsPage(sec) {
         ghost.style.left = `${ev.clientX}px`; ghost.style.top = `${ev.clientY}px`;
         sec.querySelectorAll('.mon-box').forEach((x) => x.classList.toggle('drop', x === over(ev)));
       };
+      // pointerup, pointercancel or lostpointercapture, whichever comes first
       const up = (ev) => {
-        b.removeEventListener('pointermove', move);
-        b.removeEventListener('pointerup', up);
-        b.removeEventListener('pointercancel', up);
-        if (!ghost) { pick = pick === app.id ? null : app.id; draw(); return; }
-        ghost.remove();
-        const box = ev.type === 'pointerup' ? over(ev) : null;
+        if (done) return;
+        done = true;
+        b.removeEventListener('pointermove', move); b.removeEventListener('pointerup', up);
+        b.removeEventListener('pointercancel', up); b.removeEventListener('lostpointercapture', up);
+        if (ghost) ghost.remove();
         sec.querySelectorAll('.mon-box').forEach((x) => x.classList.remove('drop'));
-        if (box) launchOn(app, screens[+box.dataset.b]);
+        // decided before release(): a waiting redraw replaces the boxes
+        const ok = ev.type === 'pointerup';
+        const box = ok && ghost ? over(ev) : null;
+        const s = box ? screens[+box.dataset.b] : null;
+        release();
+        if (!ok) { redraw(); return; }
+        if (!ghost) { pick = pick === app.id ? null : app.id; draw(); return; }
+        if (s) launchOn(app, s);
       };
-      b.addEventListener('pointermove', move);
-      b.addEventListener('pointerup', up);
-      b.addEventListener('pointercancel', up);
+      b.addEventListener('pointermove', move); b.addEventListener('pointerup', up);
+      b.addEventListener('pointercancel', up); b.addEventListener('lostpointercapture', up);
     });
   }
 
@@ -388,8 +398,11 @@ function deckMonitorsPage(sec) {
         if (st.ghost) st.ghost.remove();
         clear();
         if (st.long) return; // the menu owns `held` now
+        // decided before release(): a redraw that waited for this press runs
+        // inside it and takes `el` away, which used to lose the tap or drop
+        const ok = ev.type === 'pointerup' && el.isConnected;
         release();
-        if (ev.type !== 'pointerup' || !el.isConnected) { redraw(); return; }
+        if (!ok) { redraw(); return; }
         if (!st.started) { winOp(w, 'focus'); return; }
         if (!st.target) { redraw(); return; }
         placeWindow(w, st.target);
@@ -452,8 +465,8 @@ function deckMonitorsPage(sec) {
       : [{ label: 'Left half', action: zone('left') }, { label: 'Right half', action: zone('right') }, { label: 'Top half', action: zone('top') }, { label: 'Bottom half', action: zone('bottom') }];
     const others = screens.filter((s) => !s.virtual && s.connector !== w.connector);
     const acts = winOps().includes('window_action');
-    let watch = 0, finished = false;
-    const done = () => { if (finished) return; finished = true; clearInterval(watch); release(); redraw(); };
+    let watch = null, finished = false;
+    const done = () => { if (finished) return; finished = true; if (watch) watch.disconnect(); release(); redraw(); };
     const wrap = (it) => it && it !== '-' ? Object.assign({}, it, it.action ? { action: () => { done(); it.action(); } } : {}, it.sub ? { sub: () => it.sub().map(wrap) } : {}) : it;
     const items = [
       { label: w.minimized ? 'Restore' : 'Bring to front', icon: 'open', action: () => winOp(w, 'focus') },
@@ -466,9 +479,12 @@ function deckMonitorsPage(sec) {
       winOps().includes('close_window') ? { label: 'Close window', icon: 'close', danger: true, action: () => winOp(w, 'close') } : null,
     ].map(wrap);
     openMenu(el, `${appIcon(w.app_id, winName(w))}<div><b>${esc(w.title || winName(w))}</b><span>${esc(winName(w))} · ${esc(here.name || '')}</span></div>`, items);
-    // the scrim closes the menu without an item: let redraws back in then
+    // the scrim closes the menu without an item: let presses and redraws
+    // back in the moment it hides (a 300 ms poll dropped a quick next tap)
     const scrim = document.getElementById('scrim');
-    watch = setInterval(() => { if (!scrim || scrim.hidden) done(); }, 300);
+    if (!scrim || scrim.hidden) { done(); return; }
+    watch = new MutationObserver(() => { if (scrim.hidden) done(); });
+    watch.observe(scrim, { attributes: true, attributeFilter: ['hidden'] });
   }
 
   async function loadWindows() {
