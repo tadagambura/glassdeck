@@ -262,3 +262,16 @@ async fn owner_names_fans_from_config() {
     assert_eq!(fan("hwmon:nct6687:fan1")["label"], "CPU Fan", "unnamed fans keep the driver's label");
     assert!(gd_mod_system::fan_names(None).is_empty());
 }
+
+#[tokio::test]
+async fn streamed_telemetry_keeps_the_fan_names() {
+    // what the deck gets: the subscription, not a direct telemetry() call
+    let cfg = json!({ "fans": { "hwmon:nct6687:fan5": { "label": "CPU FAN", "note": "AIO" } } });
+    let m = module(false).with_fan_names(gd_mod_system::fan_names(Some(&cfg)));
+    let c = ctx();
+    let mut s = m.subscribe(&c, "telemetry", json!({"interval_ms": 1000})).await.unwrap();
+    let ev = tokio::time::timeout(Duration::from_secs(3), s.next()).await.unwrap().unwrap();
+    let fan = ev["fans"].as_array().unwrap().iter().find(|f| f["id"] == "hwmon:nct6687:fan5").unwrap().clone();
+    assert_eq!((fan["label"].as_str(), fan["note"].as_str()), (Some("CPU FAN"), Some("AIO")));
+    c.cancel.cancel();
+}
