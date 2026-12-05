@@ -394,6 +394,14 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Test
         run: cargo test --workspace --locked
+      # the agent for Windows hosts (the EliteBook): Sys Health, Processes, pairing
+      - name: Build the agent
+        run: cargo build --release --locked -p glassdeckd
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GlassDeck-agent-windows
+          path: agent/target/release/glassdeck.exe
+          if-no-files-found: error
 
   deck:
     name: Deck core (${{ matrix.os }})
