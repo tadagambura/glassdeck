@@ -12,6 +12,24 @@ use sysinfo::{Components, Disks, Networks, System};
 use tokio::sync::Mutex;
 
 use crate::parse::round1;
+use crate::winwmi;
+
+/// Thermal zones and GPUs from WMI (Windows); none elsewhere.
+fn wmi_latest() -> (Vec<winwmi::Zone>, Vec<winwmi::Gpu>) {
+    #[cfg(windows)]
+    return winwmi::latest();
+    #[cfg(not(windows))]
+    (vec![], vec![])
+}
+
+/// As `wmi_latest`, but the first time waits (a few seconds at most) for
+/// WMI's first answers, so the capabilities are right from the start.
+async fn wmi_ready() -> (Vec<winwmi::Zone>, Vec<winwmi::Gpu>) {
+    #[cfg(windows)]
+    return winwmi::wait_ready(Duration::from_secs(8)).await;
+    #[cfg(not(windows))]
+    (vec![], vec![])
+}
 
 /// Readings that need the previous sample (rates).
 struct Probe {
@@ -53,7 +71,8 @@ impl Probe {
         let load_avg: Vec<f64> =
             if cfg!(windows) { vec![] } else { vec![round1(load.one), round1(load.five), round1(load.fifteen)] };
 
-        let temps: Vec<Value> = self
+        let (zones, gpus) = wmi_latest();
+        let mut temps: Vec<Value> = self
             .comps
             .iter()
             .filter_map(|c| {
@@ -63,6 +82,8 @@ impl Probe {
                 })
             })
             .collect();
+        temps
+            .extend(zones.iter().map(|(id, label, c)| json!({"id": id, "chip": "acpi", "label": label, "value_c": c})));
         let cpu_temp = self
             .comps
             .iter()
@@ -71,7 +92,22 @@ impl Probe {
                 l.contains("cpu") || l.contains("package") || l.contains("tctl")
             })
             .and_then(|c| c.temperature())
-            .map(|t| round1(f64::from(t)));
+            .map(|t| round1(f64::from(t)))
+            .or_else(|| winwmi::cpu_zone(&zones));
+        let gpus: Vec<Value> = gpus
+            .into_iter()
+            .map(|g| {
+                json!({
+                    "name": g.name,
+                    "util_pct": g.util_pct,
+                    "temp_c": null,
+                    "fan_pct": null,
+                    "power_w": null,
+                    "mem_used_bytes": g.mem_used_bytes,
+                    "mem_total_bytes": null,
+                })
+            })
+            .collect();
 
         let disks: Vec<Value> = self
             .disks
@@ -113,7 +149,7 @@ impl Probe {
                 "freq_mhz": freq,
                 "load_avg": load_avg,
             },
-            "gpus": [],
+            "gpus": gpus,
             "memory": {
                 "used_bytes": self.sys.used_memory(),
                 "total_bytes": self.sys.total_memory(),
@@ -167,6 +203,7 @@ impl Default for PortableSystem {
 
 impl PortableSystem {
     async fn info(&self) -> Result<Value, RpcError> {
+        let (_, gpus) = wmi_ready().await;
         let p = self.probe.lock().await;
         let cpus = p.sys.cpus();
         let model = cpus.first().map(|c| c.brand().trim().to_string()).unwrap_or_default();
@@ -182,7 +219,7 @@ impl PortableSystem {
             "os": { "name": os, "version": System::os_version().unwrap_or_default(), "kernel": System::kernel_version().unwrap_or_default() },
             "desktop": null,
             "cpu": { "model": model, "cores": cores, "threads": threads },
-            "gpus": [],
+            "gpus": gpus.iter().map(|g| json!({"name": g.name, "vendor": g.vendor, "driver": g.driver})).collect::<Vec<_>>(),
             "memory_total_bytes": p.sys.total_memory(),
             "boot_time": boot,
         }))
@@ -196,8 +233,9 @@ impl Module for PortableSystem {
     }
 
     async fn probe(&self, _host: &Host) -> Vec<Capability> {
+        let (zones, gpus) = wmi_ready().await;
         let p = self.probe.lock().await;
-        let sensors = if p.comps.iter().any(|c| c.temperature().is_some()) {
+        let sensors = if !zones.is_empty() || p.comps.iter().any(|c| c.temperature().is_some()) {
             Capability::available("system.sensors", 1, &[])
         } else {
             Capability::available("system.sensors", 1, &[])
@@ -206,8 +244,24 @@ impl Module for PortableSystem {
         vec![
             Capability::available("system.telemetry", 1, &["info", "telemetry"]),
             sensors,
-            Capability::available("system.gpu", 1, &[])
-                .with_status(CapStatus::Degraded, "GPU readings aren't read on this PC yet."),
+            if gpus.iter().any(|g| g.util_pct.is_some()) {
+                Capability::available("system.gpu", 1, &[])
+            } else if gpus.is_empty() {
+                Capability::available("system.gpu", 1, &[]).with_status(
+                    CapStatus::Degraded,
+                    "Windows didn't list a graphics card, so GPU readings are left out.",
+                )
+            } else if gpus.len() > 1 {
+                Capability::available("system.gpu", 1, &[]).with_status(
+                    CapStatus::Degraded,
+                    "This PC has more than one graphics card and Windows doesn't say which reading is which, so GPU use is left out.",
+                )
+            } else {
+                Capability::available("system.gpu", 1, &[]).with_status(
+                    CapStatus::Degraded,
+                    "Windows doesn't share this graphics card's use, so it's left out.",
+                )
+            },
         ]
     }
 
