@@ -425,7 +425,7 @@ impl Module for SystemModule {
         }
         let every = params.get("interval_ms").and_then(Value::as_u64).unwrap_or(1000).clamp(1000, 60_000);
         // telemetry doesn't use the desktop facts, so a fresh module is enough
-        let me = SystemModule::new(self.src.clone());
+        let me = SystemModule::new(self.src.clone()).with_fan_names(self.fan_names.clone());
         let cancel = ctx.cancel.clone();
         let first = me.sample().await?;
         let stream = futures::stream::unfold((me, first, true), move |(me, prev, first_tick)| {

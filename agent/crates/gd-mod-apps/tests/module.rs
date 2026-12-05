@@ -195,10 +195,15 @@ async fn live_list() {
     assert!(!apps.is_empty());
 }
 
+/// id, connector, zone, fx, fy
+type Arranged = (u32, String, String, f64, f64);
+
 #[derive(Default)]
 struct FakePlacer {
     asked: Mutex<Vec<(String, String)>>,
     moved: Mutex<Vec<(u32, String, f64, f64)>>,
+    arranged: Mutex<Vec<Arranged>>,
+    acted: Mutex<Vec<(u32, String)>>,
 }
 
 #[async_trait]
@@ -218,6 +223,53 @@ impl gd_mod_apps::Placer for FakePlacer {
         self.moved.lock().unwrap().push((id, conn.into(), fx, fy));
         Ok(id == 7 && conn == "HDMI-1")
     }
+    async fn arrange_window(&self, id: u32, conn: &str, zone: &str, fx: f64, fy: f64) -> Result<bool, String> {
+        self.arranged.lock().unwrap().push((id, conn.into(), zone.into(), fx, fy));
+        Ok(id == 7)
+    }
+    async fn window_action(&self, id: u32, action: &str) -> Result<bool, String> {
+        self.acted.lock().unwrap().push((id, action.into()));
+        Ok(id == 7)
+    }
+}
+
+#[tokio::test]
+async fn snaps_focuses_minimizes_and_closes_windows() {
+    let p = Arc::new(FakePlacer::default());
+    let m = module(Arc::new(Fake::default())).with_placer(p.clone());
+    let params = json!({"id": 7, "monitor": "DP-1", "zone": "left"});
+    store().check(&schema_id("ArrangeWindowParams"), &params).unwrap();
+    m.call(&ctx(), "arrange_window", params).await.unwrap();
+    assert_eq!(p.arranged.lock().unwrap()[0], (7, "DP-1".into(), "left".into(), 0.5, 0.5));
+    m.call(&ctx(), "arrange_window", json!({"id": 7, "monitor": "DP-1", "zone": "move", "fx": 0.2, "fy": 3.0}))
+        .await
+        .unwrap();
+    assert_eq!(p.arranged.lock().unwrap()[1].3, 0.2);
+    assert_eq!(p.arranged.lock().unwrap()[1].4, 1.0);
+    let e =
+        m.call(&ctx(), "arrange_window", json!({"id": 7, "monitor": "DP-1", "zone": "sideways"})).await.unwrap_err();
+    assert_eq!(e.code, error::INVALID_PARAMS);
+    assert!(
+        store()
+            .check(&schema_id("ArrangeWindowParams"), &json!({"id": 7, "monitor": "DP-1", "zone": "sideways"}))
+            .is_err()
+    );
+    let e = m.call(&ctx(), "arrange_window", json!({"id": 8, "monitor": "DP-1", "zone": "full"})).await.unwrap_err();
+    assert_eq!(e.code, error::NOT_FOUND);
+
+    for a in ["focus", "minimize"] {
+        let params = json!({"id": 7, "action": a});
+        store().check(&schema_id("WindowActionParams"), &params).unwrap();
+        m.call(&ctx(), "window_action", params).await.unwrap();
+    }
+    // close is its own (audited) method, never a window_action
+    let e = m.call(&ctx(), "window_action", json!({"id": 7, "action": "close"})).await.unwrap_err();
+    assert_eq!(e.code, error::INVALID_PARAMS);
+    store().check(&schema_id("CloseWindowParams"), &json!({"id": 7})).unwrap();
+    m.call(&ctx(), "close_window", json!({"id": 7})).await.unwrap();
+    assert_eq!(*p.acted.lock().unwrap(), vec![(7, "focus".into()), (7, "minimize".into()), (7, "close".into())]);
+    let close = m.methods().iter().find(|s| s.name == "close_window").unwrap();
+    assert_eq!(close.risk, gd_core::Risk::Consequential);
 }
 
 #[tokio::test]
