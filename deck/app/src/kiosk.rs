@@ -65,13 +65,54 @@ pub fn rdp_target_ok(t: &str) -> bool {
         && t.chars().all(|c| c.is_ascii_alphanumeric() || ".-:[]".contains(c))
 }
 
+/// A sign-in name for the RDP client: "archie", "PC\\name" or "name@domain".
+pub fn rdp_user_ok(u: &str) -> bool {
+    !u.is_empty()
+        && u.len() <= 104
+        && !u.starts_with(['-', '/', '\\'])
+        && !u.ends_with('\\')
+        && u.chars().all(|c| c.is_alphanumeric() || "._-@\\".contains(c))
+}
+
 /// Opens a PC's screen in the system's remote desktop client (Mobile Display).
+/// With `user`, its sign-in prompt starts with that name filled in. The
+/// password is only ever typed into that prompt.
 #[tauri::command]
-pub fn deck_remote_desktop(target: String) -> Result<(), String> {
+pub fn deck_remote_desktop(target: String, user: Option<String>) -> Result<(), String> {
     if !rdp_target_ok(&target) {
         return Err(format!("\u{201c}{target}\u{201d} isn't a PC address."));
     }
+    if let Some(user) = user.filter(|u| !u.is_empty()) {
+        if !rdp_user_ok(&user) {
+            return Err(format!("\u{201c}{user}\u{201d} isn't a sign-in name."));
+        }
+        // best effort: without it the prompt still opens, with no name filled in
+        if let Err(e) = hint_user(&target, &user) {
+            eprintln!("remote desktop: couldn't fill in the name: {e}");
+        }
+    }
     open_rdp(&target)
+}
+
+/// mstsc has no option for the name. It reads the last one used for each
+/// address from the registry, so that's where the deck puts it.
+#[cfg(windows)]
+fn hint_user(target: &str, user: &str) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let key = format!(r"HKCU\Software\Microsoft\Terminal Server Client\Servers\{target}");
+    let st = std::process::Command::new("reg.exe")
+        .args(["add", &key, "/v", "UsernameHint", "/t", "REG_SZ", "/d", user, "/f"])
+        .creation_flags(CREATE_NO_WINDOW)
+        .stdout(std::process::Stdio::null())
+        .status()
+        .map_err(|e| e.to_string())?;
+    if st.success() { Ok(()) } else { Err(format!("reg add: {st}")) }
+}
+
+#[cfg(not(windows))]
+fn hint_user(_target: &str, _user: &str) -> Result<(), String> {
+    Ok(())
 }
 
 #[cfg(windows)]
@@ -91,7 +132,7 @@ fn open_rdp(_target: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]
-    use super::rdp_target_ok;
+    use super::{rdp_target_ok, rdp_user_ok};
 
     #[test]
     fn rdp_targets() {
@@ -100,6 +141,16 @@ mod tests {
         }
         for bad in ["", "-admin", "/prompt", "a b", "pc /admin", "pc\\x", "pc;calc", "..", ".x"] {
             assert!(!rdp_target_ok(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn rdp_users() {
+        for ok in ["archie", "tada.g", r"PC\tada", "me@example.com", "José"] {
+            assert!(rdp_user_ok(ok), "{ok}");
+        }
+        for bad in ["", "/f", "-x", "a b", "a\"b", r"\x", r"x\", "a%PATH%", "a\nb"] {
+            assert!(!rdp_user_ok(bad), "{bad}");
         }
     }
 }

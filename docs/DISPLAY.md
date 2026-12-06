@@ -145,5 +145,9 @@ for the PC. Mobile Display is for reaching a PC at home from anywhere:
 - **Connect** (**Power on and connect** when the PC is off) wakes it if needed, waits up
   to two minutes for its agent to answer, then opens the system's RDP client (`mstsc /v:<host>` on the
   Windows deck) at the PC's host name, through the `deck_remote_desktop` command.
-  On the i7 this is GNOME Remote Desktop in system mode (port 3389): sign in at
-  the login screen, then to Tada's desktop.
+  On the i7 this is GNOME Remote Desktop in system mode (port 3389), which has two
+  sign-ins. The Windows prompt wants the remote desktop name and password
+  (`grdctl --system rdp set-credentials`), not a Linux or Microsoft account. The PC's
+  login screen then wants Tada's own login.
+- The deck asks for the remote desktop name once per PC and fills it in through mstsc's
+  `UsernameHint` registry value for that address. It never handles the password.
