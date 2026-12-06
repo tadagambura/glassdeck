@@ -5,9 +5,11 @@
 //! kernel's neighbour table, Tailscale's view of the tailnet and Docker's
 //! networks and containers. Everything comes from fixed commands with fixed
 //! arguments (`ip -j ...`, `tailscale status --json`) or fixed read-only GETs
-//! on the Docker socket, never from deck input. A source that's missing
+//! on the Docker socket, never from deck input. The one exception is a name
+//! lookup for a LAN address read from the neighbour table (`names`). A source that's missing
 //! shows up in `notes`, never as made-up data. Schemas: `protocol/v1/net.schema.json`.
 
+pub mod names;
 pub mod wan;
 
 use std::sync::Arc;
@@ -374,7 +376,8 @@ pub fn module_with(cfg: Option<&Value>) -> Arc<dyn Module> {
         NetModule::new(Arc::new(Commands))
             .with_sockets(Arc::new(Proc))
             .with_known(known_hosts(cfg))
-            .with_scan(scan_lan(cfg)),
+            .with_scan(scan_lan(cfg))
+            .with_names(Arc::new(names::ReverseDns)),
     )
 }
 
@@ -386,6 +389,7 @@ pub struct NetModule {
     last_probe: std::sync::Mutex<Option<std::time::Instant>>,
     scan: bool,
     last_scan: std::sync::Mutex<Option<std::time::Instant>>,
+    names: Option<names::Names>,
 }
 
 fn kind(name: &str, link_type: &str) -> &'static str {
@@ -578,11 +582,18 @@ impl NetModule {
             last_probe: Default::default(),
             scan: false,
             last_scan: Default::default(),
+            names: None,
         }
     }
 
     pub fn with_sockets(mut self, socks: Arc<dyn Sockets>) -> Self {
         self.socks = socks;
+        self
+    }
+
+    /// Looks up names for LAN neighbours. Without it they have none.
+    pub fn with_names(mut self, r: Arc<dyn names::Resolver>) -> Self {
+        self.names = Some(names::Names::new(r));
         self
     }
 
@@ -762,10 +773,14 @@ impl NetModule {
         });
         self.probe_known().await;
         self.sweep(&ifs, &rts).await;
-        let nbs = self.src.run(IP_NEIGH).await.and_then(|t| neighbours(&t)).unwrap_or_else(|e| {
+        let mut nbs = self.src.run(IP_NEIGH).await.and_then(|t| neighbours(&t)).unwrap_or_else(|e| {
             notes.push(format!("No neighbours: {e}"));
             vec![]
         });
+        if let Some(names) = &self.names {
+            let lan = ifs.iter().filter(|i| matches!(i["kind"].as_str(), Some("ethernet" | "wifi")));
+            names.add(&mut nbs, &lan.filter_map(|i| s(i, "name")).collect());
+        }
         let ts = match self.src.run(TS_STATUS).await.and_then(|t| tailscale(&t)) {
             Ok(t) => t,
             Err(e) => {

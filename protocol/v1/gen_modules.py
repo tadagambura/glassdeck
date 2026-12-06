@@ -365,7 +365,9 @@ net = module("net", "net: this host's interfaces, routes, LAN neighbours and Tai
         "up": BOOL, "mac": nul(STR), "addrs": arr(obj({"addr": IP, "prefix": {"type": "integer", "minimum": 0, "maximum": 128}})),
     }),
     "Route": obj({"dst": STR, "gateway": nul(IP), "dev": NAME, "src": nul(IP)}),
-    "Neighbour": obj({"ip": IP, "mac": nul(STR), "dev": NAME, "state": STR}, desc="From the kernel's neighbour table: confirmed on that link."),
+    "Neighbour": obj({"ip": IP, "mac": nul(STR), "dev": NAME, "state": STR,
+                      "name": nul({"type": "string", "maxLength": 64, "description": "What the network calls this address: a hint the device itself may have chosen, never an identity."}),
+                      "name_src": {"enum": ["reverse-dns", None]}}, required=["ip", "mac", "dev", "state"], desc="From the kernel's neighbour table: confirmed on that link."),
     "Peer": obj({
         "host": NAME, "dns": STR, "os": STR, "ips": arr(IP), "online": BOOL,
         "path": {"enum": ["direct", "relay", "idle"], "description": "direct: a direct connection now; relay: through DERP; idle: no traffic, so no path yet."},
