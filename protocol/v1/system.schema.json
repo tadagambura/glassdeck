@@ -328,14 +328,16 @@
                   "integer",
                   "null"
                 ],
-                "minimum": 0
+                "minimum": 0,
+                "description": "The mounted file system's size; with no mount, the whole disk's."
               },
               "free_bytes": {
                 "type": [
                   "integer",
                   "null"
                 ],
-                "minimum": 0
+                "minimum": 0,
+                "description": "Null when the disk isn't mounted."
               },
               "read_bps": {
                 "type": [

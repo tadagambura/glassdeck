@@ -125,13 +125,14 @@ function deckRenderHealth(sec) {
     const rows = (t.disks || []).map((d) => {
       const used = d.total_bytes && d.free_bytes != null ? (100 * (d.total_bytes - d.free_bytes)) / d.total_bytes : null;
       const lines = [
-        used == null ? 'Size not available' : `${fmtBytes(d.free_bytes)} free of ${fmtBytes(d.total_bytes)}`,
+        used != null ? `${fmtBytes(d.free_bytes)} free of ${fmtBytes(d.total_bytes)}`
+          : d.total_bytes ? `${fmtBytes(d.total_bytes)}${d.mount ? '' : ' · not mounted'}` : 'Size not available',
         d.read_bps != null || d.write_bps != null ? `read ${fmtRate(d.read_bps)} · write ${fmtRate(d.write_bps)}` : '',
       ].filter(Boolean).map((l) => `<span class="hint">${esc(l)}</span>`).join('');
       const temp = d.temp_c != null ? `<em class="${shTempCls(d.temp_c)}">${Math.round(d.temp_c)}°C</em>` : '';
-      // no size, no ring: an empty gauge would read as 0
+      // how full it is isn't known: no ring, as an empty gauge would read as 0
       return `<div class="sh-disk">${used == null ? '' : shGauge(`Disk ${d.mount || d.name}`, used, 'sm')}
-        <div class="sh-disk-text"><div class="hl-row-head"><b>${esc(d.mount || d.name)}</b><span class="hint">${esc(d.mount ? d.name : '')}${temp ? ` · ${temp}` : ''}</span></div>${lines}</div></div>`;
+        <div class="sh-disk-text"><div class="hl-row-head"><b>${esc(d.mount || d.name)}</b><span class="hint">${[d.mount ? esc(d.name) : '', temp].filter(Boolean).join(' · ')}</span></div>${lines}</div></div>`;
     }).join('');
     return rows ? card('Disks', '', `<div class="hl-rows">${rows}</div>`, 'sh-disks') : '';
   }

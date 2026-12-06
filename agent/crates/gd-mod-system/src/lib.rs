@@ -239,7 +239,8 @@ impl SystemModule {
                 json!({
                     "name": name,
                     "mount": m.map(|m| m.target.clone()),
-                    "total_bytes": m.map(|m| m.size),
+                    // not mounted: the disk's own size, with free space unknown
+                    "total_bytes": m.map(|m| m.size).or_else(|| parse::disk_size(&self.path("sys"), name)),
                     "free_bytes": m.map(|m| m.avail),
                     "read_bps": p.and_then(|p| rate(p.0, *r, dt)),
                     "write_bps": p.and_then(|p| rate(p.1, *w, dt)),

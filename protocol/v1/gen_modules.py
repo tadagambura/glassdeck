@@ -113,7 +113,8 @@ system = module("system", "system: host facts and live telemetry (scope monitor.
         "memory": obj({"used_bytes": U64, "total_bytes": U64, "swap_used_bytes": U64, "swap_total_bytes": U64}),
         "disks": arr(obj({
             "name": NAME, "mount": nul(STR),
-            "total_bytes": nul(U64), "free_bytes": nul(U64),
+            "total_bytes": nul({**U64, "description": "The mounted file system's size; with no mount, the whole disk's."}),
+            "free_bytes": nul({**U64, "description": "Null when the disk isn't mounted."}),
             "read_bps": nul(NUM), "write_bps": nul(NUM), "temp_c": nul(NUM),
         })),
         "net": arr(obj({
