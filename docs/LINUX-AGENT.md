@@ -130,7 +130,7 @@ Environment=GLASSDECK_LOG=debug
 ## Network
 
 - **Firewall:** if a firewall is on, let your LAN reach TCP 8788. With ufw, replacing the subnet with your own: `sudo ufw allow from 192.168.1.0/24 to any port 8788 proto tcp`. With firewalld: `sudo firewall-cmd --permanent --add-port=8788/tcp && sudo firewall-cmd --reload`.
-- **Discovery:** the agent announces `_glassdeck._tcp` through Avahi with `id=<host id>` in the TXT record, so decks can list the PC. The deck still checks the pinned key, so a fake announcement gets nowhere. Without avahi-daemon running, the agent still works: it logs a warning and doesn't announce.
+- **Discovery:** the agent announces `_glassdeck._tcp` through Avahi with `id=<host id>` in the TXT record, so decks can list the PC. The deck still checks the pinned key, so a fake announcement gets nowhere. The agent announces again after Avahi renames the host or restarts, and takes another service name (`pc #2`) if its own is taken. It waits for changes to settle and spaces registrations out (5 s, doubling to 5 min), so a flapping link can't cause a stream of them, and it uses one entry group, so two announcements are never up at once. All of this runs in its own task: without avahi-daemon the agent works as usual, logs a warning, and announces once Avahi appears.
 
 ## Trying it without the deck app
 
