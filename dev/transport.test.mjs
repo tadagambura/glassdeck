@@ -102,7 +102,7 @@ test('tauri: commands, and errors from the deck as GdError', async () => {
   assert.equal((await GD.hosts())[0].name, 'i7');
   assert.equal((await GD.refresh())[0].online, true);
   await assert.rejects(GD.call('h1', 'power.shutdown'), (e) => e.name === 'GdError' && e.code === -32004 && e.data.confirm_token === 't' && e.message === 'Confirm first');
-  same(invoked[1], ['gd_call', { host: 'h1', method: 'power.shutdown', params: {} }]);
+  same(invoked[2], ['gd_call', { host: 'h1', method: 'power.shutdown', params: {} }]);
 });
 
 test('tauri: discover passes through; legacy finds nothing', async () => {
