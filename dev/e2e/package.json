@@ -1,0 +1,8 @@
+{
+  "name": "glassdeck-e2e",
+  "private": true,
+  "description": "What dev/*.e2e.mjs needs: playwright-core, pinned. It drives an installed Chrome; no browser is downloaded.",
+  "dependencies": {
+    "playwright-core": "1.65.2"
+  }
+}

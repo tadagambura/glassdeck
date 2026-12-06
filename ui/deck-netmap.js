@@ -10,6 +10,14 @@
 
 const NM_MAX_CTR = 8; // containers drawn per Docker network; the rest are one "+N" node
 
+/** What the network calls a neighbour (reverse DNS), or ''. The device may have
+    chosen it, so it's untrusted: only name characters, a length cap, and it
+    never makes a device Tada's. Callers still escape it. */
+function netDnsName(n) {
+  if (!n || n.name_src !== 'reverse-dns' || typeof n.name !== 'string') return '';
+  return [...n.name.replace(/[^\p{L}\p{N}._-]/gu, '')].slice(0, 64).join('');
+}
+
 /** Turns a net.snapshot into { nodes, links }. A node is { id, kind, label,
     sub, group, src, data }; a link is { a, b, how, src, confirmed, why }. */
 function netGraph(snap, hostName = 'This PC', view = 'building', paired = [], deckAddr = '', local = null, memory = {}) {
@@ -33,18 +41,19 @@ function netGraph(snap, hostName = 'This PC', view = 'building', paired = [], de
     link(me, `ip:${gw.gateway}`, gw.dev, 'routing table', true, '', 'route');
   }
   // Tada's own machines on the LAN: the agent's probed known hosts and the
-  // deck's paired PCs. A neighbour is only named when one of these says so.
+  // deck's paired PCs. Only these make a neighbour Tada's, and their name wins;
+  // a reverse DNS name is only a label, marked as DNS.
   const own = new Map();
   for (const k of snap.known || []) if (k.ip) own.set(k.ip, { name: k.host, src: `known hosts (${k.source || 'agent config'})` });
   for (const h of paired || []) if (h.addr && !own.has(h.addr)) own.set(h.addr.replace(/:\d+$/, ''), { name: h.name, src: 'paired PC on this deck' });
   const tsIps = new Set(((snap.tailscale && snap.tailscale.peers) || []).flatMap((p) => p.ips || []));
   for (const n of snap.neighbours || []) {
     if (!lanDevs.has(n.dev) || (gw && n.ip === gw.gateway) || !/^\d+\.\d+\.\d+\.\d+$/.test(n.ip)) continue;
-    const o = own.get(n.ip);
+    const o = own.get(n.ip), dns = o ? '' : netDnsName(n);
     // Tada's own machines are keyed by name, so a new address updates the node, never duplicates it
     const nid = o ? `host:${o.name.toLowerCase()}` : `ip:${n.ip}`;
     if (nodes.some((x) => x.id === nid)) continue; // seen on Wi-Fi and Ethernet both
-    add({ id: nid, kind: 'device', label: o ? o.name : n.ip, sub: o ? n.ip : n.mac || 'no MAC', group: 'lan', mine: !!o || tsIps.has(n.ip), src: `neighbour table on ${n.dev} (${n.state || 'seen'})${o ? `; named by ${o.src}` : ''}`, data: { neighbour: n, own: o || null, known: (snap.known || []).find((k) => k.ip === n.ip) || null } });
+    add({ id: nid, kind: 'device', label: o ? o.name : dns || n.ip, sub: o ? n.ip : dns ? `${n.ip} · DNS name` : n.mac || 'no MAC', group: 'lan', mine: !!o || tsIps.has(n.ip), src: `neighbour table on ${n.dev} (${n.state || 'seen'})${o ? `; named by ${o.src}` : dns ? '; name from reverse DNS, not verified' : ''}`, data: { neighbour: n, own: o || null, known: (snap.known || []).find((k) => k.ip === n.ip) || null } });
     // seen in this PC's neighbour table proves it shares the LAN, not that it
     // connects through this PC: it hangs off the router, as an inferred LAN link
     const hub = gw ? `ip:${gw.gateway}` : me;
@@ -199,7 +208,7 @@ function netLayout(g, W = 1000, H = 640) {
   return pos;
 }
 
-if (typeof module !== 'undefined') module.exports = { netGraph, netLayout, isAway, NM_MAX_CTR };
+if (typeof module !== 'undefined') module.exports = { netGraph, netLayout, isAway, netDnsName, NM_MAX_CTR };
 
 /* ---- the page ------------------------------------------------------------ */
 
@@ -303,7 +312,7 @@ function deckRenderNetMap(sec, mode = 'building') {
     if (n.kind === 'device' && d.known && (d.known.can_wake || d.known.can_shutdown)) body += `<div class="hs-acts nm-acts">
       ${d.known.can_wake ? `<button type="button" class="btn" data-act="wake" data-host="${esc(d.known.host)}">Power on</button>` : ''}
       ${d.known.can_shutdown ? `<button type="button" class="btn ghost" data-act="shutdown" data-host="${esc(d.known.host)}">Shut down</button>` : ''}</div>`;
-    if (n.kind === 'device') body += kv('Address', d.neighbour.ip) + kv('MAC', d.neighbour.mac) + kv('Seen on', d.neighbour.dev) + kv('State', d.neighbour.state) + kv('Name', d.own ? d.own.name : 'unknown (no name source yet)');
+    if (n.kind === 'device') body += kv('Address', d.neighbour.ip) + kv('MAC', d.neighbour.mac) + kv('Seen on', d.neighbour.dev) + kv('State', d.neighbour.state) + (d.own ? kv('Name', d.own.name) : kv(netDnsName(d.neighbour) ? 'DNS name' : 'Name', netDnsName(d.neighbour) || 'unknown'));
     if (n.kind === 'peer') body = kv('Tailscale name', d.peer.dns) + kv('Addresses', (d.peer.ips || []).join(', ')) + kv('System', d.peer.os) + kv('Online', d.peer.online ? 'yes' : 'no')
       + kv('Path', d.peer.path === 'relay' ? `relayed through ${d.peer.relay || 'DERP'}` : d.peer.path) + kv('Last seen', d.peer.last_seen && new Date(d.peer.last_seen).toLocaleString());
     if (n.kind === 'dnet') body = kv('Driver', d.network.driver) + kv('Subnets', d.network.subnets.join(', ')) + kv('Gateway', d.network.gateway)
