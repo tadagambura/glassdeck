@@ -1,5 +1,6 @@
-// Displays › Monitors in a real browser: presses that straddle a redraw.
-// Each case was a bug found on 2026-12-05 (after #131):
+// Displays › Monitors in a real browser: presses that straddle a redraw, and
+// windows dropped on Minimise and Close (bottom left).
+// Each redraw case was a bug found on 2026-12-05 (after #131):
 //   1. a redraw that waited for a window press ran inside release() and took
 //      the window away, so the tap or drop was lost
 //   2. dragging an app chip across the 4 s window poll lost the launch and
@@ -47,7 +48,7 @@ async function page() {
   await p.waitForTimeout(500);
   return { p, errors };
 }
-const calls = (p) => p.evaluate(() => GD_MOCK.calls.filter((c) => c[0] === 'gd_call' && /^apps\.(arrange_window|move_window|window_action|launch)$/.test(c[1].method)).map((c) => [c[1].method, c[1].params]));
+const calls = (p) => p.evaluate(() => GD_MOCK.calls.filter((c) => c[0] === 'gd_call' && /^apps\.(arrange_window|move_window|window_action|close_window|launch)$/.test(c[1].method)).map((c) => [c[1].method, c[1].params]));
 const clear = (p) => p.evaluate(() => { GD_MOCK.calls.length = 0; });
 const bar = (p, id) => p.locator(`.mon-win[data-w="${id}"] .mon-win-bar`).first().boundingBox();
 const boxMid = (p, i) => p.evaluate((i) => { const r = document.querySelector(`.mon-box[data-b="${i}"]`).getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; }, i);
@@ -157,5 +158,109 @@ test('a screen label dragged across the 4 s poll still moves the screen', { skip
   assert.equal(await p.locator('.mon-box.drag').count(), 0);
   assert.equal(await p.locator('button', { hasText: 'Apply' }).count() > 0, true, 'Apply is offered');
   assert.deepEqual(errors, []);
+  await p.close();
+});
+
+const OVER = '.mon-drop.over, .mon-drop.ready, .mon-ghostwin';
+async function dragToDrop(p, from, op, holdMs = 50) {
+  const d = await p.locator(`[data-drop="${op}"]`).boundingBox();
+  await p.mouse.move(from.x + 20, from.y + 10); await p.mouse.down();
+  await p.mouse.move(d.x + d.width / 2, d.y + d.height / 2, { steps: 12 });
+  await p.waitForTimeout(holdMs);
+  const lit = await p.locator('.mon-drop.over').evaluateAll((els) => els.map((e) => e.dataset.drop));
+  await p.mouse.up();
+  return lit;
+}
+
+test('Minimise and Close sit bottom left, on screen, outside the monitors', { skip }, async () => {
+  for (const viewport of [{ width: 1024, height: 640 }, { width: 1280, height: 720 }]) {
+    const { p } = await page();
+    await p.setViewportSize(viewport);
+    await p.evaluate(() => { deckGo('home'); deckGo('monitors'); });
+    await p.waitForSelector('[data-drop="close"]');
+    await p.waitForTimeout(500);
+    const [m, c, t] = await Promise.all(['[data-drop="minimize"]', '[data-drop="close"]', '[data-tray]'].map((s) => p.locator(s).boundingBox()));
+    const stage = await p.locator('[data-stage]').boundingBox();
+    assert.ok(m.x < c.x && c.x + c.width <= t.x, 'Minimise, Close, then the tray');
+    assert.ok(Math.abs(m.x - stage.x) <= 2, 'at the left edge');
+    for (const b of [m, c]) {
+      assert.ok(b.height >= 48 && b.width >= 48, 'big enough for a finger');
+      assert.ok(b.y >= stage.y + stage.height, 'below the monitors');
+      assert.ok(b.y + b.height <= viewport.height, `on screen at ${viewport.width}x${viewport.height}`);
+    }
+    await p.close();
+  }
+});
+
+for (const [op, want] of [['minimize', ['apps.window_action', { id: 12, action: 'minimize' }]], ['close', ['apps.close_window', { id: 12 }]]]) {
+  for (const holdMs of [50, POLL]) {
+    test(`a window dropped on ${op}${holdMs === POLL ? ' across the 4 s poll' : ''} does just that`, { skip }, async () => {
+      const { p, errors } = await page();
+      await clear(p);
+      assert.deepEqual(await dragToDrop(p, await bar(p, 12), op, holdMs), [op]);
+      await p.waitForTimeout(800);
+      assert.deepEqual(await calls(p), [want]);
+      assert.equal(await p.locator('.mon-win[data-w="12"]').count(), 0, 'off its monitor');
+      assert.equal(await p.locator('.mon-chip[data-w="12"]').count(), op === 'minimize' ? 1 : 0);
+      assert.equal(await p.locator(OVER).count(), 0, 'nothing left over');
+      assert.deepEqual(errors, []);
+      await p.close();
+    });
+  }
+}
+
+test('a minimised window can be dropped on Close, and Minimise ignores it', { skip }, async () => {
+  const { p, errors } = await page();
+  await dragToDrop(p, await bar(p, 12), 'minimize');
+  await p.waitForSelector('.mon-chip[data-w="12"]');
+  await p.waitForTimeout(1800); // past the reloads after an action
+  await clear(p);
+  const chip = p.locator('.mon-chip[data-w="12"]');
+  assert.deepEqual(await dragToDrop(p, await chip.boundingBox(), 'minimize'), []);
+  await p.waitForTimeout(400);
+  assert.deepEqual(await calls(p), []);
+  assert.deepEqual(await dragToDrop(p, await chip.boundingBox(), 'close'), ['close']);
+  await p.waitForTimeout(800);
+  assert.deepEqual(await calls(p), [['apps.close_window', { id: 12 }]]);
+  assert.equal(await chip.count(), 0);
+  assert.deepEqual(errors, []);
+  await p.close();
+});
+
+test('passing over Close on the way to a monitor, or losing the pointer on it, closes nothing', { skip }, async () => {
+  const { p, errors } = await page();
+  const d = await p.locator('[data-drop="close"]').boundingBox();
+  const start = async () => {
+    const b = await bar(p, 12);
+    await clear(p);
+    await p.mouse.move(b.x + 20, b.y + 10); await p.mouse.down();
+    await p.mouse.move(d.x + d.width / 2, d.y + d.height / 2, { steps: 8 });
+    assert.equal(await p.locator('.mon-drop.over').count(), 1);
+  };
+  await start();
+  await p.evaluate(() => document.querySelector('.mon-win.drag').dispatchEvent(new PointerEvent('lostpointercapture', { pointerId: 1 })));
+  await p.mouse.up();
+  await p.waitForTimeout(400);
+  assert.deepEqual(await calls(p), []);
+  assert.equal(await p.locator(OVER).count(), 0);
+  await start();
+  const [x, y] = await boxMid(p, 1);
+  await p.mouse.move(x, y, { steps: 8 });
+  assert.equal(await p.locator('.mon-drop.over').count(), 0);
+  await p.mouse.up();
+  await p.waitForTimeout(800);
+  assert.deepEqual((await calls(p)).map((c) => c[0]), ['apps.arrange_window']);
+  assert.deepEqual(errors, []);
+  await p.close();
+});
+
+test('a PC that can\'t minimise or close windows gets no targets', { skip }, async () => {
+  const p = await browser.newPage({ viewport: { width: 1024, height: 640 } });
+  await p.goto(`http://localhost:${port}/ui/?mock=deck&oldpc=1`);
+  await p.waitForFunction(() => typeof deckGo === 'function' && window.GD_MOCK);
+  await p.waitForTimeout(800);
+  await p.evaluate(() => deckGo('monitors'));
+  await p.waitForSelector('[data-tray]');
+  assert.equal(await p.locator('[data-drop]').count(), 0);
   await p.close();
 });
