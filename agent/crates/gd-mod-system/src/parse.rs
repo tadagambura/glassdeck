@@ -160,6 +160,18 @@ fn numbered(dir: &Path, prefix: &str) -> Vec<(u32, String)> {
     out
 }
 
+/// Nuvoton board chips (nct6687 and family) report exactly 0 for a temperature
+/// input with nothing wired to it. Any other value, however low, is a reading.
+fn unconnected(chip: &str, raw_millic: i64) -> bool {
+    raw_millic == 0 && chip.starts_with("nct6")
+}
+
+/// A whole disk's size from `<sys>/block/<name>/size`, which counts 512-byte
+/// sectors whatever the disk's own sector size. An empty card reader (0) is None.
+pub fn disk_size(sys: &Path, name: &str) -> Option<u64> {
+    read(&sys.join("block").join(name).join("size"))?.parse::<u64>().ok()?.checked_mul(512).filter(|b| *b > 0)
+}
+
 /// Every temperature and fan under `<sys>/class/hwmon`. Sensor ids are
 /// `hwmon:<chip>:<temp3>`, with `#2`, `#3` added to a chip name seen again,
 /// so they stay the same when the kernel renumbers hwmonN at boot.
@@ -193,6 +205,9 @@ pub fn hwmon(sys: &Path) -> (Vec<Temp>, Vec<Fan>) {
             let Some(raw) = read(&dir.join(format!("{stem}_input"))).and_then(|v| v.parse::<i64>().ok()) else {
                 continue;
             };
+            if kind == "temp" && unconnected(&chip, raw) {
+                continue;
+            }
             let label =
                 read(&dir.join(format!("{stem}_label"))).filter(|l| !l.is_empty()).unwrap_or_else(|| stem.clone());
             let id = format!("hwmon:{key}:{stem}");

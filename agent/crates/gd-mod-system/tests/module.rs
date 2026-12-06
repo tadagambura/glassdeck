@@ -275,3 +275,43 @@ async fn streamed_telemetry_keeps_the_fan_names() {
     assert_eq!((fan["label"].as_str(), fan["note"].as_str()), (Some("CPU FAN"), Some("AIO")));
     c.cancel.cancel();
 }
+
+#[tokio::test]
+async fn an_unmounted_disk_has_its_size_but_no_free_space() {
+    let v = testing::event_from(&module(false), 1.0).await.unwrap();
+    store().check(&schema_id("TelemetryEvent"), &v).unwrap();
+    let disk = |n: &str| v["disks"].as_array().unwrap().iter().find(|d| d["name"] == n).unwrap().clone();
+    let sdc = disk("sdc");
+    assert_eq!((&sdc["mount"], &sdc["free_bytes"]), (&Value::Null, &Value::Null));
+    assert_eq!(sdc["total_bytes"], 1_000_204_886_016u64);
+    // a mounted one still gives its file system's size
+    assert_eq!(disk("nvme0n1")["total_bytes"], 982_240_026_624u64);
+    // no size file, or an empty card reader: unknown, never 0
+    assert_eq!(parse::disk_size(&fixture().join("sys"), "sdb"), None);
+}
+
+#[test]
+fn unconnected_board_sensors_are_left_out_but_low_readings_stay() {
+    let sys = std::env::temp_dir().join(format!("gd-hwmon-{}", std::process::id()));
+    let put = |dir: &str, files: &[(&str, &str)]| {
+        let d = sys.join("class/hwmon").join(dir);
+        std::fs::create_dir_all(&d).unwrap();
+        files.iter().for_each(|(f, t)| std::fs::write(d.join(f), t).unwrap());
+    };
+    put(
+        "hwmon0",
+        &[
+            ("name", "nct6687\n"),
+            ("temp1_input", "0\n"),
+            ("temp2_input", "500\n"),
+            ("temp3_input", "-4000\n"),
+            ("fan1_input", "0\n"),
+        ],
+    );
+    put("hwmon1", &[("name", "nvme\n"), ("temp1_input", "0\n")]);
+    let (temps, fans) = parse::hwmon(&sys);
+    std::fs::remove_dir_all(&sys).unwrap();
+    let got: Vec<_> = temps.iter().map(|t| (t.id.as_str(), t.value_c)).collect();
+    assert_eq!(got, [("hwmon:nct6687:temp2", 0.5), ("hwmon:nct6687:temp3", -4.0), ("hwmon:nvme:temp1", 0.0)]);
+    assert_eq!(fans.len(), 1, "a stopped fan is a reading");
+}
