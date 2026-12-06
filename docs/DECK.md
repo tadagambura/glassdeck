@@ -104,6 +104,7 @@ The pairing, reconnect and PC-identity code from PR #16 moves into this adapter 
   - The web view gets no network permission beyond the Tauri IPC, so a compromised page can't reach the agent directly.
 - **Window:**
   - Borderless full-screen, with `Esc` held for 2 s to leave.
+  - One copy at a time (`tauri-plugin-single-instance`): launching GlassDeck again brings the open window to the front. CI launches the built app five times at once to check it.
   - **Keep awake** uses `SetThreadExecutionState`, only while the deck is in front.
   - The EliteBook's screen sets the layout. Its CSS-px size is checked on the device first, the same way the MatePad's 1024×640 was.
 - **Touch:**

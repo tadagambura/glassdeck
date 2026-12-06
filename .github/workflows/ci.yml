@@ -468,6 +468,33 @@ jobs:
           $exe = @(Get-ChildItem target/release/bundle/nsis/*-setup.exe)
           if ($msi.Count -ne 1 -or $exe.Count -ne 1) { throw "Expected one MSI and one setup.exe" }
           $msi + $exe | ForEach-Object { Write-Host "$($_.Name): $([math]::Round($_.Length / 1MB, 1)) MB" }
+      - name: Launching it again shows the open window, not a second copy
+        shell: pwsh
+        run: |
+          Add-Type -Namespace W -Name U -MemberDefinition '[DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h); [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int n);'
+          $app = (Resolve-Path target/release/glassdeck-deck.exe).Path
+          function Running { @(Get-Process glassdeck-deck -ErrorAction SilentlyContinue) }
+          function WaitFor($what, [scriptblock]$ok) {
+            for ($i = 0; $i -lt 120; $i++) { if (& $ok) { return }; Start-Sleep -Milliseconds 500 }
+            throw "Timed out waiting for: $what (running: $((Running).Count))"
+          }
+          try {
+            # five quick taps, like during a slow login
+            1..5 | ForEach-Object { Start-Process $app }
+            WaitFor 'one copy with a window' { $r = Running; $r.Count -eq 1 -and $r[0].MainWindowHandle -ne 0 }
+            Start-Sleep 3
+            $first = Running
+            if ($first.Count -ne 1) { throw "$($first.Count) copies are running" }
+            $h = $first[0].MainWindowHandle
+            [W.U]::ShowWindow($h, 6) | Out-Null
+            WaitFor 'the window to minimise' { [W.U]::IsIconic($h) }
+            $again = Start-Process $app -PassThru
+            if (-not $again.WaitForExit(30000)) { throw 'The second launch is still running' }
+            WaitFor 'the open window to come back' { -not [W.U]::IsIconic($h) }
+            $now = Running
+            if ($now.Count -ne 1 -or $now[0].Id -ne $first[0].Id) { throw 'The first copy was replaced or joined' }
+            Write-Host 'One copy, and launching again restored its window'
+          } finally { Running | Stop-Process -Force }
       - uses: actions/upload-artifact@v4
         with:
           name: GlassDeck-deck-windows
