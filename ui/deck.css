@@ -158,7 +158,15 @@
 .mon-zone { position: absolute; z-index: 4; box-sizing: border-box; border-radius: 6px; border: 2px solid var(--accent, #2fd17a); background: rgba(47, 209, 122, .22);
   display: flex; align-items: flex-start; justify-content: center; padding-top: 8px; pointer-events: none; transition: left .1s, top .1s, width .1s, height .1s; }
 .mon-zone span { padding: 4px 10px; border-radius: 999px; background: rgba(0, 0, 0, .7); font-size: 12px; font-weight: 600; white-space: nowrap; }
-.mon-tray { display: flex; align-items: center; gap: 8px; margin-top: 10px; min-height: 52px; padding: 6px 10px; border-radius: 12px;
+.mon-foot { display: flex; gap: 8px; margin-top: 10px; }
+.mon-drop { flex: none; box-sizing: border-box; display: flex; align-items: center; justify-content: center; gap: 8px; min-width: 124px; min-height: 52px; padding: 6px 14px;
+  border-radius: 12px; border: 1.5px dashed rgba(255, 255, 255, .28); font-size: 13px; font-weight: 600; opacity: .7; user-select: none; -webkit-user-select: none;
+  transition: background .12s, border-color .12s, opacity .12s; }
+.mon-drop svg { flex: none; width: 18px; height: 18px; }
+.mon-drop.ready { opacity: 1; border-color: rgba(255, 255, 255, .6); }
+.mon-drop.over { border-style: solid; border-color: var(--accent, #2fd17a); background: rgba(47, 209, 122, .28); }
+.mon-drop[data-drop="close"].over { border-color: var(--red); background: color-mix(in srgb, var(--red) 35%, transparent); }
+.mon-tray { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; min-height: 52px; padding: 6px 10px; border-radius: 12px;
   background: rgba(0, 0, 0, .3); border: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; touch-action: pan-x; }
 .mon-tray-l { flex: none; font-size: 12px; font-weight: 600; opacity: .6; margin-right: 4px; }
 .mon-tray-none { font-size: 12px; opacity: .45; }

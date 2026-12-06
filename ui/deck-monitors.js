@@ -160,7 +160,7 @@ function deckMonitorsPage(sec) {
       <div class="card deck-card deck-wide mon-card-main">
         <div class="mon-apps" data-noswipe>${apps.length ? apps.map((x, i) => `<button class="btn mon-app${pick === x.id ? ' on' : ''}" type="button" data-a="${i}">${appIcon(x.id, x.name)}${esc(x.name)}${x.running ? ' <i class="mon-dot" title="running"></i>' : ''}</button>`).join('') : `<span class="c-sub">${esc(appsErr || 'Reading your apps…')}</span>`}</div>
         <div class="mon-stage" data-stage data-noswipe></div>
-        ${wins.length ? `<div class="mon-tray" data-tray data-noswipe><span class="mon-tray-l">Minimised</span></div>` : ''}
+        ${wins.length ? `<div class="mon-foot">${dropsHtml()}<div class="mon-tray" data-tray data-noswipe><span class="mon-tray-l">Minimised</span></div></div>` : ''}
         ${err ? `<p class="deck-err">${esc(err)}</p>` : ''}
         ${dirty ? `<div class="row mon-actions">
           <button class="btn primary" type="button" data-apply ${canArrange() && !busy ? '' : 'disabled'}>Apply</button>
@@ -174,6 +174,14 @@ function deckMonitorsPage(sec) {
     if (apply) apply.addEventListener('click', applyLayout);
     const reset = sec.querySelector('[data-reset]');
     if (reset) reset.addEventListener('click', load);
+  }
+
+  /** Bottom left, outside the screens: drop a window on one to minimise or
+      close it. Only what this PC can do. */
+  function dropsHtml() {
+    const ops = winOps();
+    return (ops.includes('window_action') ? `<div class="mon-drop" data-drop="minimize">${SVG.remove}<span>Minimise</span></div>` : '')
+      + (ops.includes('close_window') ? `<div class="mon-drop" data-drop="close">${SVG.close}<span>Close</span></div>` : '');
   }
 
   /** The floating info and settings window for the monitor named in `open`. */
@@ -333,7 +341,8 @@ function deckMonitorsPage(sec) {
   }
 
   /** Tap: bring to the front. Hold: the window's menu. Drag: onto any
-      screen, with the zone it'll fill shown under the finger. */
+      screen, with the zone it'll fill shown under the finger, or onto
+      Minimise or Close. */
   function wireWindow(el, w, stage, rects) {
     el.addEventListener('contextmenu', (e) => e.preventDefault());
     el.addEventListener('pointerdown', (e) => {
@@ -351,6 +360,9 @@ function deckMonitorsPage(sec) {
         windowMenu(el, w);
       }, 520);
       const clear = () => stage.querySelectorAll('.mon-box').forEach((b) => { b.classList.remove('drop'); const z = b.querySelector('.mon-zone'); if (z) z.remove(); });
+      const within = (ev, b) => ev.clientX >= b.left && ev.clientX <= b.right && ev.clientY >= b.top && ev.clientY <= b.bottom;
+      // a window that's already minimised can only be closed
+      const drops = [...sec.querySelectorAll('[data-drop]')].filter((d) => !(w.minimized && d.dataset.drop === 'minimize'));
       const move = (ev) => {
         if (st.long) return;
         if (!st.started) {
@@ -365,14 +377,25 @@ function deckMonitorsPage(sec) {
           Object.assign(st.ghost.style, { width: `${st.gw}px`, height: `${st.gh}px` });
           document.body.appendChild(st.ghost);
           el.classList.add('drag');
+          drops.forEach((d) => d.classList.add('ready'));
         }
-        st.ghost.style.transform = `translate(${ev.clientX - st.gw / 2}px, ${ev.clientY - st.gh / 2}px)`;
+        const drop = drops.find((d) => within(ev, d.getBoundingClientRect()));
+        // over Minimise or Close the window sits above it, not on top of it
+        const gy = drop ? drop.getBoundingClientRect().top - st.gh - 10 : ev.clientY - st.gh / 2;
+        st.ghost.style.transform = `translate(${ev.clientX - st.gw / 2}px, ${gy}px)`;
         clear();
+        drops.forEach((d) => d.classList.toggle('over', d === drop));
+        const was = st.target;
         st.target = null;
+        if (drop) {
+          st.target = { op: drop.dataset.drop };
+          st.zone = null;
+          if ((!was || was.op !== st.target.op) && typeof haptic === 'function') haptic(10);
+          return;
+        }
         const hit = rects.find((r) => {
           if (r.s.virtual) return false;
-          const b = stage.querySelector(`.mon-box[data-b="${r.i}"]`).getBoundingClientRect();
-          return ev.clientX >= b.left && ev.clientX <= b.right && ev.clientY >= b.top && ev.clientY <= b.bottom;
+          return within(ev, stage.querySelector(`.mon-box[data-b="${r.i}"]`).getBoundingClientRect());
         });
         if (!hit) return;
         const boxEl = stage.querySelector(`.mon-box[data-b="${hit.i}"]`);
@@ -397,6 +420,7 @@ function deckMonitorsPage(sec) {
         el.classList.remove('pressed', 'drag');
         if (st.ghost) st.ghost.remove();
         clear();
+        drops.forEach((d) => d.classList.remove('ready', 'over'));
         if (st.long) return; // the menu owns `held` now
         // decided before release(): a redraw that waited for this press runs
         // inside it and takes `el` away, which used to lose the tap or drop
@@ -405,7 +429,8 @@ function deckMonitorsPage(sec) {
         if (!ok) { redraw(); return; }
         if (!st.started) { winOp(w, 'focus'); return; }
         if (!st.target) { redraw(); return; }
-        placeWindow(w, st.target);
+        if (st.target.op) winOp(w, st.target.op);
+        else placeWindow(w, st.target);
       };
       el.addEventListener('pointermove', move); el.addEventListener('pointerup', up);
       el.addEventListener('pointercancel', up); el.addEventListener('lostpointercapture', up);
