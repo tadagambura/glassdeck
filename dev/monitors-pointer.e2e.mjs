@@ -210,6 +210,13 @@ for (const [w, h] of [[1024, 640], [1280, 720]]) {
       // what fits beside or under them decides the size: one side is filled
       const all = await p.evaluate(() => { const r = [...document.querySelectorAll('.mon-box')].map((x) => x.getBoundingClientRect()); return { w: Math.max(...r.map((x) => x.right)) - Math.min(...r.map((x) => x.left)), h: Math.max(...r.map((x) => x.bottom)) - Math.min(...r.map((x) => x.top)) }; });
       assert.ok(all.w >= stage.width - 24 || all.h >= stage.height - 24, `fills its room: ${JSON.stringify({ all, stage })}`);
+      const spare = () => p.evaluate(() => { const e = document.querySelector('.deck-monitors'); return e.scrollHeight - e.clientHeight; });
+      assert.equal(await spare(), 0, 'the page doesn\'t scroll');
+      const l = await p.locator('.mon-label').nth(1).boundingBox();
+      await p.mouse.move(l.x + l.width - 20, l.y + 15); await p.mouse.down();
+      await p.mouse.move(l.x + l.width - 20, l.y + 75, { steps: 8 }); await p.mouse.up();
+      await p.waitForSelector('[data-apply]');
+      assert.equal(await spare(), 0, 'nor with Apply under it');
       assert.deepEqual(errors, []);
       await p.close();
     });
