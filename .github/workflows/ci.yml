@@ -304,6 +304,20 @@ jobs:
           python3 -m pip install --quiet jsonschema
           python3 protocol/v1/check_modules.py
 
+  browser:
+    name: Deck UI in Chrome
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Playwright (pinned; drives the runner's own Chrome)
+        run: npm ci --prefix dev/e2e --ignore-scripts --no-audit --no-fund
+      - name: Browser tests (dev/*.e2e.mjs)
+        run: dev/e2e/run.sh
+
   agent:
     name: Agent (Rust)
     runs-on: ubuntu-latest
