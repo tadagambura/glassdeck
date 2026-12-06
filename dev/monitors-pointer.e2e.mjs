@@ -35,14 +35,31 @@ test.before(async () => {
 });
 test.after(async () => { if (browser) await browser.close(); if (server) server.kill(); });
 
-/** The Monitors page on the MatePad's viewport, with the mock's windows. */
-async function page() {
-  const p = await browser.newPage({ viewport: { width: 1024, height: 640 } });
+/** In the page: a landscape main screen with a portrait one on its right,
+    each with a window under its name, and one window minimised. */
+function portraitPc() {
+  const mon = (connector, name) => ({ connector, name, builtin: false, virtual: false,
+    modes: [{ id: 'a', width: 1920, height: 1080, refresh: 60, preferred: true, current: true, scales: [1] }] });
+  GD_MOCK.on('display.monitors', () => ({ can_change: true, layout_mode: 1, revert_after_s: 15,
+    monitors: [mon('DP-1', 'Main 24"'), mon('HDMI-1', 'A portrait monitor with a name far too long for it')],
+    logical: [{ x: 1920, y: 0, scale: 1, transform: 1, primary: false, monitors: [{ connector: 'HDMI-1', mode: 'a' }] },
+      { x: 0, y: 316, scale: 1, transform: 0, primary: true, monitors: [{ connector: 'DP-1', mode: 'a' }] }] }));
+  const win = (id, title, connector, x, y, width, height, o) => ({ id, app_name: title, title, connector, x, y, width, height, minimized: false, maximized: false, focused: false, ...o });
+  GD_MOCK.on('apps.windows', () => ({ windows: [
+    win(11, 'A maximised window with a title long enough to reach the name of its screen', 'DP-1', 0, 316, 1920, 1080, { maximized: true }),
+    win(12, 'Player', 'HDMI-1', 1920, 0, 1080, 960), win(14, 'Chat', 'DP-1', 0, 316, 800, 600, { minimized: true })] }));
+}
+
+/** The Monitors page, on the MatePad's viewport unless told otherwise, with
+    the mock's windows. */
+async function page(viewport = { width: 1024, height: 640 }, portrait = false) {
+  const p = await browser.newPage({ viewport });
   const errors = [];
   p.on('pageerror', (e) => errors.push(e.message));
   await p.goto(`http://localhost:${port}/ui/?mock=deck`);
   await p.waitForFunction(() => typeof deckGo === 'function' && window.GD_MOCK);
   await p.waitForTimeout(800);
+  if (portrait) await p.evaluate(portraitPc);
   await p.evaluate(() => deckGo('monitors'));
   await p.waitForSelector('.mon-win[data-w="12"]');
   await p.waitForTimeout(500);
@@ -172,24 +189,71 @@ async function dragToDrop(p, from, op, holdMs = 50) {
   return lit;
 }
 
-test('Minimise and Close sit bottom left, on screen, outside the monitors', { skip }, async () => {
-  for (const viewport of [{ width: 1024, height: 640 }, { width: 1280, height: 720 }]) {
-    const { p } = await page();
-    await p.setViewportSize(viewport);
-    await p.evaluate(() => { deckGo('home'); deckGo('monitors'); });
-    await p.waitForSelector('[data-drop="close"]');
-    await p.waitForTimeout(500);
-    const [m, c, t] = await Promise.all(['[data-drop="minimize"]', '[data-drop="close"]', '[data-tray]'].map((s) => p.locator(s).boundingBox()));
-    const stage = await p.locator('[data-stage]').boundingBox();
-    assert.ok(m.x < c.x && c.x + c.width <= t.x, 'Minimise, Close, then the tray');
-    assert.ok(Math.abs(m.x - stage.x) <= 2, 'at the left edge');
-    for (const b of [m, c]) {
-      assert.ok(b.height >= 48 && b.width >= 48, 'big enough for a finger');
-      assert.ok(b.y >= stage.y + stage.height, 'below the monitors');
-      assert.ok(b.y + b.height <= viewport.height, `on screen at ${viewport.width}x${viewport.height}`);
-    }
-    await p.close();
+for (const [w, h] of [[1024, 640], [1280, 720]]) {
+  for (const portrait of [false, true]) {
+    const where = `${w}x${h}, ${portrait ? 'a portrait screen' : 'two landscape screens'}`;
+    test(`Minimise and Close are bottom left, outside the monitors (${where})`, { skip }, async () => {
+      const { p, errors } = await page({ width: w, height: h }, portrait);
+      const [m, c, t, stage, card] = await Promise.all(['[data-drop="minimize"]', '[data-drop="close"]', '[data-tray]', '[data-stage]', '[data-main]'].map((q) => p.locator(q).boundingBox()));
+      const apart = (a, b) => a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y;
+      for (const b of [m, c]) {
+        assert.ok(b.height >= 48 && b.width >= 48, 'big enough for a finger');
+        assert.ok(apart(b, stage) && apart(b, t), 'clear of the monitors and the tray');
+        assert.ok(b.y + b.height <= h, 'on screen');
+      }
+      assert.ok(Math.abs(m.x - card.x) <= 2, 'at the left edge');
+      assert.ok(Math.abs(c.y + c.height - (card.y + card.height)) <= 2, 'at the bottom');
+      for (const b of await p.locator('.mon-box').all()) {
+        const r = await b.boundingBox();
+        assert.ok(r.x >= stage.x && r.y >= stage.y && r.x + r.width <= stage.x + stage.width && r.y + r.height <= stage.y + stage.height, 'the monitor is wholly in view');
+      }
+      // what fits beside or under them decides the size: one side is filled
+      const all = await p.evaluate(() => { const r = [...document.querySelectorAll('.mon-box')].map((x) => x.getBoundingClientRect()); return { w: Math.max(...r.map((x) => x.right)) - Math.min(...r.map((x) => x.left)), h: Math.max(...r.map((x) => x.bottom)) - Math.min(...r.map((x) => x.top)) }; });
+      assert.ok(all.w >= stage.width - 24 || all.h >= stage.height - 24, `fills its room: ${JSON.stringify({ all, stage })}`);
+      assert.deepEqual(errors, []);
+      await p.close();
+    });
   }
+}
+
+test('a screen\'s name is plain text in its top-right corner, clear of window titles', { skip }, async () => {
+  const { p, errors } = await page({ width: 1280, height: 720 }, true);
+  const got = await p.evaluate(() => [...document.querySelectorAll('.mon-label')].map((l) => {
+    const box = document.querySelector(`.mon-box[data-b="${l.dataset.n}"]`).getBoundingClientRect(), r = l.getBoundingClientRect(), cs = getComputedStyle(l);
+    const text = l.firstElementChild.getBoundingClientRect();
+    const title = document.querySelector(`.mon-box[data-b="${l.dataset.n}"] .mon-win-bar > span:last-child`).getBoundingClientRect();
+    return { corner: Math.abs(r.right - box.right) < 2 && Math.abs(r.top - box.top) < 2, inside: r.left >= box.left - 1, tall: r.height, bg: cs.backgroundColor, border: cs.borderTopWidth, clear: title.right <= text.left + 1 };
+  }));
+  assert.equal(got.length, 2);
+  for (const g of got) {
+    assert.ok(g.corner && g.inside && g.clear && g.tall >= 40, JSON.stringify(g));
+    assert.equal(g.bg, 'rgba(0, 0, 0, 0)'); assert.equal(g.border, '0px');
+  }
+  await p.locator('.mon-label').nth(1).click();
+  await p.waitForSelector('.mon-pop');
+  const [pop, stage] = await Promise.all(['.mon-pop', '[data-stage]'].map((q) => p.locator(q).boundingBox()));
+  assert.ok(pop.y >= stage.y && pop.y + pop.height <= stage.y + stage.height, 'its settings open in view');
+  await p.locator('[data-x]').click();
+  // an app dropped on the name still lands on that screen
+  const chip = await p.locator('.mon-app', { hasText: 'Files' }).first().boundingBox(), l = await p.locator('.mon-label').nth(1).boundingBox();
+  await clear(p);
+  await p.mouse.move(chip.x + 20, chip.y + 10); await p.mouse.down();
+  await p.mouse.move(l.x + l.width - 20, l.y + 15, { steps: 8 }); await p.mouse.up();
+  await p.waitForTimeout(400);
+  assert.deepEqual((await calls(p)).map((c) => [c[0], c[1].monitor]), [['apps.launch', 'DP-1']]);
+  assert.deepEqual(errors, []);
+  await p.close();
+});
+
+test('Close works from the column beside a portrait layout', { skip }, async () => {
+  const { p, errors } = await page({ width: 1280, height: 720 }, true);
+  assert.equal(await p.locator('.mon-side').count(), 1);
+  await clear(p);
+  assert.deepEqual(await dragToDrop(p, await bar(p, 12), 'close'), ['close']);
+  await p.waitForTimeout(400);
+  assert.deepEqual(await calls(p), [['apps.close_window', { id: 12 }]]);
+  assert.deepEqual(errors, []);
+  await p.close();
 });
 
 for (const [op, want] of [['minimize', ['apps.window_action', { id: 12, action: 'minimize' }]], ['close', ['apps.close_window', { id: 12 }]]]) {
