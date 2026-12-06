@@ -94,13 +94,38 @@ pub fn deck_remote_desktop(target: String, user: Option<String>) -> Result<(), S
     open_rdp(&target)
 }
 
+/// "pc:3390" → "pc", "[::1]:3390" → "[::1]"; an address without a port as it is.
+pub fn rdp_host(target: &str) -> &str {
+    match target.rsplit_once(':') {
+        Some((h, port))
+            if !port.is_empty()
+                && port.chars().all(|c| c.is_ascii_digit())
+                && (h.ends_with(']') || !h.contains(':')) =>
+        {
+            h
+        }
+        _ => target,
+    }
+}
+
 /// mstsc has no option for the name. It reads the last one used for each
-/// address from the registry, so that's where the deck puts it.
+/// address from the registry, so that's where the deck puts it: under the
+/// address with its port and without, whichever mstsc looks up. The deck
+/// writes it before every connection, so the two logins of a PC don't mix.
 #[cfg(windows)]
 fn hint_user(target: &str, user: &str) -> Result<(), String> {
+    let host = rdp_host(target);
+    if host != target {
+        hint_at(host, user)?;
+    }
+    hint_at(target, user)
+}
+
+#[cfg(windows)]
+fn hint_at(server: &str, user: &str) -> Result<(), String> {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    let key = format!(r"HKCU\Software\Microsoft\Terminal Server Client\Servers\{target}");
+    let key = format!(r"HKCU\Software\Microsoft\Terminal Server Client\Servers\{server}");
     let st = std::process::Command::new("reg.exe")
         .args(["add", &key, "/v", "UsernameHint", "/t", "REG_SZ", "/d", user, "/f"])
         .creation_flags(CREATE_NO_WINDOW)
@@ -132,7 +157,7 @@ fn open_rdp(_target: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]
-    use super::{rdp_target_ok, rdp_user_ok};
+    use super::{rdp_host, rdp_target_ok, rdp_user_ok};
 
     #[test]
     fn rdp_targets() {
@@ -141,6 +166,15 @@ mod tests {
         }
         for bad in ["", "-admin", "/prompt", "a b", "pc /admin", "pc\\x", "pc;calc", "..", ".x"] {
             assert!(!rdp_target_ok(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn rdp_hosts() {
+        for (t, h) in
+            [("pc:3390", "pc"), ("pc", "pc"), ("1.2.3.4:3390", "1.2.3.4"), ("[::1]:3390", "[::1]"), ("[::1]", "[::1]")]
+        {
+            assert_eq!(rdp_host(t), h);
         }
     }
 

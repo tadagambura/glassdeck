@@ -5,6 +5,9 @@
 //! - `power.suspend`, `power.reboot`, `power.shutdown` (Destructive, so the
 //!   router asks the deck to confirm first). Reboot and shutdown take a
 //!   `delay_s`; a delay schedules it with logind, and `power.cancel` stops it.
+//! - `power.session` (Read): whether the user is logged in at the PC, whether
+//!   the screen is locked, and the port GNOME shares that desktop on, so a deck
+//!   can choose between the running desktop and the login screen.
 //!
 //! logind and polkit decide what the user may do; their refusal comes back as
 //! a `backend` error with logind's reason. Schemas: `protocol/v1/power.schema.json`.
@@ -74,6 +77,13 @@ static METHODS: &[MethodSpec] = &[
         "urn:glassdeck:v1:power:CancelParams",
         "urn:glassdeck:v1:power:CancelResult",
     ),
+    spec(
+        "session",
+        "monitor.read",
+        Risk::Read,
+        "urn:glassdeck:v1:power:SessionParams",
+        "urn:glassdeck:v1:power:SessionResult",
+    ),
 ];
 
 /// reboot or power off
@@ -81,6 +91,17 @@ static METHODS: &[MethodSpec] = &[
 pub enum Kind {
     Reboot,
     PowerOff,
+}
+
+/// The user's desktop session at the PC itself.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Session {
+    /// Logged in at the PC. A session opened over remote login doesn't count:
+    /// the login screen's port leads back to that one.
+    pub local: bool,
+    pub locked: bool,
+    /// Where GNOME's desktop sharing listens, if it's on.
+    pub share_port: Option<u16>,
 }
 
 /// What the module needs from logind. The real one talks D-Bus; tests use a fake.
@@ -94,10 +115,11 @@ pub trait Backend: Send + Sync {
     /// Schedule at a CLOCK_REALTIME time in microseconds.
     async fn schedule(&self, kind: Kind, at_usec: u64) -> Result<(), String>;
     async fn cancel(&self) -> Result<bool, String>;
+    async fn session(&self) -> Result<Session, String>;
 }
 
-/// logind over the system bus.
-pub struct Logind(pub zbus::Connection);
+/// logind over the system bus, and GNOME's desktop sharing over the session bus.
+pub struct Logind(pub zbus::Connection, pub Option<zbus::Connection>);
 
 const DEST: &str = "org.freedesktop.login1";
 const MANAGER: &str = "org.freedesktop.login1.Manager";
@@ -115,6 +137,44 @@ impl Logind {
             .map_err(|e| why(&e))?;
         reply.body().deserialize::<R>().map_err(|e| e.to_string())
     }
+}
+
+/// One D-Bus property.
+async fn prop<T>(bus: &zbus::Connection, dest: &str, path: &str, iface: &str, name: &str) -> Result<T, String>
+where
+    T: TryFrom<zbus::OwnedVariant>,
+    T::Error: std::fmt::Display,
+{
+    let reply = bus
+        .call_method(Some(dest), path, Some("org.freedesktop.DBus.Properties"), "Get", &(iface, name))
+        .await
+        .map_err(|e| why(&e))?;
+    let v: zbus::OwnedVariant = reply.body().deserialize().map_err(|e| e.to_string())?;
+    T::try_from(v).map_err(|e| format!("{name}: {e}"))
+}
+
+/// The port GNOME's desktop sharing really listens on. It isn't fixed: the
+/// service takes the next free one when remote login already has 3389.
+async fn share_port(bus: &zbus::Connection) -> Option<u16> {
+    const GRD: &str = "org.gnome.RemoteDesktop.User";
+    const PATH: &str = "/org/gnome/RemoteDesktop/Rdp/Server";
+    const IFACE: &str = "org.gnome.RemoteDesktop.Rdp.Server";
+    // asked first, so that looking never starts the service
+    let reply = bus
+        .call_method(
+            Some("org.freedesktop.DBus"),
+            "/org/freedesktop/DBus",
+            Some("org.freedesktop.DBus"),
+            "NameHasOwner",
+            &GRD,
+        )
+        .await
+        .ok()?;
+    if !reply.body().deserialize::<bool>().ok()? || !prop::<bool>(bus, GRD, PATH, IFACE, "Enabled").await.ok()? {
+        return None;
+    }
+    let port = prop::<i32>(bus, GRD, PATH, IFACE, "Port").await.ok()?;
+    u16::try_from(port).ok().filter(|p| *p > 0)
 }
 
 /// logind's own wording, without zbus's wrapper text.
@@ -156,6 +216,23 @@ impl Backend for Logind {
     }
     async fn cancel(&self) -> Result<bool, String> {
         self.manager("CancelScheduledShutdown", &()).await
+    }
+    async fn session(&self) -> Result<Session, String> {
+        // the user's graphical session, or ("", "/") when there's none
+        let display: zbus::OwnedVariant =
+            prop(&self.0, DEST, "/org/freedesktop/login1/user/self", "org.freedesktop.login1.User", "Display").await?;
+        let (id, path): (String, zbus::OwnedObjectPath) = display.try_into().map_err(|e: zbus::Error| e.to_string())?;
+        if id.is_empty() {
+            return Ok(Session::default());
+        }
+        let iface = "org.freedesktop.login1.Session";
+        let remote: bool = prop(&self.0, DEST, path.as_str(), iface, "Remote").await?;
+        let locked: bool = prop(&self.0, DEST, path.as_str(), iface, "LockedHint").await?;
+        let share_port = match &self.1 {
+            Some(bus) if !remote => share_port(bus).await,
+            _ => None,
+        };
+        Ok(Session { local: !remote, locked, share_port })
     }
 }
 
@@ -216,6 +293,13 @@ impl PowerModule {
                 let cancelled = b.cancel().await.map_err(fail("cancel"))?;
                 Ok(json!({ "cancelled": cancelled }))
             }
+            "session" => {
+                let s = b
+                    .session()
+                    .await
+                    .map_err(|e| RpcError::backend(format!("The PC couldn't say who is logged in: {e}")))?;
+                Ok(json!({ "logged_in": s.local, "locked": s.local && s.locked, "share_port": s.share_port }))
+            }
             _ => Err(RpcError::method_not_found()),
         }
     }
@@ -248,7 +332,7 @@ impl Module for PowerModule {
         if let (Ok(mut b), Some(bus)) = (self.backend.lock(), host.system_bus.clone())
             && b.is_none()
         {
-            *b = Some(Arc::new(Logind(bus)));
+            *b = Some(Arc::new(Logind(bus, host.session_bus.clone())));
         }
         let Ok(b) = self.backend() else {
             let note = "The system bus isn't reachable.";
