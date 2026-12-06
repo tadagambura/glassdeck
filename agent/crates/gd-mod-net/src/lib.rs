@@ -5,12 +5,18 @@
 //! kernel's neighbour table, Tailscale's view of the tailnet and Docker's
 //! networks and containers. Everything comes from fixed commands with fixed
 //! arguments (`ip -j ...`, `tailscale status --json`) or fixed read-only GETs
-//! on the Docker socket, never from deck input. A source that's missing
+//! on the Docker socket, never from deck input. The one exception is a name
+//! lookup for a LAN address read from the neighbour table (`names`). A source that's missing
 //! shows up in `notes`, never as made-up data. Schemas: `protocol/v1/net.schema.json`.
 
-use std::sync::Arc;
+pub mod names;
+pub mod wan;
 
-use gd_core::{CallCtx, CapStatus, Capability, Host, MethodSpec, Module, Risk, RpcError, async_trait};
+use std::sync::Arc;
+use std::time::Duration;
+
+use futures::stream::BoxStream;
+use gd_core::{CallCtx, CapStatus, Capability, Host, MethodSpec, Module, Risk, RpcError, TopicSpec, async_trait};
 use serde_json::{Value, json};
 
 pub const SCHEMAS: &str = include_str!("../../../../protocol/v1/net.schema.json");
@@ -20,6 +26,20 @@ pub fn schema_id(name: &str) -> String {
 }
 
 static METHODS: &[MethodSpec] = &[
+    MethodSpec {
+        name: "wake",
+        scope: "power.shutdown",
+        risk: Risk::Consequential,
+        params_schema: "urn:glassdeck:v1:net:HostParams",
+        result_schema: "urn:glassdeck:v1:net:HostActionResult",
+    },
+    MethodSpec {
+        name: "shutdown",
+        scope: "power.shutdown",
+        risk: Risk::Destructive,
+        params_schema: "urn:glassdeck:v1:net:HostParams",
+        result_schema: "urn:glassdeck:v1:net:HostActionResult",
+    },
     MethodSpec {
         name: "snapshot",
         scope: "monitor.read",
@@ -34,7 +54,21 @@ static METHODS: &[MethodSpec] = &[
         params_schema: "urn:glassdeck:v1:net:ConnectionsParams",
         result_schema: "urn:glassdeck:v1:net:ConnectionsResult",
     },
+    MethodSpec {
+        name: "wan",
+        scope: "monitor.read",
+        risk: Risk::Read,
+        params_schema: "urn:glassdeck:v1:net:WanParams",
+        result_schema: "urn:glassdeck:v1:net:WanResult",
+    },
 ];
+
+static TOPICS: &[TopicSpec] = &[TopicSpec {
+    name: "wan",
+    scope: "monitor.read",
+    schema: "urn:glassdeck:v1:net:WanResult",
+    min_interval_ms: 10_000,
+}];
 
 /// The kernel's socket tables, and which process owns each socket inode.
 /// The real one reads /proc; tests give fixed text.
@@ -152,7 +186,98 @@ pub trait Source: Send + Sync {
     async fn run(&self, argv: &'static [&'static str]) -> Result<String, String>;
     /// GET `path` from the Docker Engine API; the body on 200.
     async fn docker(&self, path: &'static str) -> Result<String, String>;
+    /// Sends one ping to a known host of Tada's, so it lands in the neighbour
+    /// table. Only ever called with an address from the agent's own config.
+    async fn ping(&self, _ip: std::net::Ipv4Addr) -> Result<(), String> {
+        Err("no pinger".into())
+    }
 }
+
+/// A machine of Tada's the agent pings so the neighbour table has it:
+/// `modules.net.known_hosts` = [{ "host": "archie-n95", "ip": "192.168.1.65" }].
+/// Only private IPv4 addresses are accepted; nothing else is ever probed.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Known {
+    pub host: String,
+    pub ip: std::net::Ipv4Addr,
+    /// For Wake-on-LAN from this agent.
+    pub mac: Option<[u8; 6]>,
+    /// `ssh -i key user@ip poweroff`: the host restricts the key to a forced
+    /// command that accepts only `poweroff` (like archie-remote-poweroff).
+    pub shutdown: Option<(String, String)>,
+}
+
+fn parse_mac(t: &str) -> Option<[u8; 6]> {
+    let b: Vec<u8> = t.split([':', '-']).filter_map(|x| u8::from_str_radix(x, 16).ok()).collect();
+    <[u8; 6]>::try_from(b).ok().filter(|m| *m != [0; 6] && *m != [0xff; 6])
+}
+
+/// One magic packet (6 x 0xff, then the MAC 16 times).
+pub fn magic_packet(mac: [u8; 6]) -> Vec<u8> {
+    let mut p = vec![0xffu8; 6];
+    for _ in 0..16 {
+        p.extend_from_slice(&mac);
+    }
+    p
+}
+
+/// Reads `known_hosts` from the module's config. Bad or public entries are skipped.
+pub fn known_hosts(cfg: Option<&Value>) -> Vec<Known> {
+    cfg.and_then(|c| c.get("known_hosts"))
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(|k| {
+                    let host = s(k, "host").filter(|h| !h.is_empty() && h.len() <= 200)?;
+                    let ip: std::net::Ipv4Addr = s(k, "ip")?.parse().ok()?;
+                    let mac = s(k, "mac").and_then(|m| parse_mac(&m));
+                    let shutdown = match (s(k, "shutdown_user"), s(k, "shutdown_key")) {
+                        (Some(u), Some(key))
+                            if u.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') =>
+                        {
+                            Some((u, key))
+                        }
+                        _ => None,
+                    };
+                    ip.is_private().then_some(Known { host, ip, mac, shutdown })
+                })
+                .take(32)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// `modules.net.scan_lan`: whether to sweep the LAN (approved by Tada).
+pub fn scan_lan(cfg: Option<&Value>) -> bool {
+    cfg.and_then(|c| c.get("scan_lan")).and_then(Value::as_bool).unwrap_or(false)
+}
+
+/// At most one LAN sweep every ten minutes.
+pub const SCAN_EVERY: Duration = Duration::from_secs(600);
+
+/// The /24 (or smaller) private IPv4 LAN behind the default route, from the
+/// snapshot's own interfaces and routes: every host address but this PC's.
+pub fn lan_targets(ifs: &[Value], rts: &[Value]) -> Vec<std::net::Ipv4Addr> {
+    let Some(dev) = rts.iter().find(|r| r["dst"] == "default").and_then(|r| r["dev"].as_str()) else { return vec![] };
+    let Some(i) = ifs.iter().find(|i| i["name"] == dev) else { return vec![] };
+    for a in i["addrs"].as_array().into_iter().flatten() {
+        let (Some(ip), Some(pre)) =
+            (a["addr"].as_str().and_then(|x| x.parse::<std::net::Ipv4Addr>().ok()), a["prefix"].as_u64())
+        else {
+            continue;
+        };
+        if !ip.is_private() || !(24..=30).contains(&pre) {
+            continue;
+        }
+        let mask = u32::MAX << (32 - pre);
+        let net = u32::from(ip) & mask;
+        return (net + 1..net + (!mask)).map(std::net::Ipv4Addr::from).filter(|x| *x != ip).collect();
+    }
+    vec![]
+}
+
+/// At most one round of known-host pings a minute.
+pub const PROBE_EVERY: Duration = Duration::from_secs(60);
 
 pub const DOCKER_NETWORKS: &str = "/networks";
 pub const DOCKER_CONTAINERS: &str = "/containers/json?all=1";
@@ -220,15 +345,51 @@ impl Source for Commands {
     async fn docker(&self, _path: &'static str) -> Result<String, String> {
         Err("reading Docker isn't built for this OS yet".into())
     }
+
+    async fn ping(&self, ip: std::net::Ipv4Addr) -> Result<(), String> {
+        let a = ip.to_string();
+        #[cfg(unix)]
+        let args = ["-c", "1", "-W", "1", a.as_str()];
+        #[cfg(not(unix))]
+        let args = ["-n", "1", "-w", "1000", a.as_str()];
+        let st = tokio::process::Command::new("ping")
+            .args(args)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
+        match tokio::time::timeout(Duration::from_secs(3), st).await {
+            Ok(Ok(s)) if s.success() => Ok(()),
+            Ok(Ok(_)) => Err(format!("{ip} didn't answer")),
+            Ok(Err(e)) => Err(e.to_string()),
+            Err(_) => Err(format!("{ip} timed out")),
+        }
+    }
 }
 
 pub fn module() -> Arc<dyn Module> {
-    Arc::new(NetModule::new(Arc::new(Commands)).with_sockets(Arc::new(Proc)))
+    module_with(None)
+}
+
+/// The module with its `modules.net` config section (known hosts to ping).
+pub fn module_with(cfg: Option<&Value>) -> Arc<dyn Module> {
+    Arc::new(
+        NetModule::new(Arc::new(Commands))
+            .with_sockets(Arc::new(Proc))
+            .with_known(known_hosts(cfg))
+            .with_scan(scan_lan(cfg))
+            .with_names(Arc::new(names::ReverseDns)),
+    )
 }
 
 pub struct NetModule {
     src: Arc<dyn Source>,
     socks: Arc<dyn Sockets>,
+    wan: Arc<dyn wan::Prober>,
+    known: Vec<Known>,
+    last_probe: std::sync::Mutex<Option<std::time::Instant>>,
+    scan: bool,
+    last_scan: std::sync::Mutex<Option<std::time::Instant>>,
+    names: Option<names::Names>,
 }
 
 fn kind(name: &str, link_type: &str) -> &'static str {
@@ -413,11 +574,150 @@ impl NetModule {
                 Default::default()
             }
         }
-        Self { src, socks: Arc::new(None_) }
+        Self {
+            src,
+            socks: Arc::new(None_),
+            wan: Arc::new(wan::System),
+            known: vec![],
+            last_probe: Default::default(),
+            scan: false,
+            last_scan: Default::default(),
+            names: None,
+        }
     }
 
     pub fn with_sockets(mut self, socks: Arc<dyn Sockets>) -> Self {
         self.socks = socks;
+        self
+    }
+
+    /// Looks up names for LAN neighbours. Without it they have none.
+    pub fn with_names(mut self, r: Arc<dyn names::Resolver>) -> Self {
+        self.names = Some(names::Names::new(r));
+        self
+    }
+
+    pub fn with_scan(mut self, on: bool) -> Self {
+        self.scan = on;
+        self
+    }
+
+    /// Starts a ping of every address on the LAN, 32 at a time, at most once per SCAN_EVERY.
+    async fn sweep(&self, ifs: &[Value], rts: &[Value]) {
+        use futures::StreamExt;
+        if !self.scan {
+            return;
+        }
+        {
+            let mut last = self.last_scan.lock().unwrap_or_else(|e| e.into_inner());
+            if last.is_some_and(|t| t.elapsed() < SCAN_EVERY) {
+                return;
+            }
+            *last = Some(std::time::Instant::now());
+        }
+        // in the background: the neighbour table fills for the next snapshot
+        let ips = lan_targets(ifs, rts);
+        let src = self.src.clone();
+        tokio::spawn(async move {
+            futures::stream::iter(ips)
+                .for_each_concurrent(32, |ip| {
+                    let src = src.clone();
+                    async move {
+                        let _ = src.ping(ip).await;
+                    }
+                })
+                .await;
+        });
+    }
+
+    /// Wake or shut down one of Tada's known hosts (config-defined only).
+    async fn host_action(&self, what: &str, params: &Value) -> Result<Value, RpcError> {
+        let name = params.get("host").and_then(Value::as_str).unwrap_or("");
+        let k =
+            self.known.iter().find(|k| k.host.eq_ignore_ascii_case(name)).ok_or_else(|| {
+                RpcError::invalid_params("host", format!("{name} isn't one of this PC's known hosts"))
+            })?;
+        if what == "wake" {
+            let mac = k.mac.ok_or_else(|| {
+                RpcError::unsupported("net.wake", format!("No MAC for {} in this PC's config.", k.host))
+            })?;
+            let [a, b, c, _] = k.ip.octets();
+            let p = magic_packet(mac);
+            let sock = std::net::UdpSocket::bind((std::net::Ipv4Addr::UNSPECIFIED, 0))
+                .map_err(|e| RpcError::backend(e.to_string()))?;
+            sock.set_broadcast(true).map_err(|e| RpcError::backend(e.to_string()))?;
+            let mut sent = 0;
+            for _ in 0..3 {
+                for to in [std::net::Ipv4Addr::BROADCAST, std::net::Ipv4Addr::new(a, b, c, 255)] {
+                    sent += usize::from(sock.send_to(&p, (to, 9)).is_ok());
+                }
+            }
+            if sent == 0 {
+                return Err(RpcError::backend("couldn't send the wake packet"));
+            }
+            return Ok(
+                json!({ "host": k.host, "done": true, "detail": format!("Wake packet sent from this PC to {}", k.host) }),
+            );
+        }
+        let (user, key) = k.shutdown.clone().ok_or_else(|| {
+            RpcError::unsupported("net.shutdown", format!("No shutdown key for {} in this PC's config.", k.host))
+        })?;
+        let out = tokio::process::Command::new("ssh")
+            .args([
+                "-i",
+                &key,
+                "-o",
+                "BatchMode=yes",
+                "-o",
+                "ConnectTimeout=5",
+                "-o",
+                "IdentitiesOnly=yes",
+                &format!("{user}@{}", k.ip),
+                "poweroff",
+            ])
+            .stdin(std::process::Stdio::null())
+            .kill_on_drop(true)
+            .output();
+        let out = tokio::time::timeout(Duration::from_secs(15), out)
+            .await
+            .map_err(|_| RpcError::backend(format!("{} didn't answer", k.host)))?
+            .map_err(|e| RpcError::backend(e.to_string()))?;
+        // the link drops as the host powers off, so 255 after connecting is normal
+        let ok =
+            out.status.success() || out.status.code() == Some(255) && out.stderr.windows(6).any(|w| w == b"closed");
+        if !ok {
+            return Err(RpcError::backend(format!(
+                "{} refused: {}",
+                k.host,
+                String::from_utf8_lossy(&out.stderr).trim()
+            )));
+        }
+        Ok(json!({ "host": k.host, "done": true, "detail": format!("{} is shutting down", k.host) }))
+    }
+
+    pub fn with_known(mut self, k: Vec<Known>) -> Self {
+        self.known = k;
+        self
+    }
+
+    /// Pings each known host once, at most once per PROBE_EVERY, so the
+    /// neighbour table read after it has them. Answers aren't needed.
+    async fn probe_known(&self) {
+        if self.known.is_empty() {
+            return;
+        }
+        {
+            let mut last = self.last_probe.lock().unwrap_or_else(|e| e.into_inner());
+            if last.is_some_and(|t| t.elapsed() < PROBE_EVERY) {
+                return;
+            }
+            *last = Some(std::time::Instant::now());
+        }
+        futures::future::join_all(self.known.iter().map(|k| self.src.ping(k.ip))).await;
+    }
+
+    pub fn with_prober(mut self, p: Arc<dyn wan::Prober>) -> Self {
+        self.wan = p;
         self
     }
 
@@ -471,10 +771,16 @@ impl NetModule {
             notes.push(format!("No routes: {e}"));
             vec![]
         });
-        let nbs = self.src.run(IP_NEIGH).await.and_then(|t| neighbours(&t)).unwrap_or_else(|e| {
+        self.probe_known().await;
+        self.sweep(&ifs, &rts).await;
+        let mut nbs = self.src.run(IP_NEIGH).await.and_then(|t| neighbours(&t)).unwrap_or_else(|e| {
             notes.push(format!("No neighbours: {e}"));
             vec![]
         });
+        if let Some(names) = &self.names {
+            let lan = ifs.iter().filter(|i| matches!(i["kind"].as_str(), Some("ethernet" | "wifi")));
+            names.add(&mut nbs, &lan.filter_map(|i| s(i, "name")).collect());
+        }
         let ts = match self.src.run(TS_STATUS).await.and_then(|t| tailscale(&t)) {
             Ok(t) => t,
             Err(e) => {
@@ -502,7 +808,8 @@ impl NetModule {
             .format(&time::format_description::well_known::Rfc3339)
             .map_err(|e| RpcError::backend(e.to_string()))?;
         Ok(
-            json!({ "interfaces": ifs, "routes": rts, "neighbours": nbs, "tailscale": ts, "docker": dk, "notes": notes, "taken_at": at }),
+            json!({ "interfaces": ifs, "routes": rts, "neighbours": nbs, "tailscale": ts, "docker": dk, "notes": notes, "taken_at": at,
+                "known": self.known.iter().map(|k| json!({ "host": k.host, "ip": k.ip.to_string(), "source": "agent config", "can_wake": k.mac.is_some(), "can_shutdown": k.shutdown.is_some() })).collect::<Vec<_>>() }),
         )
     }
 }
@@ -533,6 +840,35 @@ impl Module for NetModule {
         ]
     }
 
+    fn topics(&self) -> &'static [TopicSpec] {
+        TOPICS
+    }
+
+    /// A full reading every interval_ms (default 30 s), the first at once.
+    async fn subscribe(
+        &self,
+        ctx: &CallCtx,
+        topic: &str,
+        params: Value,
+    ) -> Result<BoxStream<'static, Value>, RpcError> {
+        if topic != "wan" {
+            return Err(RpcError::method_not_found());
+        }
+        let every = Duration::from_millis(
+            params.get("interval_ms").and_then(Value::as_u64).unwrap_or(30_000).clamp(10_000, 600_000),
+        );
+        let (pr, cancel) = (self.wan.clone(), ctx.cancel.clone());
+        Ok(Box::pin(futures::stream::unfold(true, move |first| {
+            let (pr, cancel) = (pr.clone(), cancel.clone());
+            async move {
+                if !first {
+                    tokio::select! { _ = cancel.cancelled() => return None, _ = tokio::time::sleep(every) => {} }
+                }
+                Some((wan::reading(pr.as_ref(), now_ms()).await, false))
+            }
+        })))
+    }
+
     fn methods(&self) -> &'static [MethodSpec] {
         METHODS
     }
@@ -541,7 +877,13 @@ impl Module for NetModule {
         match method {
             "snapshot" => self.snapshot().await,
             "connections" => self.connections(&_params).await,
+            "wan" => Ok(wan::reading(self.wan.as_ref(), now_ms()).await),
+            "wake" | "shutdown" => self.host_action(method, &_params).await,
             _ => Err(RpcError::method_not_found()),
         }
     }
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)
 }

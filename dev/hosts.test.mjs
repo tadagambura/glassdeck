@@ -12,10 +12,10 @@ const H = [
 ];
 
 test('the PC in use comes first with its tools; others can be used', () => {
-  const c = hostCards(H, 'a', ['health', 'power', 'services', 'network']);
+  const c = hostCards(H, 'a', ['health', 'power', 'network']);
   assert.deepEqual(c.map((x) => x.name), ['i7', 'Desk', 'Inspiron', 'N95']);
   assert.equal(c[0].state, 'in use');
-  assert.deepEqual(c[0].tools.map((t) => t[0]), ['health', 'power', 'services'], 'only pages this PC offers');
+  assert.deepEqual(c[0].tools.map((t) => t[0]), ['health', 'power'], 'only pages this PC offers');
   assert.equal(c[0].use, false);
   assert.ok(c.slice(1).every((x) => x.use && x.tools.length === 0));
 });
@@ -33,4 +33,10 @@ test('health line from telemetry, and nothing invented without it', () => {
   assert.equal(hostHealth(null), '');
   assert.equal(hostHealth({ cpu: { util_pct: 12.4 }, memory: { used_bytes: 4, total_bytes: 16 } }), 'CPU 12% · memory 25%');
   assert.equal(hostHealth({ cpu: {}, memory: {} }), '');
+});
+
+test('a card shows the address in use, or the main one', () => {
+  const pc = { id: 'a', name: 'i7', addr: 'i7.tail.ts.net:8788', online: true };
+  assert.equal(hostCards([pc], 'a', [])[0].addr, 'i7.tail.ts.net:8788');
+  assert.equal(hostCards([{ ...pc, via: '192.168.1.219:8788' }], 'a', [])[0].addr, '192.168.1.219:8788');
 });

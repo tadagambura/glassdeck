@@ -5,12 +5,16 @@
 //! frames are encoded to H.264 and sent as binary messages; the deck's input
 //! comes back as JSON and is injected through Mutter RemoteDesktop.
 
+pub mod abr;
+pub mod brightness;
 pub mod encoder;
 pub mod h264;
 pub mod input;
 pub mod layout;
 pub mod mutter;
 pub mod profiles;
+#[cfg(all(test, unix))]
+mod trial_tests;
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -33,8 +37,10 @@ pub fn schema_id(name: &str) -> String {
 pub const CAPABILITY: &str = "display.virtual";
 /// Displays › Monitors: the PC's real monitors and their arrangement.
 pub const MONITORS: &str = "display.monitors";
+/// Monitor brightness over DDC/CI.
+pub const BRIGHTNESS: &str = "display.brightness";
 /// Changing the PC's monitor layout. Not granted by default: Tada grants it.
-pub const CONFIGURE: &str = "display.configure";
+const CONFIGURE: &str = "display.configure";
 pub const SCOPE: &str = "display.extend";
 /// Virtual displays at once on one PC.
 pub const MAX_DISPLAYS: usize = 2;
@@ -88,6 +94,20 @@ static METHODS: &[MethodSpec] = &[
         risk: Risk::Benign,
         params_schema: "urn:glassdeck:v1:display:ListParams",
         result_schema: "urn:glassdeck:v1:display:Empty",
+    },
+    MethodSpec {
+        name: "brightness",
+        scope: "monitor.read",
+        risk: Risk::Read,
+        params_schema: "urn:glassdeck:v1:display:ListParams",
+        result_schema: "urn:glassdeck:v1:display:BrightnessResult",
+    },
+    MethodSpec {
+        name: "set_brightness",
+        scope: CONFIGURE,
+        risk: Risk::Benign,
+        params_schema: "urn:glassdeck:v1:display:SetBrightnessParams",
+        result_schema: "urn:glassdeck:v1:display:BrightnessResult",
     },
     MethodSpec {
         name: "profiles",
@@ -150,12 +170,18 @@ struct State {
     encoder: Option<Result<encoder::Kind, String>>,
     problem: Option<String>,
     monitors_problem: Option<String>,
+    /// Connector → i2c bus for monitors that answer DDC/CI; Err = why none.
+    ddc: Option<Result<std::collections::BTreeMap<String, u32>, String>>,
 }
 
 #[derive(Default)]
 pub struct DisplayModule {
     state: Mutex<State>,
     pending: Arc<Mutex<Option<Pending>>>,
+    /// Held while the layout or the saved ones change: one change at a time.
+    changing: Arc<tokio::sync::Mutex<()>>,
+    /// Where saved layouts are kept; `None`: the usual place.
+    profiles_path: Option<std::path::PathBuf>,
     displays: Arc<Mutex<HashMap<String, Arc<Entry>>>>,
 }
 
@@ -178,6 +204,32 @@ fn json_msg(kind: u8, v: &Value) -> Vec<u8> {
 }
 
 impl DisplayModule {
+    fn ddc(&self) -> Result<std::collections::BTreeMap<String, u32>, RpcError> {
+        match self.state.lock().unwrap_or_else(|e| e.into_inner()).ddc.clone() {
+            Some(Ok(m)) => Ok(m),
+            Some(Err(why)) => Err(RpcError::unsupported(BRIGHTNESS, why)),
+            None => Err(RpcError::unsupported(BRIGHTNESS, "Not checked yet.")),
+        }
+    }
+
+    fn ddc_bus(&self, connector: &str) -> Result<u32, RpcError> {
+        self.ddc()?.get(connector).copied().ok_or_else(|| {
+            RpcError::invalid_params("/connector", "That screen doesn't take brightness over its cable.")
+        })
+    }
+
+    /// Each DDC monitor's brightness in percent (one at a time: the bus is slow).
+    async fn brightness(&self) -> Result<Value, RpcError> {
+        let mut out = Vec::new();
+        for (connector, bus) in self.ddc()? {
+            out.push(match brightness::get(bus).await {
+                Ok((cur, max)) if max > 0 => json!({ "connector": connector, "percent": (cur * 100 + max / 2) / max }),
+                Ok(_) => json!({ "connector": connector, "problem": "The monitor reports no brightness range." }),
+                Err(e) => json!({ "connector": connector, "problem": e }),
+            });
+        }
+        Ok(json!({ "monitors": out }))
+    }
     async fn dc(&self) -> Result<layout::DisplayConfig, RpcError> {
         let (bus, problem) = {
             let s = self.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -198,35 +250,38 @@ impl DisplayModule {
         Ok(v)
     }
 
+    fn trying(&self) -> bool {
+        self.pending.lock().unwrap_or_else(|e| e.into_inner()).is_some()
+    }
+
     async fn arrange(&self, ctx: &CallCtx, p: &Value) -> Result<Value, RpcError> {
         let req: Vec<layout::ReqLogical> = serde_json::from_value(p["logical"].clone())
             .map_err(|e| RpcError::invalid_params("/logical", e.to_string()))?;
-        self.trial(ctx, &req).await
+        self.trial(ctx, |_| Ok(req)).await
     }
 
     fn profiles(&self) -> Result<profiles::Store, RpcError> {
-        profiles::Store::default_path()
+        self.profiles_path
+            .clone()
+            .or_else(profiles::Store::default_path)
             .map(profiles::Store::new)
             .ok_or_else(|| RpcError::unsupported(MONITORS, "This PC has no home folder to keep layouts in."))
     }
 
-    /// The saved layouts, and whether each fits the monitors plugged in now.
+    /// The saved layouts: which one is on now, and which need a monitor that
+    /// isn't connected.
     async fn list_profiles(&self) -> Result<Value, RpcError> {
-        let store = self.profiles()?;
-        let now: Vec<String> = match self.dc().await {
-            Ok(dc) => match dc.state().await {
-                Ok(st) => st.1.iter().map(|m| m.0.0.clone()).collect(),
-                Err(_) => vec![],
-            },
-            Err(_) => vec![],
-        };
-        let list: Vec<Value> = store
-            .load()
-            .into_iter()
+        let all = self.profiles()?.load().map_err(RpcError::backend)?;
+        let st = self.dc().await?.state().await.map_err(|e| RpcError::backend(e.to_string()))?;
+        let now = layout::from_origin(layout::current_layout(&st));
+        let list: Vec<Value> = all
+            .iter()
             .map(|p| {
-                let c = p.connectors();
-                let fits = c.iter().all(|x| now.contains(x));
-                json!({ "name": p.name, "connectors": c, "fits": fits })
+                let (current, missing) = match p.resolve(&st) {
+                    Ok(r) => (layout::validate(&st, &r).is_ok_and(|l| layout::same(l, now.clone())), vec![]),
+                    Err(missing) => (false, missing),
+                };
+                json!({ "name": p.name, "current": current, "missing": missing })
             })
             .collect();
         Ok(json!({ "profiles": list }))
@@ -235,38 +290,67 @@ impl DisplayModule {
     async fn save_profile(&self, p: &Value) -> Result<Value, RpcError> {
         let name = profiles::clean_name(p["name"].as_str().unwrap_or_default())
             .ok_or_else(|| RpcError::invalid_params("/name", "Give it a name of up to 40 characters."))?;
+        let one = self.changing.lock().await;
+        if self.trying() {
+            return Err(RpcError::invalid_params("/", "Keep or undo the last layout change first."));
+        }
         let st = self.dc().await?.state().await.map_err(|e| RpcError::backend(e.to_string()))?;
-        let logical = profiles::from_layout(&layout::current_layout(&st));
-        self.profiles()?.save(profiles::Profile { name, logical }).map_err(RpcError::backend)?;
+        let new = profiles::Profile::capture(name, &st);
+        if new.logical.is_empty() {
+            return Err(RpcError::backend("No monitor is on, so there's no layout to save."));
+        }
+        self.profiles()?.save(new).map_err(RpcError::backend)?;
+        drop(one);
         self.list_profiles().await
     }
 
     async fn apply_profile(&self, ctx: &CallCtx, p: &Value) -> Result<Value, RpcError> {
-        let name = p["name"].as_str().unwrap_or_default();
-        let prof =
-            self.profiles()?.get(name).ok_or_else(|| RpcError::not_found("There's no saved layout by that name."))?;
-        self.trial(ctx, &prof.logical).await
+        let prof = self
+            .profiles()?
+            .get(p["name"].as_str().unwrap_or_default())
+            .map_err(RpcError::backend)?
+            .ok_or_else(|| RpcError::not_found("There's no saved layout by that name."))?;
+        self.trial(ctx, |st| {
+            prof.resolve(st).map_err(|missing| match missing.as_slice() {
+                [one] => format!("{one} isn't connected, and “{}” needs it.", prof.name),
+                many => format!("{} aren't connected, and “{}” needs them.", many.join(" and "), prof.name),
+            })
+        })
+        .await
     }
 
     async fn delete_profile(&self, p: &Value) -> Result<Value, RpcError> {
-        let name = p["name"].as_str().unwrap_or_default();
-        if !self.profiles()?.delete(name).map_err(RpcError::backend)? {
+        let one = self.changing.lock().await;
+        if !self.profiles()?.delete(p["name"].as_str().unwrap_or_default()).map_err(RpcError::backend)? {
             return Err(RpcError::not_found("There's no saved layout by that name."));
         }
+        drop(one);
         self.list_profiles().await
     }
 
-    /// Applies `req` for a trial: back by itself unless kept in time.
-    async fn trial(&self, ctx: &CallCtx, req: &[layout::ReqLogical]) -> Result<Value, RpcError> {
+    /// Applies the layout `want` makes from the PC's monitors, for a trial:
+    /// back by itself unless kept in time.
+    async fn trial(
+        &self,
+        ctx: &CallCtx,
+        want: impl FnOnce(&layout::State) -> Result<Vec<layout::ReqLogical>, String>,
+    ) -> Result<Value, RpcError> {
         let dc = self.dc().await?;
         if !dc.can_change().await {
             return Err(RpcError::unsupported(MONITORS, "GNOME doesn't allow changing the monitor layout on this PC."));
         }
-        if self.pending.lock().unwrap_or_else(|e| e.into_inner()).is_some() {
+        let _one = self.changing.lock().await;
+        if self.trying() {
             return Err(RpcError::invalid_params("/", "Keep or undo the last layout change first."));
         }
         let st = dc.state().await.map_err(|e| RpcError::backend(e.to_string()))?;
-        let new = layout::validate(&st, req).map_err(|e| RpcError::invalid_params("/logical", e))?;
+        // these layouts leave virtual monitors out, so going back couldn't
+        // bring one back, and closing it later would undo what was kept
+        if layout::has_virtual(&st) {
+            return Err(RpcError::backend("Close Extra Display or remote desktop first, then change the layout."));
+        }
+        let req = want(&st).map_err(|e| RpcError::invalid_params("/logical", e))?;
+        let new = layout::validate(&st, &req).map_err(|e| RpcError::invalid_params("/logical", e))?;
         let prev = layout::current_layout(&st);
         dc.apply(&new, false).await.map_err(RpcError::backend)?;
         let done = CancellationToken::new();
@@ -274,11 +358,15 @@ impl DisplayModule {
             Some(Pending { device: ctx.device.0.clone(), prev, new, done: done.clone() });
         tracing::info!(device = %ctx.device.0, "monitor layout changed for a trial");
         // nobody confirmed in time (or the deck went away): put the old layout back
-        let pending = self.pending.clone();
+        let (pending, changing) = (self.pending.clone(), self.changing.clone());
         tokio::spawn(async move {
             tokio::select! {
                 _ = done.cancelled() => {}
                 _ = tokio::time::sleep(layout::REVERT_AFTER) => {
+                    let _one = changing.lock().await;
+                    if done.is_cancelled() {
+                        return; // settled while this waited; what's pending now is another trial
+                    }
                     let p = pending.lock().unwrap_or_else(|e| e.into_inner()).take();
                     if let Some(p) = p {
                         match dc.apply(&p.prev, false).await {
@@ -295,6 +383,7 @@ impl DisplayModule {
     /// `keep`: make the trial layout permanent. `revert`: go back now.
     async fn settle(&self, ctx: &CallCtx, keep: bool) -> Result<Value, RpcError> {
         let dc = self.dc().await?;
+        let _one = self.changing.lock().await;
         let p = {
             let mut g = self.pending.lock().unwrap_or_else(|e| e.into_inner());
             match g.as_ref() {
@@ -331,6 +420,10 @@ impl DisplayModule {
 
     async fn start(&self, ctx: &CallCtx, p: &Value) -> Result<Value, RpcError> {
         let (bus, kind) = self.ready()?;
+        if self.trying() {
+            // it would remember the trial as the layout to go back to
+            return Err(RpcError::backend("Keep or undo the layout change first."));
+        }
         let blobs = ctx.blobs.clone().ok_or_else(|| RpcError::unsupported(CAPABILITY, "No stream transport."))?;
         if let Some(codecs) = p.get("codecs").and_then(Value::as_array)
             && !codecs.iter().filter_map(Value::as_str).any(|c| c.starts_with("avc1"))
@@ -341,6 +434,10 @@ impl DisplayModule {
         let width = (p["width"].as_u64().unwrap_or(1920) as u32) & !7;
         let height = (p["height"].as_u64().unwrap_or(1080) as u32) & !1;
         let max_fps = p.get("max_fps").and_then(Value::as_u64).unwrap_or(60) as u32;
+        let q = Quality {
+            max_fps,
+            max_kbps: p.get("max_kbps").and_then(Value::as_u64).map(|k| k.clamp(1_000, 50_000) as u32),
+        };
         let device = ctx.device.0.clone();
 
         // one per deck (a new start replaces it), MAX_DISPLAYS per PC
@@ -395,7 +492,7 @@ impl DisplayModule {
                 if let Some((dc, prev)) = keep.clone() {
                     tokio::spawn(when_live(live.clone(), e2.stop.clone(), place_virtual(dc, prev, side)));
                 }
-                run(conn, &vm2, kind, width, height, max_fps, &e2.stop, &live).await;
+                run(conn, &vm2, kind, width, height, q, &e2.stop, &live).await;
                 e2.stop.cancel();
                 vm2.stop().await;
                 if let Some((dc, prev)) = keep {
@@ -430,7 +527,10 @@ impl DisplayModule {
         });
 
         tracing::info!(display = %id, %width, %height, device = %device, "extra display created");
-        Ok(json!({ "id": id, "stream": token, "width": width, "height": height, "codec": "avc1" }))
+        // relative_pointer: this agent takes `move` (trackpad mode runs across all screens)
+        Ok(
+            json!({ "id": id, "stream": token, "width": width, "height": height, "codec": "avc1", "relative_pointer": true }),
+        )
     }
 }
 
@@ -443,12 +543,12 @@ async fn run(
     kind: encoder::Kind,
     width: u32,
     height: u32,
-    max_fps: u32,
+    q: Quality,
     stop: &CancellationToken,
     live: &CancellationToken,
 ) {
     let mut input = input::Input::new(width, height);
-    stream(conn, vm, &mut input, kind, width, height, max_fps, stop, live).await;
+    stream(conn, vm, &mut input, kind, width, height, q, stop, live).await;
     input.release_all(vm).await;
 }
 
@@ -482,6 +582,14 @@ fn desktop_problem(kind: &str, server: &str) -> Option<&'static str> {
 }
 
 const SETTLE_BEFORE_PLACING: Duration = Duration::from_secs(1);
+
+/// What the deck asked for: a frame-rate cap and an optional bitrate cap
+/// (a quality preset); the bitrate adapts below the cap.
+#[derive(Debug, Clone, Copy)]
+struct Quality {
+    max_fps: u32,
+    max_kbps: Option<u32>,
+}
 
 /// Runs `then` once the first frame has gone to the deck (`live`); never if
 /// the display ends first. Returns whether it ran.
@@ -590,12 +698,13 @@ async fn stream(
     kind: encoder::Kind,
     width: u32,
     height: u32,
-    max_fps: u32,
+    q: Quality,
     stop: &CancellationToken,
     live: &CancellationToken,
 ) {
     let bye = |reason: &str| json_msg(msg::BYE, &json!({ "reason": reason }));
-    let mut enc = match encoder::Encoder::spawn(kind, vm.node, width, height, max_fps) {
+    let mut abr = abr::Abr::new(q.max_kbps);
+    let mut enc = match encoder::Encoder::spawn(kind, vm.node, width, height, q.max_fps, abr.kbps()) {
         Ok(e) => e,
         Err(e) => {
             let _ = conn.out.send(bye(&format!("The PC couldn't start the video encoder: {e}"))).await;
@@ -625,7 +734,20 @@ async fn stream(
             m = conn.input.recv() => match m {
                 Some(text) => {
                     heard = Instant::now();
-                    input.handle(vm, &text).await
+                    if let Some(r) = input.handle(vm, &text).await
+                        && let Some(kbps) = abr.report(r, Instant::now())
+                    {
+                            // a new encoder at the new rate; its first frame is a key frame
+                            match encoder::Encoder::spawn(kind, vm.node, width, height, q.max_fps, kbps) {
+                                Ok(e) => {
+                                    tracing::info!(kbps, ?r, "extra display: new bitrate");
+                                    enc = e;
+                                    split = h264::AuSplitter::default();
+                                    need_key = true;
+                                }
+                                Err(e) => tracing::warn!(%e, "couldn't restart the encoder at a new bitrate"),
+                            }
+                    }
                 }
                 None => {
                     tracing::info!("extra display stream: the deck's input ended");
@@ -707,7 +829,21 @@ impl Module for DisplayModule {
             },
             _ => false,
         };
+        let ddc = if cfg!(unix) && host.facts.os == "linux" {
+            match brightness::detect().await {
+                Ok(m) if m.is_empty() => {
+                    Err("None of the monitors answer brightness requests over their cable (DDC/CI). \
+                    Some monitors have it switched off in their own menu."
+                        .to_string())
+                }
+                Ok(m) => Ok(m),
+                Err(e) => Err(format!("Brightness needs ddcutil: {e}")),
+            }
+        } else {
+            Err("Monitor brightness isn't built for this PC yet.".to_string())
+        };
         let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        s.ddc = Some(ddc.clone());
         s.bus = bus;
         s.problem = problem.clone();
         s.monitors_problem = mon_problem.clone();
@@ -725,8 +861,14 @@ impl Module for DisplayModule {
             }
             None => mon,
         };
+        let bri = Capability::available(BRIGHTNESS, 1, &["brightness", "set_brightness"]);
+        let bri = match ddc {
+            Ok(_) => bri,
+            Err(why) => bri.with_status(CapStatus::Unsupported, why),
+        };
         vec![
             mon,
+            bri,
             match (problem, enc) {
                 (Some(p), _) => cap.with_status(CapStatus::Unsupported, p),
                 (None, Some(Err(why))) => cap.with_status(CapStatus::Unsupported, why),
@@ -746,6 +888,19 @@ impl Module for DisplayModule {
         match method {
             "start" => self.start(ctx, &params).await,
             "monitors" => self.monitors().await,
+            "brightness" => self.brightness().await,
+            "set_brightness" => {
+                let conn = params["connector"].as_str().unwrap_or_default().to_string();
+                let pct = params["percent"]
+                    .as_u64()
+                    .filter(|v| *v <= 100)
+                    .ok_or_else(|| RpcError::invalid_params("/percent", "0 to 100."))?;
+                let bus = self.ddc_bus(&conn)?;
+                let (_, max) = brightness::get(bus).await.map_err(RpcError::backend)?;
+                let value = ((pct as u32 * max) + 50) / 100;
+                brightness::set(bus, value).await.map_err(RpcError::backend)?;
+                self.brightness().await
+            }
             "arrange" => self.arrange(ctx, &params).await,
             "profiles" => self.list_profiles().await,
             "save_profile" => self.save_profile(&params).await,
@@ -780,9 +935,20 @@ impl Module for DisplayModule {
         }
     }
 
-    async fn release(&self, _reason: ReleaseReason) {
+    async fn release(&self, reason: ReleaseReason) {
         for e in self.displays.lock().unwrap_or_else(|e| e.into_inner()).values() {
             e.stop.cancel();
+        }
+        // a layout nobody kept yet: its timer dies with the agent, so go back now
+        if matches!(reason, ReleaseReason::Shutdown) && self.trying() {
+            let _one = self.changing.lock().await;
+            let p = self.pending.lock().unwrap_or_else(|e| e.into_inner()).take();
+            if let (Some(p), Ok(dc)) = (p, self.dc().await) {
+                p.done.cancel();
+                if let Err(e) = dc.apply(&p.prev, false).await {
+                    tracing::warn!(%e, "couldn't revert the monitor layout");
+                }
+            }
         }
     }
 }

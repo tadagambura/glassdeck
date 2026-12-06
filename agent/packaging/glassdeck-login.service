@@ -1,0 +1,22 @@
+# Restarts the GlassDeck agent when you log in to the desktop.
+#
+# With linger on, the agent starts at boot, before anyone logs in. It learns
+# which desktop it's in from its environment, which can't change while it runs,
+# so Monitors and Extra Display would stay unavailable. A restart once the
+# desktop is up fixes that, and makes connected decks ask again what works.
+#
+# Install:  install -Dm644 packaging/glassdeck-login.service ~/.config/systemd/user/glassdeck-login.service
+#           systemctl --user daemon-reload && systemctl --user enable glassdeck-login
+[Unit]
+Description=Restart the GlassDeck agent inside the desktop session
+After=graphical-session.target
+PartOf=graphical-session.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# try-restart: an agent that was stopped on purpose stays stopped
+ExecStart=systemctl --user --no-block try-restart glassdeck.service
+
+[Install]
+WantedBy=graphical-session.target

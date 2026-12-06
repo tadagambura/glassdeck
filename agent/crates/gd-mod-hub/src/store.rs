@@ -59,6 +59,9 @@ impl Store {
              CREATE TABLE IF NOT EXISTS samples (
                host TEXT NOT NULL, metric TEXT NOT NULL, ts INTEGER NOT NULL, v REAL NOT NULL);
              CREATE INDEX IF NOT EXISTS samples_q ON samples (host, metric, ts);
+             CREATE TABLE IF NOT EXISTS reports (
+               host TEXT NOT NULL, kind TEXT NOT NULL, ts INTEGER NOT NULL,
+               PRIMARY KEY (host, kind, ts));
              CREATE TABLE IF NOT EXISTS rollups (
                host TEXT NOT NULL, metric TEXT NOT NULL, minute INTEGER NOT NULL,
                n INTEGER NOT NULL, sum REAL NOT NULL, min REAL NOT NULL, max REAL NOT NULL,
@@ -226,12 +229,24 @@ impl Store {
         )
     }
 
+    /// Marks one reported entry as taken. False if it was already taken, so a
+    /// batch sent again after a lost answer isn't counted twice.
+    pub fn first_report(&self, host: &str, kind: &str, ts: i64) -> Result<bool> {
+        let db = self.lock()?;
+        let n = db
+            .execute("INSERT OR IGNORE INTO reports (host, kind, ts) VALUES (?1, ?2, ?3)", params![host, kind, ts])
+            .map_err(e)?;
+        Ok(n == 1)
+    }
+
     /// Drops raw samples older than 48 h and rollups older than 30 days.
     /// Change events are kept: they're small, and the map's past depends on them.
     pub fn prune(&self, now: i64) -> Result<(usize, usize)> {
         let db = self.lock()?;
         let a = db.execute("DELETE FROM samples WHERE ts < ?1", params![now - RAW_KEEP_MS]).map_err(e)?;
         let b = db.execute("DELETE FROM rollups WHERE minute < ?1", params![now - ROLLUP_KEEP_MS]).map_err(e)?;
+        // a report older than the raw window can't come back as a duplicate that matters
+        db.execute("DELETE FROM reports WHERE ts < ?1", params![now - RAW_KEEP_MS]).map_err(e)?;
         Ok((a, b))
     }
 }

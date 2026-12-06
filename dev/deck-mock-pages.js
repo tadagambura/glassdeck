@@ -49,7 +49,32 @@
       { app: 'Spotify', binary: 'spotify', icon_name: 'spotify', kind: 'playback', streams: 1, volume_pct: 72, muted: false, active: false },
       { app: 'OBS Studio', binary: 'obs', icon_name: null, kind: 'record', streams: 1, volume_pct: 100, muted: false, active: true },
     ],
+    streams: [
+      { id: 101, app: 'Firefox', binary: 'firefox', icon_name: 'firefox', kind: 'playback', volume_pct: 100, muted: false, active: true, device: 61 },
+      { id: 102, app: 'Firefox', binary: 'firefox', icon_name: 'firefox', kind: 'playback', volume_pct: 80, muted: false, active: false, device: 61 },
+      { id: 103, app: 'Spotify', binary: 'spotify', icon_name: 'spotify', kind: 'playback', volume_pct: 72, muted: false, active: true, device: 52 },
+      { id: 104, app: 'OBS Studio', binary: 'obs', icon_name: null, kind: 'record', volume_pct: 100, muted: false, active: true, device: 70 },
+    ],
   };
+  const findStream = (id) => mixer.streams.find((x) => x.id === id);
+  M.on('audio.stream_set', ({ id, volume_pct, muted }) => {
+    const st = findStream(id);
+    if (!st) throw Object.assign(new Error('That stream has ended. Refresh the mixer.'), { kind: 'rpc', code: -32011 });
+    if (volume_pct != null) st.volume_pct = volume_pct;
+    if (muted != null) st.muted = muted;
+    return { ok: true };
+  });
+  M.on('audio.move_stream', ({ id, device }) => { findStream(id).device = device; return { ok: true }; });
+  // stand-in levels for the browser mock only: the real agent reads PipeWire
+  // peaks. Outputs with an active stream move; the rest stay silent.
+  M.topic('audio.levels', (emit) => {
+    const t = setInterval(() => emit({ levels: [...mixer.outputs, ...mixer.inputs].map((d) => {
+      const on = mixer.streams.some((st) => st.device === d.id && st.active && !st.muted) && !d.muted;
+      const db = on ? -24 + 14 * Math.abs(Math.sin(Date.now() / 260 + d.id)) : null;
+      return { id: d.id, peak: db == null ? null : 10 ** (db / 20), db };
+    }) }), 100);
+    return () => clearInterval(t);
+  });
   const findDev = (id) => [...mixer.outputs, ...mixer.inputs].find((d) => d.id === id);
   M.on('audio.mixer', () => mixer);
   M.on('audio.set_volume', ({ id, volume_pct }) => { findDev(id).volume_pct = volume_pct; return { ok: true }; });
@@ -197,16 +222,6 @@
       c('tcp', '172.19.0.1', 40100, '172.19.0.3', 5432, 'established', 5100, 'node'),
     ];
     return { connections: rows, total: rows.length, unowned: rows.filter((r) => r.pid === null).length };
-  });
-  // a hub that keeps dashboards in this browser tab, with compare-and-set like
-  // gd-mod-hub; ?hubrev=N starts it as if another deck had saved N times
-  const hubDoc = { rev: +(new URLSearchParams(location.search).get('hubrev') || 0), boards: [] };
-  if (hubDoc.rev) hubDoc.boards = [{ id: 'b1', name: 'From the other deck', widgets: [{ id: 'w1', type: 'cpu', x: 0, y: 0, w: 2, h: 1 }] }];
-  M.on('hub.boards_get', () => JSON.parse(JSON.stringify(Object.assign({ updated_at: null, updated_by: null }, hubDoc))));
-  M.on('hub.boards_put', ({ base_rev, boards }) => {
-    if (base_rev !== hubDoc.rev) return { saved: false, doc: JSON.parse(JSON.stringify(hubDoc)) };
-    hubDoc.rev += 1; hubDoc.boards = JSON.parse(JSON.stringify(boards));
-    return { saved: true, doc: JSON.parse(JSON.stringify(hubDoc)) };
   });
   // a day of minute history with a 2-hour gap (the hub's PC was off), so
   // the charts show that gaps stay gaps

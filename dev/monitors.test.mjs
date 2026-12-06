@@ -57,3 +57,43 @@ test('the request is normalised to 0,0 and names one mode per screen', () => {
   assert.equal(p.logical.filter((l) => l.primary).length, 1);
   assert.deepEqual({ ...p.logical[0].monitors[0] }, { connector: 'HDMI-1', mode: '1920x1080@60.000' });
 });
+
+test('a dragged window snaps like the first GlassDeck: top = full, sides = halves, corners = quarters', () => {
+  const { WinZones } = require('../ui/deck-monitors.js');
+  assert.equal(WinZones.at(0.5, 0.05, false), 'full');
+  assert.equal(WinZones.at(0.05, 0.5, false), 'left');
+  assert.equal(WinZones.at(0.95, 0.5, false), 'right');
+  assert.equal(WinZones.at(0.05, 0.1, false), 'tl');
+  assert.equal(WinZones.at(0.95, 0.9, false), 'br');
+  assert.equal(WinZones.at(0.5, 0.5, false), 'move');
+  // portrait: top and bottom halves, sides are just moves
+  assert.equal(WinZones.at(0.05, 0.3, true), 'top');
+  assert.equal(WinZones.at(0.5, 0.8, true), 'bottom');
+  assert.equal(WinZones.at(0.05, 0.5, true), 'move');
+});
+
+test('the move preview keeps the window its size, centred on the finger, on the screen', () => {
+  const { WinZones } = require('../ui/deck-monitors.js');
+  const screen = { w: 2000, h: 1000 };
+  const [x, y, w, h, label] = WinZones.box('move', 0.5, 0.5, { width: 1000, height: 500, maximized: false }, screen);
+  assert.deepEqual([x, y, w, h, label], [0.25, 0.25, 0.5, 0.5, 'Move here']);
+  // near the edge it stays on the screen
+  assert.deepEqual(WinZones.box('move', 0.99, 0.01, { width: 1000, height: 500 }, screen).slice(0, 2), [0.5, 0]);
+  // a maximized window comes out at 70%
+  assert.deepEqual(WinZones.box('move', 0.5, 0.5, { width: 2000, height: 1000, maximized: true }, screen).slice(2, 4), [0.7, 0.7]);
+  assert.equal(WinZones.box('tr', 0.9, 0.1, {}, screen)[4], 'Top-right quarter');
+});
+
+test('fit: the arrangement fills its room, wholly inside it, screens apart', () => {
+  const screens = monScreens(I7);
+  for (const [W, H] of [[850, 530], [752, 388], [990, 300]]) {
+    const { k, rects } = MonLayout.fit(screens, W, H, 8, 10);
+    const right = Math.max(...rects.map((r) => r.l + r.w)), bottom = Math.max(...rects.map((r) => r.t + r.h));
+    const left = Math.min(...rects.map((r) => r.l)), top = Math.min(...rects.map((r) => r.t));
+    assert.ok(left >= 7.99 && top >= 7.99 && right <= W - 7.99 && bottom <= H - 7.99, `inside ${W}x${H}`);
+    assert.ok(Math.abs(right - left - (W - 16)) < 0.01 || Math.abs(bottom - top - (H - 16)) < 0.01, `fills ${W}x${H}`);
+    const [a, b] = [...rects].sort((x, y) => x.l - y.l);
+    assert.ok(Math.abs(b.l - (a.l + a.w) - 10) < 0.01, 'a gap between them');
+    assert.ok(rects.every((r) => Math.abs(r.w - r.s.w * k) < 0.01));
+  }
+});

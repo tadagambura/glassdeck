@@ -200,8 +200,9 @@
               "items": {
                 "type": "number"
               },
-              "minItems": 3,
-              "maxItems": 3
+              "minItems": 0,
+              "maxItems": 3,
+              "description": "1, 5 and 15 minute load; empty where the OS has none (Windows)."
             }
           },
           "required": [
@@ -327,14 +328,16 @@
                   "integer",
                   "null"
                 ],
-                "minimum": 0
+                "minimum": 0,
+                "description": "The mounted file system's size; with no mount, the whole disk's."
               },
               "free_bytes": {
                 "type": [
                   "integer",
                   "null"
                 ],
-                "minimum": 0
+                "minimum": 0,
+                "description": "Null when the disk isn't mounted."
               },
               "read_bps": {
                 "type": [
@@ -467,12 +470,20 @@
               "rpm": {
                 "type": "integer",
                 "minimum": 0
+              },
+              "note": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "What the owner says is plugged into this header (config.json modules.system.fans)."
               }
             },
             "required": [
               "chip",
               "id",
               "label",
+              "note",
               "rpm"
             ],
             "additionalProperties": false

@@ -173,3 +173,70 @@ async fn off_by_default() {
     assert_eq!(e.code, error::UNSUPPORTED);
     assert!(!dir.path().join("hub/hub.db").exists(), "no database while off");
 }
+
+fn device(id: &str) -> CallCtx {
+    CallCtx { device: DeviceId(id.into()), ..CallCtx::for_test() }
+}
+
+#[tokio::test]
+async fn reports_are_keyed_by_the_caller_and_resending_is_harmless() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = schemas();
+    let m = HubModule::new(dir.path().join("hub"), true);
+    let snap: Value = serde_json::from_str(include_str!("../../../../dev/mock-net.json")).unwrap();
+    let batch = json!({ "batch": [
+        { "ts": T0, "kind": "snapshot", "data": snap },
+        { "ts": T0, "kind": "telemetry", "data": { "cpu": { "util_pct": 30.0 } } },
+        { "ts": T0 + 10_000, "kind": "telemetry", "data": { "cpu": { "util_pct": 50.0 }, "hostname": "lies" } },
+    ] });
+    s.check(&schema_id("ReportParams"), &batch).unwrap();
+    let r = m.call(&device("i7-fingerprint"), "report", batch.clone()).await.unwrap();
+    s.check(&schema_id("ReportResult"), &r).unwrap();
+    assert_eq!(r["accepted"], 3);
+    // the same batch again (its answer was lost): nothing is counted twice
+    assert_eq!(m.call(&device("i7-fingerprint"), "report", batch.clone()).await.unwrap()["accepted"], 0);
+    // another device sending the same timestamps is a different host
+    assert_eq!(m.call(&device("other"), "report", batch).await.unwrap()["accepted"], 3);
+
+    let ctx = CallCtx::for_test();
+    let h = m
+        .call(
+            &ctx,
+            "history",
+            json!({ "host": "i7-fingerprint", "metric": "cpu.util_pct", "from": T0 - MIN, "to": T0 + MIN }),
+        )
+        .await
+        .unwrap();
+    // T0 is long past, so this is the minute rollup of the two samples
+    let p = h["points"].as_array().unwrap();
+    assert_eq!((p.len(), p[0]["v"].as_f64()), (1, Some(40.0)));
+    // a resend carrying different numbers for the same times is still a duplicate
+    let changed = json!({ "batch": [{ "ts": T0, "kind": "telemetry", "data": { "cpu": { "util_pct": 99.0 } } }] });
+    assert_eq!(m.call(&device("i7-fingerprint"), "report", changed).await.unwrap()["accepted"], 0);
+    let h = m
+        .call(
+            &ctx,
+            "history",
+            json!({ "host": "i7-fingerprint", "metric": "cpu.util_pct", "from": T0 - MIN, "to": T0 + MIN }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(h["points"][0]["max"].as_f64(), Some(50.0));
+    let inv = m.call(&ctx, "inventory", json!({ "host": "i7-fingerprint" })).await.unwrap();
+    assert!(inv["items"].as_array().unwrap().iter().all(|i| i["host"] == "i7-fingerprint"));
+    assert!(
+        m.call(&ctx, "inventory", json!({ "host": "lies" })).await.unwrap()["items"].as_array().unwrap().is_empty(),
+        "a claimed name is ignored"
+    );
+}
+
+#[tokio::test]
+async fn report_limits_and_scope() {
+    let dir = tempfile::tempdir().unwrap();
+    let m = HubModule::new(dir.path().join("hub"), true);
+    let big: Vec<Value> = (0..121).map(|i| json!({ "ts": T0 + i, "kind": "telemetry", "data": {} })).collect();
+    let e = m.call(&device("a"), "report", json!({ "batch": big })).await.unwrap_err();
+    assert_eq!(e.code, error::INVALID_PARAMS);
+    let spec = m.methods().iter().find(|s| s.name == "report").unwrap();
+    assert_eq!((spec.scope, spec.risk), ("hub.report", Risk::Benign), "a deck's hub.sync can't write history");
+}

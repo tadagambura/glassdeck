@@ -10,9 +10,17 @@
 
 const NM_MAX_CTR = 8; // containers drawn per Docker network; the rest are one "+N" node
 
+/** What the network calls a neighbour (reverse DNS), or ''. The device may have
+    chosen it, so it's untrusted: only name characters, a length cap, and it
+    never makes a device Tada's. Callers still escape it. */
+function netDnsName(n) {
+  if (!n || n.name_src !== 'reverse-dns' || typeof n.name !== 'string') return '';
+  return [...n.name.replace(/[^\p{L}\p{N}._-]/gu, '')].slice(0, 64).join('');
+}
+
 /** Turns a net.snapshot into { nodes, links }. A node is { id, kind, label,
     sub, group, src, data }; a link is { a, b, how, src, confirmed, why }. */
-function netGraph(snap, hostName = 'This PC') {
+function netGraph(snap, hostName = 'This PC', view = 'building', paired = [], deckAddr = '', local = null, memory = {}) {
   const nodes = [], links = [];
   const add = (n) => { nodes.push(n); return n.id; };
   // kind: route (IP routing), lan (same layer-2 network, physical path unknown),
@@ -32,18 +40,39 @@ function netGraph(snap, hostName = 'This PC') {
     add({ id: `ip:${gw.gateway}`, kind: 'gateway', label: 'Router', sub: gw.gateway, group: 'lan', src: 'routing table (default route)', data: { route: gw, neighbour: gwMac || null } });
     link(me, `ip:${gw.gateway}`, gw.dev, 'routing table', true, '', 'route');
   }
+  // Tada's own machines on the LAN: the agent's probed known hosts and the
+  // deck's paired PCs. Only these make a neighbour Tada's, and their name wins;
+  // a reverse DNS name is only a label, marked as DNS.
+  const own = new Map();
+  for (const k of snap.known || []) if (k.ip) own.set(k.ip, { name: k.host, src: `known hosts (${k.source || 'agent config'})` });
+  for (const h of paired || []) if (h.addr && !own.has(h.addr)) own.set(h.addr.replace(/:\d+$/, ''), { name: h.name, src: 'paired PC on this deck' });
   const tsIps = new Set(((snap.tailscale && snap.tailscale.peers) || []).flatMap((p) => p.ips || []));
   for (const n of snap.neighbours || []) {
     if (!lanDevs.has(n.dev) || (gw && n.ip === gw.gateway) || !/^\d+\.\d+\.\d+\.\d+$/.test(n.ip)) continue;
-    add({ id: `ip:${n.ip}`, kind: 'device', label: n.ip, sub: n.mac || 'no MAC', group: 'lan', src: `neighbour table on ${n.dev} (${n.state || 'seen'})`, data: { neighbour: n } });
+    const o = own.get(n.ip), dns = o ? '' : netDnsName(n);
+    // Tada's own machines are keyed by name, so a new address updates the node, never duplicates it
+    const nid = o ? `host:${o.name.toLowerCase()}` : `ip:${n.ip}`;
+    if (nodes.some((x) => x.id === nid)) continue; // seen on Wi-Fi and Ethernet both
+    add({ id: nid, kind: 'device', label: o ? o.name : dns || n.ip, sub: o ? n.ip : dns ? `${n.ip} · DNS name` : n.mac || 'no MAC', group: 'lan', mine: !!o || tsIps.has(n.ip), src: `neighbour table on ${n.dev} (${n.state || 'seen'})${o ? `; named by ${o.src}` : dns ? '; name from reverse DNS, not verified' : ''}`, data: { neighbour: n, own: o || null, known: (snap.known || []).find((k) => k.ip === n.ip) || null } });
     // seen in this PC's neighbour table proves it shares the LAN, not that it
     // connects through this PC: it hangs off the router, as an inferred LAN link
     const hub = gw ? `ip:${gw.gateway}` : me;
-    link(hub, `ip:${n.ip}`, 'same LAN', 'neighbour table', false,
+    link(hub, nid, 'same LAN', 'neighbour table', false,
       `in this PC's neighbour table on ${n.dev}; how it physically connects (cable, Wi-Fi, booster) isn't discoverable`, 'lan');
   }
 
-  // the tailnet
+  // Tada's known hosts the neighbour table doesn't have right now: kept in
+  // place, greyed (offline or not answering), never dropped from the map
+  for (const k of snap.known || []) {
+    const kid = `host:${k.host.toLowerCase()}`;
+    if (nodes.some((x) => x.id === kid)) continue;
+    // the last state it was seen in, from this deck's memory (Device map only)
+    const last = memory[k.host.toLowerCase()];
+    const nb = last ? { ...last.neighbour, state: `offline · last seen ${last.at || ''}`.trim() } : { ip: k.ip, mac: null, dev: '', state: 'offline · not seen yet' };
+    add({ id: kid, kind: 'device', label: k.host, sub: nb.ip, group: 'lan', mine: true, off: true,
+      src: `known hosts (${k.source || 'agent config'}); not answering now`, data: { neighbour: nb, own: { name: k.host, src: 'known hosts' }, known: k } });
+    if (gw) link(`ip:${gw.gateway}`, kid, 'offline', 'known hosts', false, `${k.host} is in this PC's known hosts but isn't answering`, 'lan');
+  }
   const ts = snap.tailscale;
   if (ts && ts.self) {
     for (const p of ts.peers || []) {
@@ -82,9 +111,46 @@ function netGraph(snap, hostName = 'This PC') {
     if (tsIps.has(n.data.neighbour.ip)) {
       const p = ts.peers.find((x) => (x.ips || []).includes(n.data.neighbour.ip));
       link(n.id, `ts:${p.host}`, 'same machine?', 'address match', false, `${n.data.neighbour.ip} is also ${p.host}'s Tailscale address`, 'match');
+    } else if (n.data.own && ts) {
+      const p = (ts.peers || []).find((x) => x.host.toLowerCase() === n.data.own.name.toLowerCase());
+      if (p) link(n.id, `ts:${p.host}`, 'same machine', 'known hosts + neighbour table', true, '', 'match');
     }
   }
-  return { nodes, links };
+  if (view === 'mobile') {
+    // the deck reaches this PC over Tailscale: the deck, its tunnel, this PC and this PC's way out
+    const ip = String(deckAddr).replace(/^\[|\]?:\d+$/g, '');
+    const p = ts && (ts.peers || []).find((x) => (x.ips || []).includes(ip));
+    const out = [], ol = [];
+    out.push(nodes.find((n) => n.id === 'self'));
+    if (p) out.push(nodes.find((n) => n.id === `ts:${p.host}`)), ol.push(...links.filter((l) => l.b === `ts:${p.host}`));
+    const r = nodes.find((n) => n.kind === 'gateway');
+    if (r) out.push(r), ol.push(...links.filter((l) => l.b === r.id && l.a === 'self'));
+    // the deck's own side, from the deck itself: each network it's on and that network's router
+    const deckId = p ? `ts:${p.host}` : null;
+    for (const i of local || []) {
+      const id = `dgw:${i.gateway}`;
+      if (out.some((n) => n && n.id === id)) continue;
+      out.push({ id, kind: 'gateway', label: i.network || i.name || 'Router', sub: i.gateway, group: 'mobile', src: "this deck's own network settings", data: { route: { gateway: i.gateway, dev: i.name, src: i.ip }, neighbour: null } });
+      if (deckId) ol.push({ a: deckId, b: id, how: i.name || '', src: "this deck's routing", confirmed: true, why: '', kind: 'route' });
+    }
+    return { nodes: out.filter(Boolean), links: ol, view, away: isAway(deckAddr) };
+  }
+  if (view === 'mine') {
+    // this PC, Tada's own machines (LAN and tailnet), Docker, and the router as the way out
+    const keep = new Set(nodes.filter((n) => n.group !== 'lan' || n.kind === 'gateway' || n.mine).map((n) => n.id));
+    return { nodes: nodes.filter((n) => keep.has(n.id)), links: links.filter((l) => keep.has(l.a) && keep.has(l.b)), view };
+  }
+  // building: the router and the LAN, with this PC as one machine on it
+  // no memory here: only what's online now
+  const keep = new Set(nodes.filter((n) => (n.group === 'lan' && !n.off) || n.kind === 'self').map((n) => n.id));
+  return { nodes: nodes.filter((n) => keep.has(n.id)), links: links.filter((l) => keep.has(l.a) && keep.has(l.b)), view };
+}
+
+/** The deck is away when it reaches this PC over Tailscale (100.64.0.0/10)
+    rather than on the LAN: it has internet but no direct path to Tada's devices. */
+function isAway(addr) {
+  const m = /^\[?(?:::ffff:)?(\d+)\.(\d+)\./.exec(String(addr || ''));
+  return !!m && +m[1] === 100 && +m[2] >= 64 && +m[2] < 128;
 }
 
 /** Places nodes: this PC in the middle, the LAN to the left, the tailnet to
@@ -98,6 +164,18 @@ function netLayout(g, W = 1000, H = 640) {
     pos[n.id] = { x: ox + r * Math.cos(a), y: oy + r * Math.sin(a) };
   });
   const by = (grp) => g.nodes.filter((n) => n.group === grp && !n.parent);
+  if (g.view === 'building') {
+    // the router is the centre; this PC and every LAN device ring it, two staggered rings when many
+    const r0 = g.nodes.find((n) => n.kind === 'gateway');
+    const ring = g.nodes.filter((n) => n !== r0);
+    if (r0) pos[r0.id] = { x: cx, y: cy }; else ring.splice(ring.findIndex((n) => n.kind === 'self'), 1);
+    const n = ring.length, rr = Math.min(W * 0.3, H * 0.34);
+    ring.forEach((x, i) => {
+      const a = -Math.PI / 2 + (2 * Math.PI * i) / Math.max(n, 1), k = n > 10 && i % 2 ? 0.62 : 1;
+      pos[x.id] = { x: cx + rr * k * Math.cos(a) * (W / H > 1.3 ? 1.35 : 1), y: cy + rr * k * Math.sin(a) };
+    });
+    return pos;
+  }
   const gw = by('lan').filter((n) => n.kind === 'gateway');
   const devs = by('lan').filter((n) => n.kind !== 'gateway');
   // the router to the left, LAN devices fanned above it, the tailnet to the right
@@ -125,15 +203,25 @@ function netLayout(g, W = 1000, H = 640) {
     const spread = Math.min(1.1, 0.16 * Math.max(kids.length - 1, 1));
     arc(kids, a - spread, a + spread, Math.min(120, R * 0.16), p.x, p.y);
   }
+  // the deck's own networks (Mobile map) fan out beyond the deck, on the far right
+  arc(g.nodes.filter((n) => n.group === 'mobile'), -Math.PI * 0.25, Math.PI * 0.25, Math.min(W * 0.45, R * 0.7));
   return pos;
 }
 
-if (typeof module !== 'undefined') module.exports = { netGraph, netLayout, NM_MAX_CTR };
+if (typeof module !== 'undefined') module.exports = { netGraph, netLayout, isAway, netDnsName, NM_MAX_CTR };
 
 /* ---- the page ------------------------------------------------------------ */
 
 if (typeof deckPage === 'function') {
-  deckPage({ id: 'network', label: 'Network Map', parent: 'cyber', icon: SVG.monitor, cap: 'net.snapshot', showUnsupported: true, order: 20, render: deckRenderNetMap });
+  deckPage({ id: 'mynet', label: 'Device Network Map', parent: 'cyber', icon: SVG.monitor, cap: 'net.snapshot', showUnsupported: true, order: 0, render: (sec) => deckRenderNetMap(sec, 'mine') });
+  deckPage({ id: 'network', label: 'Home Network Map', parent: 'cyber', icon: SVG.monitor, cap: 'net.snapshot', showUnsupported: true, order: 10, render: (sec) => deckRenderNetMap(sec, 'building') });
+  deckPage({ id: 'mobile', label: 'Mobile Network Map', parent: 'cyber', icon: SVG.monitor, cap: 'net.snapshot', showUnsupported: true, order: 15, render: (sec) => {
+    if (!isAway(DECK.host && DECK.host.addr)) {
+      sec.innerHTML = deckNote('At home', 'This deck is on the Home Network, so the Mobile Network Map is off. It switches on by itself when the deck reaches your PC over Tailscale from somewhere else.');
+      return null;
+    }
+    return deckRenderNetMap(sec, 'mobile');
+  } });
 }
 
 const NM_KIND = {
@@ -141,13 +229,13 @@ const NM_KIND = {
   dnet: ['Docker network', 'nm-dnet'], ctr: ['Container', 'nm-ctr'], more: ['More containers', 'nm-ctr'],
 };
 
-function deckRenderNetMap(sec) {
+function deckRenderNetMap(sec, mode = 'building') {
   const cap = deckCap('net.snapshot');
   if (!cap || cap.status === 'unsupported') {
     sec.innerHTML = deckNote("This PC doesn't share its network view", (cap && cap.note) || 'Its agent has no net module yet. Update GlassDeck on the PC.');
     return null;
   }
-  let snap = null, g = null, pos = null, picked = store.get('deckNetPick', 'self'), prev = new Map();
+  let snap = null, local = null, g = null, pos = null, picked = store.get(`deckNetPick-${mode}`, mode === 'building' ? '' : 'self'), prev = new Map();
   let view = { x: 0, y: 0, k: 1 };
   sec.innerHTML = `
     <div class="nm-wrap">
@@ -175,7 +263,13 @@ function deckRenderNetMap(sec) {
   }
   function draw() {
     size();
-    g = netGraph(snap, host);
+    const mem = mode === 'mine' ? store.get('deckNetLast', {}) : {};
+    g = netGraph(snap, host, mode, DECK.hosts || [], DECK.host && DECK.host.addr, local, mem);
+    if (mode === 'mine') {
+      // remember each own machine's latest online state, replacing the old one
+      for (const n of g.nodes) if (n.kind === 'device' && n.mine && !n.off && n.data.own) mem[n.data.own.name.toLowerCase()] = { neighbour: n.data.neighbour, at: new Date().toLocaleString() };
+      store.set('deckNetLast', mem);
+    }
     pos = netLayout(g, W, H);
     const P = (id) => pos[id] || { x: 500, y: 300 };
     const sig = (n) => JSON.stringify(n.data);
@@ -190,7 +284,7 @@ function deckRenderNetMap(sec) {
       const p = P(n.id), r = n.kind === 'self' ? 30 : n.kind === 'ctr' || n.kind === 'more' ? 9 : 16;
       const changed = prev.has(n.id) && prev.get(n.id) !== sig(n);
       const off = n.kind === 'peer' && !n.data.peer.online;
-      const down = n.kind === 'ctr' && n.data.container.state !== 'running';
+      const down = (n.kind === 'ctr' && n.data.container.state !== 'running') || !!n.off;
       return `<g class="nm-node ${NM_KIND[n.kind][1]}${n.id === picked ? ' on' : ''}${changed ? ' pulse' : ''}${off || down ? ' off' : ''}" data-id="${esc(n.id)}" transform="translate(${p.x} ${p.y})" tabindex="0" role="button" aria-label="${esc(`${NM_KIND[n.kind][0]} ${n.label}`)}">
         <circle class="nm-hit" r="${Math.max(r, 22)}"/><circle class="nm-dot" r="${r}"/>
         <text class="nm-name" y="${r + 17}">${esc(n.label.length > 22 ? `${n.label.slice(0, 21)}…` : n.label)}</text>
@@ -205,7 +299,7 @@ function deckRenderNetMap(sec) {
   }
 
   function side() {
-    const n = g.nodes.find((x) => x.id === picked) || g.nodes[0];
+    const n = g.nodes.find((x) => x.id === picked) || g.nodes.find((x) => x.kind === (mode === 'building' ? 'gateway' : 'self')) || g.nodes[0];
     if (!n) { panel.innerHTML = ''; return; }
     const kv = (k, v) => (v == null || v === '' ? '' : `<div class="deck-kv"><span>${esc(k)}</span><b>${esc(v)}</b></div>`);
     const ls = g.links.filter((l) => l.a === n.id || l.b === n.id);
@@ -215,7 +309,10 @@ function deckRenderNetMap(sec) {
       <div class="nm-if"><b>${esc(i.name)}</b> <span class="hint">${esc(i.kind)} · ${i.up ? 'up' : 'down'}</span>
         ${i.addrs.filter((a) => !a.addr.startsWith('fe80')).map((a) => `<code>${esc(a.addr)}/${a.prefix}</code>`).join('')}</div>`).join('');
     if (n.kind === 'gateway') body = kv('Address', d.route.gateway) + kv('Through', d.route.dev) + kv('MAC', d.neighbour && d.neighbour.mac) + kv('This PC as', d.route.src);
-    if (n.kind === 'device') body = kv('Address', d.neighbour.ip) + kv('MAC', d.neighbour.mac) + kv('Seen on', d.neighbour.dev) + kv('State', d.neighbour.state) + kv('Name', 'unknown (no name source yet)');
+    if (n.kind === 'device' && d.known && (d.known.can_wake || d.known.can_shutdown)) body += `<div class="hs-acts nm-acts">
+      ${d.known.can_wake ? `<button type="button" class="btn" data-act="wake" data-host="${esc(d.known.host)}">Power on</button>` : ''}
+      ${d.known.can_shutdown ? `<button type="button" class="btn ghost" data-act="shutdown" data-host="${esc(d.known.host)}">Shut down</button>` : ''}</div>`;
+    if (n.kind === 'device') body += kv('Address', d.neighbour.ip) + kv('MAC', d.neighbour.mac) + kv('Seen on', d.neighbour.dev) + kv('State', d.neighbour.state) + (d.own ? kv('Name', d.own.name) : kv(netDnsName(d.neighbour) ? 'DNS name' : 'Name', netDnsName(d.neighbour) || 'unknown'));
     if (n.kind === 'peer') body = kv('Tailscale name', d.peer.dns) + kv('Addresses', (d.peer.ips || []).join(', ')) + kv('System', d.peer.os) + kv('Online', d.peer.online ? 'yes' : 'no')
       + kv('Path', d.peer.path === 'relay' ? `relayed through ${d.peer.relay || 'DERP'}` : d.peer.path) + kv('Last seen', d.peer.last_seen && new Date(d.peer.last_seen).toLocaleString());
     if (n.kind === 'dnet') body = kv('Driver', d.network.driver) + kv('Subnets', d.network.subnets.join(', ')) + kv('Gateway', d.network.gateway)
@@ -233,6 +330,22 @@ function deckRenderNetMap(sec) {
           <span>${esc(other ? other.label : '?')}${l.how ? ` · ${esc(l.how)}` : ''}</span><em class="hint">${esc(l.confirmed ? l.src : l.why)}</em></div>`;
       }).join('')}</div>` : ''}`;
   }
+
+  panel.addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-act]');
+    if (!b) return;
+    const what = b.dataset.act, host = b.dataset.host;
+    // shutting down takes a second tap within four seconds
+    if (what === 'shutdown' && !b.dataset.armed) {
+      b.dataset.armed = '1'; b.textContent = `Tap again to shut down ${host}`;
+      setTimeout(() => { delete b.dataset.armed; b.textContent = 'Shut down'; }, 4000);
+      return;
+    }
+    b.disabled = true;
+    try { const r = await deckCall(`net.${what}`, { host }); toast(r.detail || 'Done'); }
+    catch (err) { toast(`${host}: ${deckErrText(err)}`, true); }
+    b.disabled = false;
+  });
 
   // tap to pick, drag to pan, pinch or wheel to zoom
   const pts = new Map();
@@ -270,7 +383,7 @@ function deckRenderNetMap(sec) {
   const up = (e) => {
     pts.delete(e.pointerId);
     if (!moved && !pts.size) {
-      if (downOn) { picked = downOn.dataset.id; store.set('deckNetPick', picked); draw(); }
+      if (downOn) { picked = downOn.dataset.id; store.set(`deckNetPick-${mode}`, picked); draw(); }
     }
     start = { view: { ...view }, pts: new Map(pts) };
   };
@@ -292,6 +405,7 @@ function deckRenderNetMap(sec) {
   async function load() {
     try {
       snap = await deckCall('net.snapshot');
+      if (mode === 'mobile' && GD.localNet) local = await GD.localNet().catch(() => null);
       if (alive) draw();
     } catch (e) {
       if (alive && !snap) sec.querySelector('.nm-stage').innerHTML = `<p class="deck-p">${esc(deckErrText(e))}</p>`;

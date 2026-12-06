@@ -298,11 +298,25 @@ jobs:
           node -e 'const c=require("crypto"),{gdHmac}=require("./ui/hmac.js"); for (let i=0;i<300;i++){ const k=c.randomBytes(1+i%100).toString("hex"), m="glassdeck:"+c.randomBytes(i%70).toString("hex"); if (gdHmac(k,m)!==c.createHmac("sha256",Buffer.from(k)).update(m).digest("hex")) throw new Error("hmac.js is wrong at "+i); } console.log("hmac ok")'
           node dev/make-icons.mjs && git diff --exit-code ui/icons.js
       - name: Transport adapter (ui/transport.js, legacy-http and tauri)
-        run: node --test dev/transport.test.mjs dev/display.test.mjs dev/widgets.test.mjs dev/palette.test.mjs dev/nav.test.mjs dev/monitors.test.mjs dev/trackpad.test.mjs dev/keyboard.test.mjs dev/services.test.mjs dev/netmap.test.mjs dev/netconns.test.mjs dev/hosts.test.mjs dev/history.test.mjs dev/boards-sync.test.mjs
+        run: node --test dev/transport.test.mjs dev/display.test.mjs dev/palette.test.mjs dev/nav.test.mjs dev/monitors.test.mjs dev/trackpad.test.mjs dev/keyboard.test.mjs dev/netmap.test.mjs dev/netconns.test.mjs dev/hosts.test.mjs dev/history.test.mjs dev/mobile.test.mjs dev/pin.test.mjs dev/refresh.test.mjs
       - name: Module schemas and examples (protocol/v1)
         run: |
           python3 -m pip install --quiet jsonschema
           python3 protocol/v1/check_modules.py
+
+  browser:
+    name: Deck UI in Chrome
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Playwright (pinned; drives the runner's own Chrome)
+        run: npm ci --prefix dev/e2e --ignore-scripts --no-audit --no-fund
+      - name: Browser tests (dev/*.e2e.mjs)
+        run: dev/e2e/run.sh
 
   agent:
     name: Agent (Rust)
@@ -394,6 +408,14 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Test
         run: cargo test --workspace --locked
+      # the agent for Windows hosts (the EliteBook): Sys Health, Processes, pairing
+      - name: Build the agent
+        run: cargo build --release --locked -p glassdeckd
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GlassDeck-agent-windows
+          path: agent/target/release/glassdeck.exe
+          if-no-files-found: error
 
   deck:
     name: Deck core (${{ matrix.os }})
@@ -460,6 +482,33 @@ jobs:
           $exe = @(Get-ChildItem target/release/bundle/nsis/*-setup.exe)
           if ($msi.Count -ne 1 -or $exe.Count -ne 1) { throw "Expected one MSI and one setup.exe" }
           $msi + $exe | ForEach-Object { Write-Host "$($_.Name): $([math]::Round($_.Length / 1MB, 1)) MB" }
+      - name: Launching it again shows the open window, not a second copy
+        shell: pwsh
+        run: |
+          Add-Type -Namespace W -Name U -MemberDefinition '[DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h); [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int n);'
+          $app = (Resolve-Path target/release/glassdeck-deck.exe).Path
+          function Running { @(Get-Process glassdeck-deck -ErrorAction SilentlyContinue) }
+          function WaitFor($what, [scriptblock]$ok) {
+            for ($i = 0; $i -lt 120; $i++) { if (& $ok) { return }; Start-Sleep -Milliseconds 500 }
+            throw "Timed out waiting for: $what (running: $((Running).Count))"
+          }
+          try {
+            # five quick taps, like during a slow login
+            1..5 | ForEach-Object { Start-Process $app }
+            WaitFor 'one copy with a window' { $r = Running; $r.Count -eq 1 -and $r[0].MainWindowHandle -ne 0 }
+            Start-Sleep 3
+            $first = Running
+            if ($first.Count -ne 1) { throw "$($first.Count) copies are running" }
+            $h = $first[0].MainWindowHandle
+            [W.U]::ShowWindow($h, 6) | Out-Null
+            WaitFor 'the window to minimise' { [W.U]::IsIconic($h) }
+            $again = Start-Process $app -PassThru
+            if (-not $again.WaitForExit(30000)) { throw 'The second launch is still running' }
+            WaitFor 'the open window to come back' { -not [W.U]::IsIconic($h) }
+            $now = Running
+            if ($now.Count -ne 1 -or $now[0].Id -ne $first[0].Id) { throw 'The first copy was replaced or joined' }
+            Write-Host 'One copy, and launching again restored its window'
+          } finally { Running | Stop-Process -Force }
       - uses: actions/upload-artifact@v4
         with:
           name: GlassDeck-deck-windows

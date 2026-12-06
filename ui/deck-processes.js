@@ -2,7 +2,7 @@
    a way to end one (process.end asks first; system processes can't be ended). */
 'use strict';
 
-deckPage({ id: 'processes', label: 'Processes', parent: 'home', icon: SVG.task, cap: 'process.list', order: 20, render: deckRenderProcesses });
+deckPage({ id: 'processes', label: 'Processes', parent: 'home', icon: SVG.task, cap: 'process.list', order: 10, render: deckRenderProcesses });
 
 function deckRenderProcesses(sec) {
   let sort = store.get('deckProcSort', 'cpu');
@@ -80,7 +80,7 @@ function deckProcSheet(p) {
     closeSheet();
     // process.end is "consequential": the PC doesn't ask, so the deck does
     const ask = { title: `End ${p.name}?`, text: "It gets 5 seconds to close by itself, then it's stopped. Anything unsaved in it is lost.", ok: 'End it' };
-    if (!(await confirmSheet(ask.title, ask.text, ask.ok, true))) return;
+    if (!(await pinConfirm(ask.title, ask.text, ask.ok))) return;
     try {
       const r = await deckCall('process.end', { pid: p.pid, start_ticks: p.start_ticks }, ask);
       if (r) toast(r.how === 'killed' ? `${p.name} didn't close, so it was stopped` : `${p.name} closed`);

@@ -290,3 +290,85 @@ async fn live_connections() {
     eprintln!("{} sockets, {} unowned", v["total"], v["unowned"]);
     assert!(v["total"].as_u64().unwrap() > 0);
 }
+
+#[test]
+fn known_hosts_take_only_private_ipv4() {
+    let cfg = json!({ "known_hosts": [
+        { "host": "archie-n95", "ip": "192.168.1.65" },
+        { "host": "public", "ip": "8.8.8.8" },
+        { "host": "junk", "ip": "192.168.1.65; rm -rf /" },
+        { "host": "", "ip": "10.0.0.2" },
+        { "ip": "10.0.0.3" }
+    ]});
+    let k = known_hosts(Some(&cfg));
+    assert_eq!(
+        k,
+        vec![Known { host: "archie-n95".into(), ip: "192.168.1.65".parse().unwrap(), mac: None, shutdown: None }]
+    );
+    assert!(known_hosts(None).is_empty());
+}
+
+#[tokio::test]
+async fn known_hosts_are_pinged_at_most_once_a_minute_and_reported() {
+    use std::sync::Mutex;
+    struct Pinged(Mutex<Vec<std::net::Ipv4Addr>>);
+    #[async_trait]
+    impl Source for Pinged {
+        async fn run(&self, argv: &'static [&'static str]) -> Result<String, String> {
+            Fixed { tailscale: true }.run(argv).await
+        }
+        async fn docker(&self, path: &'static str) -> Result<String, String> {
+            Fixed { tailscale: true }.docker(path).await
+        }
+        async fn ping(&self, ip: std::net::Ipv4Addr) -> Result<(), String> {
+            self.0.lock().unwrap().push(ip);
+            Ok(())
+        }
+    }
+    let src = Arc::new(Pinged(Mutex::new(vec![])));
+    let k = known_hosts(Some(&json!({ "known_hosts": [{ "host": "archie-n95", "ip": "192.168.1.65" }] })));
+    let m = NetModule::new(src.clone()).with_known(k);
+    let v = m.call(&CallCtx::for_test(), "snapshot", json!({})).await.unwrap();
+    store().check(&schema_id("SnapshotResult"), &v).unwrap();
+    assert_eq!(
+        v["known"],
+        json!([{ "host": "archie-n95", "ip": "192.168.1.65", "source": "agent config", "can_wake": false, "can_shutdown": false }])
+    );
+    m.call(&CallCtx::for_test(), "snapshot", json!({})).await.unwrap();
+    assert_eq!(src.0.lock().unwrap().len(), 1, "rate-limited");
+}
+
+#[test]
+fn lan_targets_are_the_default_routes_private_subnet() {
+    let ifs = vec![json!({ "name": "eno1", "addrs": [{ "addr": "192.168.1.219", "prefix": 24 }] })];
+    let rts = vec![json!({ "dst": "default", "dev": "eno1", "gateway": "192.168.1.254" })];
+    let t = lan_targets(&ifs, &rts);
+    assert_eq!(t.len(), 253);
+    assert!(!t.contains(&"192.168.1.219".parse().unwrap()) && t.contains(&"192.168.1.65".parse().unwrap()));
+    let wide = vec![json!({ "name": "eno1", "addrs": [{ "addr": "10.0.0.5", "prefix": 16 }] })];
+    assert!(lan_targets(&wide, &rts).is_empty(), "never sweeps more than a /24");
+    let public = vec![json!({ "name": "eno1", "addrs": [{ "addr": "81.2.3.4", "prefix": 24 }] })];
+    assert!(lan_targets(&public, &rts).is_empty());
+    assert!(!scan_lan(None) && scan_lan(Some(&json!({ "scan_lan": true }))));
+}
+
+#[test]
+fn known_hosts_read_mac_and_shutdown_key() {
+    let k = known_hosts(Some(&json!({ "known_hosts": [
+        { "host": "archie-ms-7d46", "ip": "192.168.1.219", "mac": "b0:f2:f6:00:00:01", "shutdown_user": "tada", "shutdown_key": "/home/tada/.ssh/archie_poweroff" },
+        { "host": "bad", "ip": "192.168.1.2", "mac": "zz", "shutdown_user": "x; rm", "shutdown_key": "/k" }
+    ]})));
+    assert_eq!(k[0].mac, Some([0xb0, 0xf2, 0xf6, 0, 0, 1]));
+    assert_eq!(k[0].shutdown, Some(("tada".into(), "/home/tada/.ssh/archie_poweroff".into())));
+    assert_eq!((k[1].mac, k[1].shutdown.clone()), (None, None));
+    assert_eq!(magic_packet([1, 2, 3, 4, 5, 6]).len(), 102);
+}
+
+#[tokio::test]
+async fn host_actions_only_for_known_hosts() {
+    let m = NetModule::new(Arc::new(Fixed { tailscale: true }))
+        .with_known(known_hosts(Some(&json!({ "known_hosts": [{ "host": "inspiron", "ip": "192.168.1.126" }] }))));
+    assert!(m.call(&CallCtx::for_test(), "shutdown", json!({ "host": "stranger" })).await.is_err());
+    let e = m.call(&CallCtx::for_test(), "wake", json!({ "host": "inspiron" })).await.unwrap_err();
+    assert!(format!("{e:?}").contains("No MAC"));
+}

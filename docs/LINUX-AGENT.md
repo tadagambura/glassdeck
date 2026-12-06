@@ -27,6 +27,14 @@ loginctl enable-linger "$USER"
 
 The agent then answers decks with no one logged in, but desktop features (media, audio, displays) still need a logged-in graphical session.
 
+It then starts before you log in, and can't see the desktop you log in to later. So also install the unit that restarts it at each login, or Monitors and Extra Display stay unavailable after a reboot:
+
+```sh
+install -Dm644 packaging/glassdeck-login.service ~/.config/systemd/user/glassdeck-login.service
+systemctl --user daemon-reload
+systemctl --user enable glassdeck-login
+```
+
 ## Use
 
 | Command | Does |
@@ -62,6 +70,7 @@ A new deck gets the five permissions marked *default*. Anything that ends proces
 | `audio` | default | The mixer (volumes, devices) and the soundboard |
 | `media` | default | Media player control (play, pause, skip) |
 | `apps.launch` | default | Listing and launching installed apps |
+| `apps.windows` | granted | Listing open windows (titles included) and moving them between screens. Needs the GlassDeck windows extension. Grant: `glassdeck devices grant <deck> apps.windows` |
 | `power.lock` | default | Locking the session |
 | `power.shutdown` | | Suspend, reboot and shut down, and cancelling a scheduled one |
 | `process.kill` | | Ending processes. Session, desktop and system processes are always refused |
@@ -98,6 +107,21 @@ A permission name is lowercase words joined by dots (`a-z`, `0-9`, `_`), at most
 
 A key you leave out keeps its default. Restart the agent after editing.
 
+**Naming fans** (`modules.system.fans`). Sys Health lists fans by the board driver's names, which can be wrong: on the i7's MSI PRO H610M-G, `nct6687` calls CPU_FAN "System Fan #3" and SYS_FAN1 "System Fan #5". To name a fan and say what's plugged into it, use its id from the telemetry (`hwmon:<chip>:fan<N>`):
+
+```json
+"modules": {
+  "system": {
+    "fans": {
+      "hwmon:nct6687:fan5": { "label": "CPU FAN", "note": "AIO: pump + 2 radiator fans" },
+      "hwmon:nct6687:fan7": { "label": "SYS FAN", "note": "Case fan at the back" }
+    }
+  }
+}
+```
+
+A named fan with a note is always listed, so a stopped AIO shows as **stopped**. The board's other headers are listed only while they spin. To find which header is which, load the CPU for a minute and watch which fan speeds up: on the i7 that was fan5.
+
 ## Logs
 
 ```sh
@@ -114,7 +138,7 @@ Environment=GLASSDECK_LOG=debug
 ## Network
 
 - **Firewall:** if a firewall is on, let your LAN reach TCP 8788. With ufw, replacing the subnet with your own: `sudo ufw allow from 192.168.1.0/24 to any port 8788 proto tcp`. With firewalld: `sudo firewall-cmd --permanent --add-port=8788/tcp && sudo firewall-cmd --reload`.
-- **Discovery:** the agent announces `_glassdeck._tcp` through Avahi with `id=<host id>` in the TXT record, so decks can list the PC. The deck still checks the pinned key, so a fake announcement gets nowhere. Without avahi-daemon running, the agent still works: it logs a warning and doesn't announce.
+- **Discovery:** the agent announces `_glassdeck._tcp` through Avahi with `id=<host id>` in the TXT record, so decks can list the PC. The deck still checks the pinned key, so a fake announcement gets nowhere. The agent announces again after Avahi renames the host or restarts, and takes another service name (`pc #2`) if its own is taken. It waits for changes to settle and spaces registrations out (5 s, doubling to 5 min), so a flapping link can't cause a stream of them, and it uses one entry group, so two announcements are never up at once. All of this runs in its own task: without avahi-daemon the agent works as usual, logs a warning, and announces once Avahi appears.
 
 ## Trying it without the deck app
 

@@ -43,6 +43,7 @@ The bitstream is **Annex-B only**: no avcC `description`. Every key frame repeat
 | `t` | Fields | Effect |
 |---|---|---|
 | `pointer` | `x, y` (0..1 of the display), `buttons` (bitmask) | Absolute pointer motion and buttons on the virtual monitor |
+| `move` | `dx, dy` (fractions of the display's size), `buttons` | Relative motion of the PC's real pointer (trackpad mode), so it runs on past the display's edge onto the other screens. Sent only when `display.start` returned `relative_pointer: true` |
 | `wheel` | `dx, dy` (pixels) | Scroll |
 | `touch` | `id, phase` (`down`, `move`, `up`, `cancel`), `x, y` | Touch, through RemoteDesktop's touch API, so GNOME gestures work |
 | `key` | `code` (evdev keycode), `down` | Key events for an on-screen keyboard |
@@ -108,10 +109,53 @@ Capability `display.monitors` (same module). On GNOME, Wayland or X11, it reads 
 | `display.arrange` | **`display.configure`**, consequential | A whole new layout of the real monitors, checked against what the PC has (modes, scales, one main screen, no Extra Display monitors), then `ApplyMonitorsConfig` method 1 (**temporary**) |
 | `display.keep` | `display.configure`, benign | Applies the same layout again with method 2 (persistent, so GNOME remembers it) |
 | `display.revert` | `display.configure`, benign | Puts the old layout back now |
+| `display.profiles` | `monitor.read`, read | The saved layouts: name, `current` (it's on now), `missing` (names of monitors it needs that aren't connected) |
+| `display.save_profile` | `display.configure`, benign | Saves the real screens as they are now under a name, replacing one of the same name. Up to 20 |
+| `display.apply_profile` | `display.configure`, consequential | Switches to a saved layout, as the same trial as `arrange` |
+| `display.delete_profile` | `display.configure`, benign | Deletes a saved layout |
 
-A trial reverts by itself after **15 s** unless `keep` arrives, whatever happens to the deck, just like GNOME's own "Keep changes?". Only one trial at a time; only the deck that started it can settle it. `display.configure` isn't a default scope. The owner grants it on the PC: `glassdeck devices grant "<deck>" display.configure`.
+A trial reverts by itself after **15 s** unless `keep` arrives, whatever happens to the deck, just like GNOME's own "Keep changes?". If the agent stops during a trial, it goes back first. Only one trial at a time; only the deck that started it can settle it. `display.configure` isn't a default scope. The owner grants it on the PC: `glassdeck devices grant "<deck>" display.configure`.
 
-The deck's **Displays › Monitors** tab draws the real arrangement to scale. Rotated screens are turned, and Extra Display screens are dashed and fixed. Drag a screen and it snaps against the nearest side of another without overlapping. Each monitor has resolution (with refresh rate), scale, rotation and main-screen controls. Apply asks first, then shows **Keep these settings?** with the countdown and Keep / Undo. Without the scope, the page shows the exact grant command and stays read-only.
+The deck's **Displays › Monitors** tab draws the real arrangement to scale. Each screen has its name in its top-right corner: tap it for the settings, drag it to move the screen. Windows dropped on **Minimise** or **Close** (bottom left) do just that. Rotated screens are turned, and Extra Display screens are dashed and fixed. A dragged screen snaps against the nearest side of another without overlapping. Each monitor has resolution (with refresh rate), scale, rotation and main-screen controls. Apply asks first, then shows **Keep these settings?** with the countdown and Keep / Undo. Without the scope, the page shows the exact grant command and stays read-only.
+
+No trial starts while a virtual monitor (Extra Display, remote desktop) is on, and Extra Display doesn't start during a trial. These layouts leave virtual monitors out, and GNOME refuses a layout that doesn't start at 0,0 ("Logical monitors positions are offset", checked in a headless GNOME). With an Extra Display on the left, going back would fail.
+
+**Saved layouts** are in `~/.local/share/glassdeck/display-profiles.json` on the PC, so every deck sees the same ones. Each monitor is remembered by make, model and serial number: on another port it's found again, and a different monitor on the old port isn't mistaken for it. If one isn't connected, the switch is refused and names it. A damaged file is reported, never written over. On the deck they're behind **Layouts**, beside the apps on the Monitors tab. The button only shows if the PC has these methods and the deck may change monitors.
 
 Read live from the i7 (2026-12-04): DP-1 Lenovo 24" main, at 1920×1080@60. It also offers 99.93 Hz. HDMI-1 RTK 27" turned 90° on its right. Changing the layout hasn't been tried on the real PC yet; that waits for Tada.
 
+
+## 9. Placement, big frames, input modes and quality (2026-12-04)
+
+- **Other screens stay exactly as they were.** GNOME has no saved layout that includes the virtual monitor, so it builds a default one when the monitor appears, which turned Tada's portrait RTK back to landscape. The agent saves the real screens' layout before starting. Once video flows (first frame plus 1 s), it puts them back exactly and places the extra screen next to the main one: `side` is left by default, or right, above or below. After stopping, it checks the layout and restores it if needed. All changes are temporary configs.
+- **Frames over 64 KiB.** The deck's client used to cap every WebSocket message at the RPC limit (64 KiB). A 1080p frame of real content is bigger: 128 KB was measured right after placement. The deck failed the read and closed the stream. Video streams now allow 8 MiB (#93). Verified on the EliteBook with a 60 fps video on the extra screen: 42 s live, 5 frames over 64 KiB received.
+- **Why a stream ended** is now logged on both the display loop and the socket (#87).
+- **Trackpad mode** (#98): a toggle on the overlay. One finger moves the pointer relative to where it is, a tap clicks, tap-then-hold drags, two fingers scroll, a two-finger tap right-clicks. Only the deck changes. Since 2026-12-05 the motion goes as `move` (Mutter `NotifyPointerMotionRelative`), not as an absolute spot on the virtual monitor: before, the pointer stopped at the display's edge and only slid up and down, as if there were a barrier. Checked on the i7: relative moves cross from HDMI-1 onto DP-1 and back. With an older agent the deck still sends `pointer`.
+- **On-screen keyboard** (#99): a QWERTY board, sticky Ctrl/Alt/Super/Shift (one tap = next key, two = locked), and shortcut buttons.
+- **Quality** (#101): the Sharpness preset scales this screen's size (full, 3/4, half). The Smoothness preset is adaptive (up to 20 Mbit/s), sharp at 60 fps, or weak Wi-Fi (30 fps, up to 5 Mbit/s). Within the cap, `abr::Abr` picks 3, 5, 8, 12 or 20 Mbit/s from the deck's 2 s stats (decoder backlog, new drops, arrival jitter). It steps down after about 4 s of trouble, up after about 10 s clean, and at most once every 10 s. A change restarts the encoder; the new key frame comes in about 0.2 s (measured on the i7).
+- **Not measured yet:** latency with the adaptive bitrate, and trackpad and keyboard on the real touchscreen. Both wait for a deploy and a deck install.
+
+## 10. Displays › Mobile Display: Archie's screen while travelling (2026-12-05)
+
+Not the same as Extra Display. Extra Display uses the deck as a second monitor
+for the PC. Mobile Display is for reaching a PC at home from anywhere:
+
+- The deck saves each PC by its Tailscale name (for example
+  `archie-ms-7d46.<tailnet>.ts.net:8788`), not its LAN IP, so it connects both at
+  home and away. Discovery never replaces a saved name, only a stale IP.
+- **Power on / Shut down** go to a paired PC that stays on at home (the N95):
+  `net.wake` / `net.shutdown` for the known hosts in its config. That PC must
+  grant the deck `power.shutdown` (`glassdeck devices grant "<deck>" power.shutdown`).
+  When no such PC answers, the deck falls back to its own Wake-on-LAN, which only
+  works on the same network.
+- The page asks every paired PC (`gd_refresh`), so the N95 is found even if the deck
+  hadn't talked to it yet.
+- **Connect** (**Power on and connect** when the PC is off) wakes it if needed, waits up
+  to two minutes for its agent to answer, then opens the system's RDP client (`mstsc /v:<host>` on the
+  Windows deck) at the PC's host name, through the `deck_remote_desktop` command.
+  On the i7 this is GNOME Remote Desktop in system mode (port 3389), which has two
+  sign-ins. The Windows prompt wants the remote desktop name and password
+  (`grdctl --system rdp set-credentials`), not a Linux or Microsoft account. The PC's
+  login screen then wants Tada's own login.
+- The deck asks for the remote desktop name once per PC and fills it in through mstsc's
+  `UsernameHint` registry value for that address. It never handles the password.

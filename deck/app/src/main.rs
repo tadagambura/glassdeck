@@ -5,6 +5,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod kiosk;
+mod localnet;
 
 use std::sync::Arc;
 
@@ -48,8 +49,25 @@ fn gd_device_name() -> String {
 }
 
 #[tauri::command]
+async fn gd_local_net() -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(localnet::read).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 fn gd_hosts(app: S<'_>) -> Result<Vec<HostView>, DeckError> {
     Ok(app.deck()?.hosts())
+}
+
+/// Checks every paired PC now: listens briefly for PCs that changed address on
+/// the LAN, then pings or connects to each one over the tailnet or the LAN.
+#[tauri::command]
+async fn gd_refresh(app: S<'_>) -> Result<Vec<HostView>, DeckError> {
+    let deck = app.deck()?;
+    // away from home, or with multicast blocked, this finds nothing: that's fine
+    if let Err(e) = deck.discover(std::time::Duration::from_millis(1500)).await {
+        eprintln!("refresh: couldn't look for PCs on the LAN: {e}");
+    }
+    Ok(deck.refresh().await)
 }
 
 #[tauri::command]
@@ -172,6 +190,8 @@ fn gd_forget(app: S<'_>, host: String) -> Result<(), DeckError> {
 
 fn main() {
     tauri::Builder::default()
+        // first, so a second launch exits before it opens a window or the key store
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| kiosk::bring_to_front(app)))
         .manage(kiosk::Awake::default())
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::Focused(focused) = event {
@@ -188,7 +208,9 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             gd_device_name,
+            gd_local_net,
             gd_hosts,
+            gd_refresh,
             gd_hello,
             gd_call,
             gd_subscribe,
@@ -205,6 +227,7 @@ fn main() {
             gd_stream_close,
             kiosk::deck_fullscreen,
             kiosk::deck_keep_awake,
+            kiosk::deck_remote_desktop,
         ])
         .run(tauri::generate_context!())
         .expect("GlassDeck couldn't start");

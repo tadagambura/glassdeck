@@ -20,23 +20,84 @@
 .pr-tools { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
 
 /* ---------------------------------------------------------------- health */
+/* One card per part of the PC (deck-health.js): a round usage gauge with the
+   temperature bar and facts beside it. Colours: green fine, amber warn, red bad. */
 .deck-health { grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
 .hl-card { min-width: 0; }
-.hl-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
-.hl-big { font-family: var(--display); font-size: 30px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1; }
-.hl-meter { display: flex; flex-direction: column; gap: 6px; margin-top: 12px; }
-.hl-meter-top { display: flex; justify-content: space-between; gap: 10px; font-size: 13.5px; }
-.hl-meter-top span { color: var(--ink-3); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.hl-meter-top b { font-variant-numeric: tabular-nums; }
+.hl-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; min-width: 0; }
+.hl-head .c-title { flex: none; }
+.hl-head .c-sub { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right; }
 .hl-bar { height: 6px; border-radius: 3px; background: rgba(255, 255, 255, .08); overflow: hidden; }
 .md-time .hl-bar { flex: 1; }
 .hl-bar i { display: block; height: 100%; border-radius: inherit; background: var(--green); transition: width .4s var(--ease); }
-.hl-meter.warn .hl-bar i { background: var(--amber); }
-.hl-meter.bad .hl-bar i { background: var(--red); }
-.hl-cores { display: grid; grid-template-columns: repeat(auto-fill, minmax(10px, 1fr)); gap: 3px; height: 34px; margin-top: 10px; }
+.hl-cores { display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); gap: 3px; height: 34px; margin-top: 4px; }
 .hl-cores i { border-radius: 2px; background: linear-gradient(to top, var(--green) var(--p), rgba(255, 255, 255, .06) var(--p)); }
-.hl-rows { display: flex; flex-direction: column; gap: 14px; margin-top: 10px; }
-.hl-row-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; font-size: 14px; }
+.hl-rows { display: flex; flex-direction: column; gap: 12px; margin-top: 12px; }
+.hl-row-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; font-size: 14px; min-width: 0; }
+
+.sh-main { display: flex; align-items: center; gap: 16px; margin-top: 12px; min-width: 0; }
+.sh-side { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+.sh-ring { --c: var(--green); flex: none; position: relative; width: 92px; height: 92px; border-radius: 50%; display: grid; place-items: center; }
+.sh-ring::before { content: ''; position: absolute; inset: 0; border-radius: 50%;
+  background: conic-gradient(var(--c) calc(var(--p) * 1%), rgba(255, 255, 255, .09) 0);
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 9px), #000 calc(100% - 8px));
+  mask: radial-gradient(farthest-side, transparent calc(100% - 9px), #000 calc(100% - 8px)); transition: background .4s var(--ease); }
+.sh-ring.warn { --c: var(--amber); }
+.sh-ring.bad { --c: var(--red); }
+.sh-ring b { font-family: var(--display); font-size: 24px; font-weight: 700; color: var(--ink); font-variant-numeric: tabular-nums; }
+.sh-ring small { font-size: 12px; color: var(--ink-3); margin-left: 1px; }
+.sh-ring.sm { width: 56px; height: 56px; }
+.sh-ring.sm::before { -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 6px), #000 calc(100% - 5px)); mask: radial-gradient(farthest-side, transparent calc(100% - 6px), #000 calc(100% - 5px)); }
+.sh-ring.sm b { font-size: 15px; }
+.sh-ring.sm small { font-size: 10px; }
+
+.sh-temp, .sh-meter { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.sh-temp-top { display: flex; justify-content: space-between; gap: 10px; font-size: 13.5px; }
+.sh-temp-top span { color: var(--ink-3); }
+.sh-temp-top b { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.sh-temp-bar { position: relative; height: 8px; border-radius: 4px; background: rgba(255, 255, 255, .08); }
+.sh-temp-bar i { display: block; height: 100%; border-radius: inherit; background: var(--blue); transition: width .4s var(--ease); }
+.sh-meter .sh-temp-bar i { background: var(--purple); }
+.sh-temp.warn .sh-temp-bar i, .sh-meter.warn .sh-temp-bar i { background: var(--amber); }
+.sh-temp.bad .sh-temp-bar i, .sh-meter.bad .sh-temp-bar i { background: var(--red); }
+.sh-temp.warn .sh-temp-top b { color: var(--amber); }
+.sh-temp.bad .sh-temp-top b { color: var(--red-ink); }
+/* where the bar turns amber (70 °C) and red (85 °C) */
+.sh-temp-bar s { position: absolute; top: -2px; bottom: -2px; width: 2px; margin-left: -1px; border-radius: 1px; background: rgba(255, 255, 255, .28); }
+.sh-temp.none .sh-temp-top b { color: var(--ink-3); font-weight: 600; }
+.sh-na { margin-top: 12px; }
+.sh-facts { gap: 0; }
+.sh-facts .deck-kv { min-height: 0; padding: 2px 0; font-size: 13.5px; }
+
+.sh-disk { display: flex; align-items: center; gap: 14px; min-width: 0; }
+.sh-disk-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.sh-disk-text .hint em { font-style: normal; }
+.deck-kv.sh-fan { align-items: center; }
+.sh-fan > span { flex: 1; display: flex; flex-direction: column; align-items: flex-start; min-width: 0; }
+.sh-fan > span b { color: var(--ink); text-align: left; letter-spacing: .02em; }
+.sh-fan em { font-style: normal; font-size: 12.5px; }
+
+/* Three or more columns (deck-health.js sets data-cols): Disks is two rows tall
+   and Sensors, two columns wide, sits under Fans and Network, ending level with
+   Disks. The list adds no height of its own there (contain: size); rows that
+   don't fit are hidden and the dropdown opens .sh-pop with all of them. */
+.deck-health { grid-auto-flow: row dense; }
+.deck-health:not([data-cols="1"]) .sh-sensors { grid-column: span 2; }
+.deck-health:not([data-cols="1"]):not([data-cols="2"]):has(.sh-sensors) .sh-disks { grid-row: span 2; }
+.deck-health:not([data-cols="1"]):not([data-cols="2"]) .sh-sens-list { flex: 1; min-height: 120px; contain: size; overflow: hidden; }
+.sh-sensors { display: flex; flex-direction: column; }
+.sh-sens-list { position: relative; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 28px; align-content: start; margin-top: 12px; }
+.deck-health[data-cols="1"] .sh-sens-list { grid-template-columns: minmax(0, 1fr); }
+.sh-sens-list .deck-kv span, .sh-pop .deck-kv span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sh-more { display: inline-flex; align-items: center; gap: 2px; min-height: 36px; min-width: 44px; padding: 0 8px 0 12px; border-radius: 18px;
+  border: 1px solid var(--line-2); background: var(--raise); color: var(--ink-2); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+.sh-more[hidden] { display: none; }
+.sh-more svg { width: 20px; height: 20px; fill: currentColor; }
+.sh-more[aria-expanded="true"] svg { transform: rotate(180deg); }
+.sh-pop { position: fixed; z-index: 40; width: min(340px, calc(100vw - 24px)); overflow-y: auto; padding: 14px 16px;
+  background: rgba(20, 22, 28, .98); border: 1px solid var(--line-2); box-shadow: 0 16px 40px rgba(0, 0, 0, .55); }
+.sh-pop .deck-kvs { margin-top: 10px; gap: 8px; }
+.sh-pop [data-pop-close] { padding: 0 12px; }
 
 /* ------------------------------------------------------------- processes */
 .pr-card { gap: 10px; }
@@ -136,32 +197,6 @@
   .md-art { max-width: 240px; }
 }
 
-/* Dashboards (deck-widgets.js): a 6-column grid of widgets */
-.deck-boards { display: flex; flex-direction: column; gap: 12px; }
-.wg-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
-.wg-tabs, .wg-acts { display: flex; flex-wrap: wrap; gap: 6px; }
-.wg-tab { min-height: 44px; padding: 0 16px; border-radius: 22px; border: 1px solid rgba(255, 255, 255, .14); background: rgba(255, 255, 255, .05);
-  color: inherit; font: inherit; font-weight: 600; cursor: pointer; user-select: none; }
-.wg-tab.on { background: rgba(255, 255, 255, .16); border-color: rgba(255, 255, 255, .35); }
-.wg-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); grid-auto-rows: 132px; gap: 10px; }
-.wg-empty { grid-column: 1 / -1; }
-.wg-cell { position: relative; overflow: hidden; min-width: 0; }
-.wg-body { display: flex; flex-direction: column; gap: 4px; height: 100%; min-height: 0; }
-.wg-big { font-size: 28px; font-weight: 600; line-height: 1.1; font-variant-numeric: tabular-nums; }
-.wg-clock { font-size: 40px; }
-.wg-spark { flex: 1; min-height: 0; }
-.wg-spark .dk-spark { width: 100%; height: 100%; }
-.wg-note { flex: 1; resize: none; width: 100%; min-height: 0; background: transparent; color: inherit; border: 0; font: inherit; }
-.wg-grid.editing .wg-cell { cursor: pointer; outline: 2px dashed rgba(255, 255, 255, .25); outline-offset: -2px; }
-.wg-grid.editing .wg-cell .wg-body { pointer-events: none; }
-.wg-cell.picked { outline: 2px solid var(--accent, #4c8dff) !important; }
-.wg-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.wg-tools .hint:not(:first-child) { margin-left: 10px; }
-.wg-tools .danger { margin-left: auto; }
-.wg-tip { margin: 0; min-height: 44px; display: flex; align-items: center; }
-.wg-tools .btn { min-width: 44px; min-height: 44px; padding: 0 8px; }
-.wg-pick { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 12px; }
-
 /* Command palette (deck-palette.js) */
 .pal-btn { width: 48px; height: 48px; display: grid; place-items: center; flex: none; }
 .pal-btn svg { width: 22px; height: 22px; fill: currentColor; }
@@ -176,9 +211,6 @@
 .pal-risk.control { background: rgba(255, 255, 255, .1); }
 .pal-risk.power { background: rgba(239, 68, 68, .2); color: #fca5a5; }
 .pal-foot, .pal-none { margin: 0; }
-.pal-hold { position: relative; overflow: hidden; user-select: none; -webkit-user-select: none; touch-action: none; }
-.pal-hold .pal-fill { position: absolute; inset: 0; background: rgba(255, 255, 255, .3); transform: scaleX(0); transform-origin: left; }
-.pal-hold span { position: relative; }
 
 /* Services (deck-services.js) */
 .sv-row { grid-template-columns: minmax(0, 1fr) 70px 150px 80px; }
@@ -272,3 +304,12 @@
 .hi-svg { width: 100%; height: 40px; background: rgba(255, 255, 255, .03); border-radius: 6px; }
 .hi-line { fill: none; stroke: #4ade80; stroke-width: 1.5; vector-effect: non-scaling-stroke; }
 .hi-v { text-align: right; }
+
+/* Sound › live levels and moving streams (deck-sound.js) */
+.mix .who .lvl { display: block; height: 4px; margin-top: 5px; border-radius: 2px; background: rgba(255, 255, 255, .08); overflow: hidden; }
+.mix .who .lvl > i { display: block; height: 100%; width: 0; background: #22c55e; transition: width 90ms linear; }
+.mix .who .lvl > i.hot { background: #f59e0b; }
+@media (prefers-reduced-motion: reduce) { .mix .who .lvl > i { transition: none; } }
+.mix .sub u { text-decoration: none; color: #5cb8f2; }
+.mv-list { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+.mv-list .mv { justify-content: flex-start; min-height: 48px; }

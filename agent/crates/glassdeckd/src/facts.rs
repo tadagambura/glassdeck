@@ -1,5 +1,7 @@
 //! What kind of machine and desktop the agent is running on.
 
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+
 use gd_core::{DesktopFacts, HostFacts};
 
 fn os_release() -> Option<String> {
@@ -94,6 +96,38 @@ pub fn wake_macs() -> Vec<String> {
     out.into_iter().map(|(_, m)| m).collect()
 }
 
+/// "ip:port" where decks on the LAN can reach this agent: the private IPv4
+/// addresses of the PC's network cards that `listen` covers. Docker bridges
+/// and VPNs are skipped (a tailnet address is no use when Tailscale is down).
+pub fn lan_addrs(listen: &[String]) -> Vec<String> {
+    let ips = if_addrs::get_if_addrs().unwrap_or_default();
+    let ips = ips.iter().filter(|i| real_card(&i.name)).filter_map(|i| match i.ip() {
+        IpAddr::V4(ip) => Some(ip),
+        IpAddr::V6(_) => None,
+    });
+    reachable(ips, listen)
+}
+
+/// Backed by hardware. Windows has no cheap test, so there every card counts.
+fn real_card(name: &str) -> bool {
+    cfg!(windows) || std::path::Path::new("/sys/class/net").join(name).join("device").exists()
+}
+
+fn reachable(ips: impl Iterator<Item = Ipv4Addr>, listen: &[String]) -> Vec<String> {
+    let listen: Vec<SocketAddr> = listen.iter().filter_map(|l| l.parse().ok()).collect();
+    let mut out: Vec<SocketAddr> = ips
+        .filter(Ipv4Addr::is_private)
+        .filter_map(|ip| {
+            let l = listen.iter().find(|l| l.ip() == IpAddr::V4(ip) || l.ip().is_unspecified())?;
+            Some(SocketAddr::new(IpAddr::V4(ip), l.port()))
+        })
+        .collect();
+    // 172.16/12 is often a virtual switch (Hyper-V, WSL), so last
+    out.sort_by_key(|a| (matches!(a.ip(), IpAddr::V4(v) if v.octets()[0] == 172), *a));
+    out.dedup();
+    out.iter().map(SocketAddr::to_string).collect()
+}
+
 fn valid_mac(m: &str) -> bool {
     m.len() == 17
         && m.split(':').count() == 6
@@ -112,6 +146,18 @@ mod tests {
         assert_eq!(desktop_kind("sway", true), "sway");
         assert_eq!(desktop_kind("XFCE", true), "other");
         assert_eq!(desktop_kind("", false), "none");
+    }
+
+    #[test]
+    fn lan_addresses_are_private_and_listened_on() {
+        let at = |listen: &[&str]| {
+            let ips = ["172.20.0.1", "100.88.10.30", "192.168.1.219", "127.0.0.1", "8.8.8.8"];
+            let listen: Vec<String> = listen.iter().map(|s| s.to_string()).collect();
+            reachable(ips.iter().filter_map(|i| i.parse().ok()), &listen)
+        };
+        assert_eq!(at(&["[::]:8788"]), ["192.168.1.219:8788", "172.20.0.1:8788"]);
+        assert_eq!(at(&["100.88.10.30:8788", "192.168.1.219:9000"]), ["192.168.1.219:9000"]);
+        assert!(at(&["127.0.0.1:8788"]).is_empty(), "only this PC can reach it");
     }
 
     #[test]

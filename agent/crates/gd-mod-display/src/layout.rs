@@ -46,6 +46,11 @@ fn is_virtual(connector: &str) -> bool {
     connector.starts_with("Meta-")
 }
 
+/// What GNOME Settings calls a monitor, such as `Lenovo Group Limited 24"`.
+pub(crate) fn monitor_name(((_, vendor, product, _), _, p): &Monitor) -> String {
+    text(p, "display-name").unwrap_or_else(|| format!("{vendor} {product}").trim().to_string())
+}
+
 /// The current mode id of a connector, if it is on.
 fn current_mode(state: &State, connector: &str) -> Option<String> {
     let (_, modes, _) = state.1.iter().find(|m| m.0.0 == connector)?;
@@ -57,7 +62,8 @@ pub fn describe(state: &State, can_change: bool) -> Json {
     let (_, monitors, logical, props) = state;
     let monitors: Vec<Json> = monitors
         .iter()
-        .map(|((conn, vendor, product, serial), modes, p)| {
+        .map(|m| {
+            let ((conn, vendor, product, serial), modes, p) = m;
             let modes: Vec<Json> = modes
                 .iter()
                 .map(|(id, w, h, hz, pref_scale, scales, mp)| {
@@ -73,7 +79,7 @@ pub fn describe(state: &State, can_change: bool) -> Json {
                 .collect();
             json!({
                 "connector": conn,
-                "name": text(p, "display-name").unwrap_or_else(|| format!("{vendor} {product}").trim().to_string()),
+                "name": monitor_name(m),
                 "vendor": vendor, "product": product, "serial": serial,
                 "builtin": flag(p, "is-builtin"),
                 "virtual": is_virtual(conn),
@@ -118,14 +124,32 @@ pub fn current_layout(state: &State) -> Vec<ApplyLogical> {
         .collect()
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize, serde::Serialize)]
+/// Moved so the top-left is 0,0: GNOME refuses any other layout ("Logical
+/// monitors positions are offset"). Leaving out an Extra Display on the left
+/// of the real screens makes one.
+pub fn from_origin(mut l: Vec<ApplyLogical>) -> Vec<ApplyLogical> {
+    let dx = l.iter().map(|s| s.0).min().unwrap_or(0);
+    let dy = l.iter().map(|s| s.1).min().unwrap_or(0);
+    for s in &mut l {
+        s.0 -= dx;
+        s.1 -= dy;
+    }
+    l
+}
+
+/// Whether a virtual monitor (Extra Display, remote desktop) is in use.
+pub fn has_virtual(st: &State) -> bool {
+    st.2.iter().any(|l| l.5.iter().any(|m| is_virtual(&m.0)))
+}
+
+#[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ReqMonitor {
     pub connector: String,
     pub mode: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize, serde::Serialize)]
+#[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ReqLogical {
     pub x: i32,
@@ -266,19 +290,16 @@ pub fn with_virtual(prev: &[ApplyLogical], st: &State, side: Side) -> Result<Vec
     }
     let mut out = prev.to_vec();
     out.push((x, y, vscale, 0, false, vec![(vconn, vmode)]));
-    let dx = out.iter().map(|l| l.0).min().unwrap_or(0);
-    let dy = out.iter().map(|l| l.1).min().unwrap_or(0);
-    for l in &mut out {
-        l.0 -= dx;
-        l.1 -= dy;
-    }
-    Ok(out)
+    Ok(from_origin(out))
 }
 
 /// Whether the real screens are laid out as in `want` (order doesn't matter).
 pub fn same_layout(st: &State, want: &[ApplyLogical]) -> bool {
-    let mut a = current_layout(st);
-    let mut b = want.to_vec();
+    same(current_layout(st), want.to_vec())
+}
+
+/// Whether two layouts are the same (order doesn't matter).
+pub fn same(mut a: Vec<ApplyLogical>, mut b: Vec<ApplyLogical>) -> bool {
     let key = |l: &ApplyLogical| l.5.first().map(|m| m.0.clone()).unwrap_or_default();
     a.sort_by_key(key);
     b.sort_by_key(key);

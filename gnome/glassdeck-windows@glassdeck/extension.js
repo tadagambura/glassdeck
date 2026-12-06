@@ -11,7 +11,31 @@
 //       no such monitor. Apps that restore their own position just after they
 //       open (Electron) are moved back once more after half a second.
 //
-// No input, no screen contents, no window list, nothing evaluated.
+//   ListWindows() -> json
+//       The owner's normal windows as a JSON array, bottom to top: id, title, app_id,
+//       connector, x, y, width, height (frame, global layout pixels),
+//       minimized, maximized, focused. Titles can be private; the agent only
+//       hands them to a deck granted apps.windows.
+//
+//   MoveWindow(id, connector, fx, fy) -> moved
+//       Moves window `id` to the monitor on `connector`, with its top-left at
+//       fraction fx, fy (0..1) of that monitor's work area; a negative fx or fy
+//       keeps GNOME's own spot on the new monitor. A maximized window stays
+//       maximized there. Returns false if the window or monitor is gone.
+//
+//   ArrangeWindow(id, connector, zone, fx, fy) -> done
+//       Puts window `id` on the monitor on `connector`, in `zone` of its work
+//       area: full (maximized), left, right, top, bottom (halves), tl, tr, bl,
+//       br (quarters), or move: its own size, its centre at fraction fx, fy.
+//       Unminimizes it and brings it to the front. False if it's gone or
+//       can be neither moved nor resized.
+//
+//   WindowAction(id, action) -> done
+//       focus (bring to the front), minimize, or close (asks the app to close,
+//       as its X button does, so unsaved work still asks on the PC). False
+//       if it's gone or doesn't allow that.
+//
+// No input, no screen contents, nothing evaluated.
 
 import GLib from 'gi://GLib';
 import Gio from 'gi://Gio';
@@ -30,6 +54,29 @@ const INTERFACE = `
       <arg type="u" direction="in" name="timeout_ms"/>
       <arg type="b" direction="out" name="armed"/>
     </method>
+    <method name="ListWindows">
+      <arg type="s" direction="out" name="json"/>
+    </method>
+    <method name="MoveWindow">
+      <arg type="u" direction="in" name="id"/>
+      <arg type="s" direction="in" name="connector"/>
+      <arg type="d" direction="in" name="fx"/>
+      <arg type="d" direction="in" name="fy"/>
+      <arg type="b" direction="out" name="moved"/>
+    </method>
+    <method name="ArrangeWindow">
+      <arg type="u" direction="in" name="id"/>
+      <arg type="s" direction="in" name="connector"/>
+      <arg type="s" direction="in" name="zone"/>
+      <arg type="d" direction="in" name="fx"/>
+      <arg type="d" direction="in" name="fy"/>
+      <arg type="b" direction="out" name="done"/>
+    </method>
+    <method name="WindowAction">
+      <arg type="u" direction="in" name="id"/>
+      <arg type="s" direction="in" name="action"/>
+      <arg type="b" direction="out" name="done"/>
+    </method>
   </interface>
 </node>`;
 
@@ -40,6 +87,50 @@ function monitorFor(connector) {
     const mm = global.backend.get_monitor_manager();
     const i = mm.get_monitor_for_connector(connector);
     return i >= 0 && i < global.display.get_n_monitors() ? i : -1;
+}
+
+// Mutter 18 has is_maximized(); older ones get_maximized() flags
+const isMax = w => (w.is_maximized ? w.is_maximized() : w.get_maximized() !== 0);
+
+// GNOME 49 dropped maximize()'s flags argument
+function maximize(w) {
+    if (w.maximize.length === 0)
+        w.maximize();
+    else
+        w.maximize(Meta.MaximizeFlags.BOTH);
+}
+
+// any maximize flag: also a window tiled to one side (Super+Left), which
+// is maximized vertically only and would otherwise keep its tile size
+const maxFlags = w => (w.get_maximize_flags ? w.get_maximize_flags() : w.get_maximized());
+
+function unmaximize(w) {
+    if (!maxFlags(w))
+        return;
+    if (w.unmaximize.length === 0)
+        w.unmaximize();
+    else
+        w.unmaximize(Meta.MaximizeFlags.BOTH);
+}
+
+// zone -> [x, y, width, height] as fractions of the work area
+const ZONES = {
+    left: [0, 0, 0.5, 1], right: [0.5, 0, 0.5, 1],
+    top: [0, 0, 1, 0.5], bottom: [0, 0.5, 1, 0.5],
+    tl: [0, 0, 0.5, 0.5], tr: [0.5, 0, 0.5, 0.5],
+    bl: [0, 0.5, 0.5, 0.5], br: [0.5, 0.5, 0.5, 0.5],
+};
+
+// monitor index -> connector of the first real monitor shown there
+function connectorOf(i) {
+    const mm = global.backend.get_monitor_manager();
+    for (const lm of mm.get_logical_monitors()) {
+        if (lm.get_number() !== i)
+            continue;
+        const mons = lm.get_monitors();
+        return mons.length ? mons[0].get_connector() : null;
+    }
+    return null;
 }
 
 class Placer {
@@ -57,6 +148,127 @@ class Placer {
         const ms = Math.min(Math.max(Number(timeoutMs) || 0, 1000), MAX_TIMEOUT_MS);
         this._rules.set(appId, {connector, until: GLib.get_monotonic_time() + ms * 1000});
         return true;
+    }
+
+    _windows() {
+        return global.display.list_all_windows().filter(w =>
+            w.get_window_type() === Meta.WindowType.NORMAL && !w.is_skip_taskbar());
+    }
+
+    ListWindows() {
+        const focus = global.display.get_focus_window();
+        const tracker = Shell.WindowTracker.get_default();
+        return JSON.stringify(global.display.sort_windows_by_stacking(this._windows()).map(w => {
+            const r = w.get_frame_rect();
+            const app = tracker.get_window_app(w);
+            const m = w.get_monitor();
+            return {
+                id: w.get_id(),
+                title: w.get_title() || '',
+                app_id: app ? app.get_id() : null,
+                app_name: app ? app.get_name() : null,
+                connector: m >= 0 ? connectorOf(m) : null,
+                x: r.x, y: r.y, width: r.width, height: r.height,
+                minimized: w.minimized,
+                maximized: isMax(w),
+                focused: w === focus,
+            };
+        }));
+    }
+
+    MoveWindow(id, connector, fx, fy) {
+        const w = this._windows().find(x => x.get_id() === id);
+        const i = monitorFor(connector);
+        if (!w || i < 0)
+            return false;
+        if (w.minimized)
+            w.unminimize();
+        if (w.get_monitor() !== i)
+            w.move_to_monitor(i);
+        if (fx >= 0 && fy >= 0 && !isMax(w)) {
+            const wa = w.get_work_area_for_monitor(i);
+            const r = w.get_frame_rect();
+            const x = wa.x + Math.round(Math.min(1, fx) * Math.max(0, wa.width - r.width));
+            const y = wa.y + Math.round(Math.min(1, fy) * Math.max(0, wa.height - r.height));
+            w.move_frame(true, x, y);
+        }
+        w.activate(global.get_current_time());
+        return true;
+    }
+
+    ArrangeWindow(id, connector, zone, fx, fy) {
+        const w = this._windows().find(x => x.get_id() === id);
+        const i = monitorFor(connector);
+        if (!w || i < 0 || !(zone === 'full' || zone === 'move' || zone in ZONES))
+            return false;
+        const now = global.get_current_time();
+        if (w.minimized)
+            w.unminimize();
+        w.unmake_fullscreen();
+        if (w.get_monitor() !== i)
+            w.move_to_monitor(i);
+        if (zone === 'full' && w.can_maximize()) {
+            maximize(w);
+            w.activate(now);
+            return true;
+        }
+        if (!w.allows_resize() && !w.allows_move())
+            return false;
+        const wasMax = isMax(w);
+        unmaximize(w);
+        const wa = w.get_work_area_for_monitor(i);
+        let x, y, width, height;
+        if (zone === 'move') {
+            const r = w.get_frame_rect();
+            // a maximized window comes out at 70% of the screen
+            width = Math.min(wa.width, wasMax ? Math.round(wa.width * 0.7) : r.width);
+            height = Math.min(wa.height, wasMax ? Math.round(wa.height * 0.7) : r.height);
+            const at = v => (Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0.5);
+            const cx = at(fx), cy = at(fy);
+            x = Math.round(wa.x + cx * wa.width - width / 2);
+            y = Math.round(wa.y + cy * wa.height - height / 2);
+            x = Math.max(wa.x, Math.min(x, wa.x + wa.width - width));
+            y = Math.max(wa.y, Math.min(y, wa.y + wa.height - height));
+        } else {
+            // full on a window that can't maximize: as big as the work area
+            const [zx, zy, zw, zh] = zone === 'full' ? [0, 0, 1, 1] : ZONES[zone];
+            x = wa.x + Math.round(zx * wa.width);
+            y = wa.y + Math.round(zy * wa.height);
+            width = Math.round(zw * wa.width);
+            height = Math.round(zh * wa.height);
+        }
+        if (w.allows_resize())
+            w.move_resize_frame(true, x, y, width, height);
+        else if (w.allows_move())
+            w.move_frame(true, x, y);
+        w.activate(now);
+        return true;
+    }
+
+    WindowAction(id, action) {
+        const w = this._windows().find(x => x.get_id() === id);
+        if (!w)
+            return false;
+        const now = global.get_current_time();
+        switch (action) {
+        case 'focus':
+            if (w.minimized)
+                w.unminimize();
+            w.activate(now);
+            return true;
+        case 'minimize':
+            if (!w.can_minimize())
+                return false;
+            w.minimize();
+            return true;
+        case 'close':
+            if (!w.can_close())
+                return false;
+            w.delete(now);
+            return true;
+        default:
+            return false;
+        }
     }
 
     _later(ms, fn) {

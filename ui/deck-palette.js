@@ -6,7 +6,7 @@
      read     nothing to confirm: going to a page or another PC
      control  Benign methods (play/pause, launch an app, lock): one tap to confirm
      power    Destructive methods and process.kill (sleep, restart, shut
-              down, end a process): hold the button to confirm
+              down, end a process): the 4-digit PIN (deck-pin.js)
 
    The PC lists each method's risk in session.hello (`methods`); PAL_METHODS
    holds the labels, and the risks used for older PCs that don't send them.
@@ -15,7 +15,6 @@
    run them in node. */
 'use strict';
 
-const PAL_HOLD_MS = 1200;
 
 /** Methods the palette can run without asking for anything else first.
     schema: the method's params type in protocol/v1/<module>.schema.json. */
@@ -51,8 +50,8 @@ function palRisk(method, hello, fallback) {
   return { destructive: 'power', consequential: 'power', benign: 'control', read: 'read' }[m.risk] || fallback || 'power';
 }
 
-/** How a risk level is confirmed: 'none', 'tap' or 'hold'. */
-const palConfirm = (risk) => (risk === 'power' ? 'hold' : risk === 'control' ? 'tap' : 'none');
+/** How a risk level is confirmed: 'none', 'tap' or 'pin' (deck-pin.js). */
+const palConfirm = (risk) => (risk === 'power' ? 'pin' : risk === 'control' ? 'tap' : 'none');
 
 const palNorm = (s) => String(s || '').toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '');
 
@@ -84,7 +83,7 @@ function palRank(items, query, limit = 50) {
     .map((x) => x.it);
 }
 
-if (typeof module !== 'undefined') module.exports = { PAL_METHODS, PAL_LISTED, PAL_HOLD_MS, palConfirm, palRisk, palMatch, palRank };
+if (typeof module !== 'undefined') module.exports = { PAL_METHODS, PAL_LISTED, palConfirm, palRisk, palMatch, palRank };
 
 /* ---- in the deck --------------------------------------------------------- */
 
@@ -153,7 +152,7 @@ async function palMore() {
 }
 
 /** Calls a method the person already confirmed in the palette. If the PC
-    still asks (a Destructive method), the hold already counted as yes. */
+    still asks (a Destructive method), the PIN already counted as yes. */
 async function palCall(method, params) {
   try {
     return await GD.call(DECK.host.id, method, params);
@@ -171,7 +170,7 @@ function deckPalette() {
       <div class="pal-list" role="listbox" aria-label="Results"></div>
       <p class="hint pal-foot">↑↓ to choose · Enter to run · Esc to close</p></div>`, { wide: true });
   const q = s.querySelector('#palQ'), list = s.querySelector('.pal-list');
-  const badge = { control: '<span class="pal-risk control">Tap to confirm</span>', power: '<span class="pal-risk power">Hold to confirm</span>' };
+  const badge = { control: '<span class="pal-risk control">Tap to confirm</span>', power: '<span class="pal-risk power">PIN to confirm</span>' };
 
   const draw = () => {
     shown = palRank(items, q.value);
@@ -187,8 +186,8 @@ function deckPalette() {
     if (!it) return;
     if (!it.method) { closeSheet(); it.run(); return; }
     const how = palConfirm(it.risk);
-    if (how === 'tap' && !(await palAsk(it, false))) return;
-    if (how === 'hold' && !(await palAsk(it, true))) return;
+    if (how === 'tap' && !(await palAsk(it))) return;
+    if (how === 'pin' && !(await pinConfirm(`${it.label}?`, it.group || '', 'Confirm'))) return;
     try {
       const r = await palCall(it.method, it.params);
       toast(it.method === 'process.end' && r && r.how === 'killed' ? `${it.label.replace(/^End /, '')} didn't close, so it was stopped` : `Done: ${it.label}`);
@@ -209,39 +208,17 @@ function deckPalette() {
   palMore().then((more) => { if (q.isConnected && more.length) { items = items.concat(more); draw(); } });
 }
 
-/** Asks before an action: one tap, or a hold of PAL_HOLD_MS. Resolves true for yes. */
-function palAsk(it, hold) {
+/** Asks before an action with one tap. Resolves true for yes. */
+function palAsk(it) {
   return new Promise((resolve) => {
     let done = false;
     const finish = (v) => { if (done) return; done = true; resolve(v); };
-    const text = hold ? 'Hold the button until it fills. Let go to stop.' : 'Tap to go ahead.';
-    const s = openSheet(`<h2>${esc(it.label)}?</h2><p class="sub">${esc(it.group || '')}</p><p class="deck-p">${esc(text)}</p>
-      <div class="row"><button class="btn ${hold ? 'danger pal-hold' : ''}" type="button" data-ok>${hold ? '<i class="pal-fill"></i><span>Hold to confirm</span>' : 'Go ahead'}</button>
+    const s = openSheet(`<h2>${esc(it.label)}?</h2><p class="sub">${esc(it.group || '')}</p><p class="deck-p">Tap to go ahead.</p>
+      <div class="row"><button class="btn" type="button" data-ok>Go ahead</button>
       <button class="btn ghost" type="button" data-no>Cancel</button></div>`, { onClose: () => finish(false) });
     const ok = s.querySelector('[data-ok]');
     s.querySelector('[data-no]').addEventListener('click', () => closeSheet());
-    const yes = () => { finish(true); closeSheet(); };
-    if (!hold) { ok.addEventListener('click', yes); setTimeout(() => ok.focus(), 50); return; }
-    let timer = null;
-    const fill = ok.querySelector('.pal-fill');
-    const start = (e) => {
-      if (timer || (e.type === 'keydown' && e.key !== 'Enter' && e.key !== ' ')) return;
-      if (e.type === 'keydown' && e.repeat) return;
-      e.preventDefault();
-      fill.style.transition = `transform ${PAL_HOLD_MS}ms linear`;
-      fill.style.transform = 'scaleX(1)';
-      timer = setTimeout(yes, PAL_HOLD_MS);
-    };
-    const stop = () => {
-      if (!timer) return;
-      clearTimeout(timer); timer = null;
-      fill.style.transition = 'transform 150ms ease-out';
-      fill.style.transform = 'scaleX(0)';
-    };
-    ok.addEventListener('pointerdown', start);
-    ['pointerup', 'pointerleave', 'pointercancel'].forEach((t) => ok.addEventListener(t, stop));
-    ok.addEventListener('keydown', start);
-    ok.addEventListener('keyup', stop);
-    ok.addEventListener('contextmenu', (e) => e.preventDefault());
+    ok.addEventListener('click', () => { finish(true); closeSheet(); });
+    setTimeout(() => ok.focus(), 50);
   });
 }

@@ -1,5 +1,5 @@
 {
-  "title": "apps: installed applications (scope apps.launch, Benign)",
+  "title": "apps: installed applications (scope apps.launch, Benign); open windows (scope apps.windows)",
   "$comment": "A gd-core SchemaStore bundle; see gen_modules.py.",
   "$defs": {
     "App": {
@@ -168,6 +168,299 @@
       ],
       "additionalProperties": false,
       "description": "A single-use bulk transfer token (PROTOCOL.md §2, Bulk)."
+    },
+    "Window": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:apps:Window",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "title": {
+          "type": "string"
+        },
+        "app_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "app_name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "connector": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "x": {
+          "type": "integer"
+        },
+        "y": {
+          "type": "integer"
+        },
+        "width": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "height": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "minimized": {
+          "type": "boolean"
+        },
+        "maximized": {
+          "type": "boolean"
+        },
+        "focused": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "app_id",
+        "app_name",
+        "connector",
+        "focused",
+        "height",
+        "id",
+        "maximized",
+        "minimized",
+        "title",
+        "width",
+        "x",
+        "y"
+      ],
+      "additionalProperties": false
+    },
+    "WindowsParams": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:apps:WindowsParams",
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false,
+      "description": "No parameters."
+    },
+    "WindowsResult": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:apps:WindowsResult",
+      "type": "object",
+      "properties": {
+        "windows": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "title": {
+                "type": "string"
+              },
+              "app_id": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "app_name": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "connector": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "x": {
+                "type": "integer"
+              },
+              "y": {
+                "type": "integer"
+              },
+              "width": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "height": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "minimized": {
+                "type": "boolean"
+              },
+              "maximized": {
+                "type": "boolean"
+              },
+              "focused": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "app_id",
+              "app_name",
+              "connector",
+              "focused",
+              "height",
+              "id",
+              "maximized",
+              "minimized",
+              "title",
+              "width",
+              "x",
+              "y"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "windows"
+      ],
+      "additionalProperties": false
+    },
+    "MoveWindowParams": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:apps:MoveWindowParams",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295,
+          "description": "A window id from windows."
+        },
+        "monitor": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,64}$",
+          "description": "Connector to move it to."
+        },
+        "fx": {
+          "type": "number",
+          "minimum": -1,
+          "maximum": 1,
+          "default": -1,
+          "description": "Left edge as a fraction of the free width; negative keeps GNOME's spot."
+        },
+        "fy": {
+          "type": "number",
+          "minimum": -1,
+          "maximum": 1,
+          "default": -1,
+          "description": "Top edge as a fraction of the free height; negative keeps GNOME's spot."
+        }
+      },
+      "required": [
+        "id",
+        "monitor"
+      ],
+      "additionalProperties": false
+    },
+    "ArrangeWindowParams": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:apps:ArrangeWindowParams",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295,
+          "description": "A window id from windows."
+        },
+        "monitor": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,64}$",
+          "description": "Connector to put it on."
+        },
+        "zone": {
+          "enum": [
+            "full",
+            "left",
+            "right",
+            "top",
+            "bottom",
+            "tl",
+            "tr",
+            "bl",
+            "br",
+            "move"
+          ],
+          "description": "full: maximized; left/right/top/bottom: that half; tl/tr/bl/br: that quarter; move: its own size, centred at fx, fy."
+        },
+        "fx": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "default": 0.5,
+          "description": "For move: the window's centre as a fraction of the work area's width."
+        },
+        "fy": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "default": 0.5,
+          "description": "For move: the window's centre as a fraction of the work area's height."
+        }
+      },
+      "required": [
+        "id",
+        "monitor",
+        "zone"
+      ],
+      "additionalProperties": false
+    },
+    "WindowActionParams": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:apps:WindowActionParams",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295,
+          "description": "A window id from windows."
+        },
+        "action": {
+          "enum": [
+            "focus",
+            "minimize"
+          ],
+          "description": "focus: bring it to the front (unminimizing it); minimize."
+        }
+      },
+      "required": [
+        "action",
+        "id"
+      ],
+      "additionalProperties": false
+    },
+    "CloseWindowParams": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:apps:CloseWindowParams",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295,
+          "description": "A window id from windows."
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
     },
     "Ok": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",

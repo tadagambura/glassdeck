@@ -103,7 +103,7 @@ system = module("system", "system: host facts and live telemetry (scope monitor.
             "per_core_pct": arr(PCT),
             "temp_c": nul(NUM),
             "freq_mhz": nul(NUM),
-            "load_avg": arr(NUM, minItems=3, maxItems=3),
+            "load_avg": arr(NUM, minItems=0, maxItems=3, description="1, 5 and 15 minute load; empty where the OS has none (Windows)."),
         }),
         "gpus": arr(obj({
             "name": NAME,
@@ -113,7 +113,8 @@ system = module("system", "system: host facts and live telemetry (scope monitor.
         "memory": obj({"used_bytes": U64, "total_bytes": U64, "swap_used_bytes": U64, "swap_total_bytes": U64}),
         "disks": arr(obj({
             "name": NAME, "mount": nul(STR),
-            "total_bytes": nul(U64), "free_bytes": nul(U64),
+            "total_bytes": nul({**U64, "description": "The mounted file system's size; with no mount, the whole disk's."}),
+            "free_bytes": nul({**U64, "description": "Null when the disk isn't mounted."}),
             "read_bps": nul(NUM), "write_bps": nul(NUM), "temp_c": nul(NUM),
         })),
         "net": arr(obj({
@@ -121,7 +122,10 @@ system = module("system", "system: host facts and live telemetry (scope monitor.
             "rx_bps": nul(NUM), "tx_bps": nul(NUM),
         })),
         "temps": arr(obj({"id": SENSOR_ID, "chip": NAME, "label": NAME, "value_c": NUM})),
-        "fans": arr(obj({"id": SENSOR_ID, "chip": NAME, "label": NAME, "rpm": U64})),
+        "fans": arr(obj({
+            "id": SENSOR_ID, "chip": NAME, "label": NAME, "rpm": U64,
+            "note": nul({**STR, "description": "What the owner says is plugged into this header (config.json modules.system.fans)."}),
+        })),
         "uptime_s": U64,
     }, desc="First event after subscribing has null rates (no earlier sample yet)."),
 })
@@ -234,13 +238,32 @@ media = module("media", "media: MPRIS players (scope media, Benign)", {
 
 # -------------------------------------------------------------------- apps
 APP = {"type": "string", "pattern": "^[A-Za-z0-9._-]{1,200}\\.desktop$", "description": "XDG desktop file id, as listed."}
-apps = module("apps", "apps: installed applications (scope apps.launch, Benign)", {
+WIN_ID = {"type": "integer", "minimum": 0, "maximum": 4294967295, "description": "A window id from windows."}
+apps = module("apps", "apps: installed applications (scope apps.launch, Benign); open windows (scope apps.windows)", {
     "App": obj({"id": APP, "name": NAME, "comment": nul(STR), "categories": arr(STR), "running": BOOL}),
     "ListParams": EMPTY,
     "ListResult": obj({"apps": arr(ref("App"))}),
     "LaunchParams": obj({"id": APP, "monitor": {"type": "string", "pattern": "^[A-Za-z0-9._-]{1,64}$", "description": "Open it on this screen (a connector from display.monitors, such as HDMI-1). Needs apps.place."}}, ["id"]),
     "IconTokenParams": obj({"id": APP, "size": {"type": "integer", "minimum": 16, "maximum": 512, "default": 128}}, required=["id"]),
     "IconTokenResult": TOKEN,
+    "Window": obj({"id": U64, "title": STR, "app_id": nul(STR), "app_name": nul(STR), "connector": nul(STR),
+                   "x": {"type": "integer"}, "y": {"type": "integer"}, "width": U64, "height": U64,
+                   "minimized": BOOL, "maximized": BOOL, "focused": BOOL}),
+    "WindowsParams": EMPTY,
+    "WindowsResult": obj({"windows": arr(ref("Window"))}),
+    "MoveWindowParams": obj({"id": {"type": "integer", "minimum": 0, "maximum": 4294967295, "description": "A window id from windows."},
+                             "monitor": {"type": "string", "pattern": "^[A-Za-z0-9._-]{1,64}$", "description": "Connector to move it to."},
+                             "fx": {"type": "number", "minimum": -1, "maximum": 1, "default": -1, "description": "Left edge as a fraction of the free width; negative keeps GNOME's spot."},
+                             "fy": {"type": "number", "minimum": -1, "maximum": 1, "default": -1, "description": "Top edge as a fraction of the free height; negative keeps GNOME's spot."}},
+                            ["id", "monitor"]),
+    "ArrangeWindowParams": obj({"id": WIN_ID, "monitor": {"type": "string", "pattern": "^[A-Za-z0-9._-]{1,64}$", "description": "Connector to put it on."},
+                                "zone": {"enum": ["full", "left", "right", "top", "bottom", "tl", "tr", "bl", "br", "move"],
+                                         "description": "full: maximized; left/right/top/bottom: that half; tl/tr/bl/br: that quarter; move: its own size, centred at fx, fy."},
+                                "fx": {"type": "number", "minimum": 0, "maximum": 1, "default": 0.5, "description": "For move: the window's centre as a fraction of the work area's width."},
+                                "fy": {"type": "number", "minimum": 0, "maximum": 1, "default": 0.5, "description": "For move: the window's centre as a fraction of the work area's height."}},
+                               ["id", "monitor", "zone"]),
+    "WindowActionParams": obj({"id": WIN_ID, "action": {"enum": ["focus", "minimize"], "description": "focus: bring it to the front (unminimizing it); minimize."}}, ["id", "action"]),
+    "CloseWindowParams": obj({"id": WIN_ID}, ["id"]),
     "Ok": OK,
 })
 
@@ -308,18 +331,43 @@ hub = module("hub", "hub: settings shared between decks, and the homelab invento
     "EventsParams": obj({"from": MS, "to": MS, "host": STR}, required=[]),
     "Event": obj({"ts": MS, "host": STR, "kind": STR, "key": STR, "data": {"type": ["object", "null"]}}, desc="data null: the item went away."),
     "EventsResult": obj({"events": arr(ref("Event"), maxItems=1000)}),
+    "ReportEntry": obj({"ts": MS, "kind": {"enum": ["snapshot", "telemetry"]}, "data": {"type": "object"}},
+                       desc="One reading an agent queued: a net.snapshot result or a system.telemetry event."),
+    "ReportParams": obj({"batch": arr(ref("ReportEntry"), maxItems=120)}),
+    "ReportResult": obj({"accepted": {**U64, "description": "Entries recorded now; ones already taken before are skipped, so resending is safe."}}),
 })
 
 # --------------------------------------------------------------------- net
 IP = {"type": "string", "minLength": 2, "maxLength": 64}
 net = module("net", "net: this host's interfaces, routes, LAN neighbours and Tailscale peers for the Cyber Networking map (scope monitor.read, Read). See docs/CYBER.md.", {
+    "WanParams": EMPTY,
+    "WanTopicParams": obj({"interval_ms": {"type": "integer", "minimum": 10000, "maximum": 600000}}, required=[]),
+    "WanProbe": obj({
+        "target": {"enum": ["gateway", "first_hop", "dns", "internet"]},
+        "host": nul({"type": "string"}),
+        "latency_ms": nul({"type": "number", "minimum": 0}),
+        "loss_pct": {"type": "number", "minimum": 0, "maximum": 100},
+        "ok": {"type": "boolean"},
+    }),
+    "WanResult": obj({
+        "taken_at": MS,
+        "probes": arr(ref("WanProbe"), maxItems=8),
+        "dns_ms": nul({"type": "number", "minimum": 0}),
+        "public_ip": nul({"type": "string"}),
+        "verdict": {"enum": ["ok", "local", "router", "isp", "external", "unknown"]},
+        "evidence": arr({"type": "string"}, maxItems=8),
+    }),
     "SnapshotParams": EMPTY,
+    "HostParams": obj({"host": NAME}),
+    "HostActionResult": obj({"host": NAME, "done": BOOL, "detail": STR}),
     "Interface": obj({
         "name": NAME, "kind": {"enum": ["ethernet", "wifi", "tailscale", "docker", "bridge", "veth", "loopback", "other"]},
         "up": BOOL, "mac": nul(STR), "addrs": arr(obj({"addr": IP, "prefix": {"type": "integer", "minimum": 0, "maximum": 128}})),
     }),
     "Route": obj({"dst": STR, "gateway": nul(IP), "dev": NAME, "src": nul(IP)}),
-    "Neighbour": obj({"ip": IP, "mac": nul(STR), "dev": NAME, "state": STR}, desc="From the kernel's neighbour table: confirmed on that link."),
+    "Neighbour": obj({"ip": IP, "mac": nul(STR), "dev": NAME, "state": STR,
+                      "name": nul({"type": "string", "maxLength": 64, "description": "What the network calls this address: a hint the device itself may have chosen, never an identity."}),
+                      "name_src": {"enum": ["reverse-dns", None]}}, required=["ip", "mac", "dev", "state"], desc="From the kernel's neighbour table: confirmed on that link."),
     "Peer": obj({
         "host": NAME, "dns": STR, "os": STR, "ips": arr(IP), "online": BOOL,
         "path": {"enum": ["direct", "relay", "idle"], "description": "direct: a direct connection now; relay: through DERP; idle: no traffic, so no path yet."},
@@ -339,7 +387,9 @@ net = module("net", "net: this host's interfaces, routes, LAN neighbours and Tai
         "docker": {"anyOf": [ref("Docker"), {"type": "null"}]},
         "notes": arr(STR, description="Plain reasons for anything missing, e.g. Tailscale isn't running."),
         "taken_at": TIME,
-    }),
+        "known": arr(obj({"host": NAME, "ip": IP, "source": STR, "can_wake": BOOL, "can_shutdown": BOOL}), maxItems=32,
+                     description="Tada's own hosts from modules.net.known_hosts, pinged so the neighbour table has them."),
+    }, required=["interfaces", "routes", "neighbours", "tailscale", "docker", "notes", "taken_at"]),
     "ConnectionsParams": obj({"listening": {"type": "boolean", "default": True}}, required=[]),
     "Connection": obj({
         "proto": {"enum": ["tcp", "udp"]}, "local": IP, "local_port": U64, "remote": nul(IP), "remote_port": nul(U64), "state": STR,

@@ -34,6 +34,7 @@
 
 const DECK = {
   hosts: [],
+  knownBy: {},  // per PC id, the PCs it can power on (deckScan, deck-refresh.js)
   host: null,   // { id, name, addr, online }
   hello: null,  // session.hello: { host: { id, facts }, device, capabilities }
   stop: null,   // stops the telemetry subscription
@@ -95,7 +96,8 @@ function deckTele(reading) {
 const CAP_STATUS = { available: ['ok', 'Available'], degraded: ['warn', 'Partly available'], needs_setup: ['warn', 'Needs setup'], unsupported: ['bad', 'Not on this PC'] };
 
 /** Calls a method on the current PC. A destructive one (code -32004) asks
-    first with `ask` = { title, text, ok }, then calls again with the token.
+    for the PIN first with `ask` = { title, text, ok } (deck-pin.js), then
+    calls again with the token.
     Resolves to null if the person says no. Always pass `ask` for a
     destructive method: the PC's own message is a generic one. */
 async function deckCall(method, params = {}, ask = null) {
@@ -105,7 +107,7 @@ async function deckCall(method, params = {}, ask = null) {
   } catch (e) {
     if (e.code !== GD.CODES.confirm_required || !e.data || !e.data.confirm_token) throw e;
     const a = ask || { title: 'Are you sure?', text: e.message, ok: 'Do it' };
-    if (!(await confirmSheet(a.title, a.text, a.ok, true))) return null;
+    if (!(await pinConfirm(a.title, a.text, a.ok))) return null;
     return GD.call(DECK.host.id, method, Object.assign({}, params, { $confirm: e.data.confirm_token }));
   }
 }
@@ -134,6 +136,7 @@ async function deckBoot() {
   $('#me').addEventListener('click', deckHostsSheet);
   $('#retryBtn').addEventListener('click', () => deckConnect());
   $('#wakeBtn').addEventListener('click', deckWake);
+  $('#refreshBtn').addEventListener('click', deckRefreshAll);
   attachPress($('#pcCta'), { scale: false, tap: deckCta });
   $('#ambient').addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); hideAmbient(); });
   document.addEventListener('pointerdown', poke, true);
@@ -151,6 +154,7 @@ async function deckBoot() {
     deckShow('broken', e.message);
     return;
   }
+  deckMarkNav();
   if (DECK.host) deckConnect();
   else { deckShow('none'); deckPairSheet(true); }
 }
@@ -195,6 +199,7 @@ function deckMoreSheet() {
 
 function deckMarkNav() {
   const main = deckMainOf(DECK.page);
+  $('#refreshBtn').hidden = main !== 'home' || !DECK.host;
   $('#tabs').querySelectorAll('[data-page]').forEach((b) => {
     const on = b.dataset.page === main;
     b.classList.toggle('on', on);
@@ -258,13 +263,12 @@ function deckStep(dir) {
   deckGo(DECK_MAIN[(i + dir + DECK_MAIN.length) % DECK_MAIN.length].id);
 }
 
-/** Swiping isn't page navigation while the deck is a monitor, a dashboard is
-    being edited, or the finger started on something that drags. */
+/** Swiping isn't page navigation while the deck is a monitor, a sheet is
+    open, or the finger started on something that drags. */
 function deckSwipeOff(target) {
   if (DECK.page === 'display' || (typeof deckDisplayOn !== 'undefined' && deckDisplayOn)) return true;
-  if (document.querySelector('.wg-grid.editing')) return true;
   if (document.querySelector('.sheet.open, #scrim.on')) return true;
-  return !!(target && target.closest && target.closest('input, textarea, select, [data-noswipe], .slider, .wg-grid, canvas'));
+  return !!(target && target.closest && target.closest('input, textarea, select, [data-noswipe], .slider, canvas'));
 }
 
 /** Horizontal swipe on the page area moves between the five main pages. */
@@ -303,8 +307,20 @@ function deckUse(host) {
   store.set('deckHost', host ? host.id : '');
 }
 
-/** Connects to the current PC: hello, then live telemetry if it has any. */
-async function deckConnect() {
+/** The first other paired PC that answers hello, or null. */
+async function deckFallbackHost(cur) {
+  let hosts = [];
+  try { hosts = await GD.hosts(); } catch (e) { return null; }
+  for (const h of hosts) {
+    if (h.id === cur.id) continue;
+    try { await GD.hello(h.id); return h; } catch (e) { /* off too */ }
+  }
+  return null;
+}
+
+/** Connects to the current PC: hello, then live telemetry if it has any.
+    If it doesn't answer, falls back once to another paired PC that does. */
+async function deckConnect(fallback = true) {
   const host = DECK.host;
   if (!host) return;
   deckShow('connecting');
@@ -315,7 +331,17 @@ async function deckConnect() {
     // the deck has just learned the PC's MACs, if it didn't know them
     if (hello.host && Array.isArray(hello.host.macs) && hello.host.macs.length) host.can_wake = true;
   } catch (e) {
-    if (DECK.host === host) deckShow('offline', e.message);
+    if (DECK.host !== host) return;
+    deckShow('offline', e.message);
+    // this PC is off: fall back to another paired PC that answers (the N95 is always on)
+    if (fallback) {
+      const other = await deckFallbackHost(host);
+      if (other && DECK.host === host) {
+        toast(`${host.name} isn't answering. Using ${other.name}.`);
+        deckUse(other);
+        return deckConnect(false);
+      }
+    }
     return;
   }
   deckShow('online');
@@ -404,10 +430,11 @@ function deckRenderEmpty(state, why) {
 function deckNotYet(title, text) {
   return (sec) => { sec.innerHTML = `<div class="card deck-card deck-wide"><b class="c-title">${esc(title)}</b><p class="deck-p">${esc(text)}</p><span class="hint">Not built yet.</span></div>`; return null; };
 }
-deckPage({ id: 'archie', label: "Archie's Network", parent: 'cyber', cap: null, order: 0, render: deckNotYet("Archie's Network", 'Your devices show here once the registry is running on the controller (docs/REGISTRY.md).') });
-deckPage({ id: 'network', label: 'Network Map', parent: 'cyber', cap: null, order: 20, render: deckNotYet('Network Map', 'The home network map shows here when this PC shares its network view.') });
+deckPage({ id: 'mynet', label: 'Device Network Map', parent: 'cyber', cap: null, order: 0, render: deckNotYet('Device Network Map', "Tada's computers, linked by LAN and Tailscale, show here.") });
+deckPage({ id: 'network', label: 'Home Network Map', parent: 'cyber', cap: null, order: 10, render: deckNotYet('Home Network Map', 'The router and everything on the home network show here.') });
+deckPage({ id: 'mobile', label: 'Mobile Network Map', parent: 'cyber', cap: null, order: 15, render: deckNotYet('Mobile Network Map', "This deck's own network shows here when it's away from home.") });
 
-deckPage({ id: 'overview', label: 'Overview', parent: 'home', cap: null, order: 0, render: deckRenderHome });
+deckPage({ id: 'overview', label: 'Overview', parent: 'home', cap: null, order: 30, render: deckRenderHome });
 
 function deckRenderHome(sec) {
   const hello = DECK.hello;
@@ -494,22 +521,28 @@ function deckSettingsSheet() {
 
 // ------------------------------------------------------------ PC list
 async function deckHostsSheet() {
-  try { DECK.hosts = await GD.hosts(); } catch (e) { toast(e.message, true); return; }
+  let hosts;
+  try { hosts = DECK.hosts = await GD.hosts(); } catch (e) { toast(e.message, true); return; }
   const s = openSheet(`<h2>Paired PCs</h2><p class="sub">This deck can control these PCs.</p>
-    <div class="deck-hosts">${DECK.hosts.map((h, i) => `<div class="deck-host${DECK.host && h.id === DECK.host.id ? ' cur' : ''}">
-      <span class="status lv-${h.online ? 'ok' : ''}"><i></i></span>
-      <div><b>${esc(h.name)}</b><span class="hint">${esc(h.addr)}</span></div>
+    <div class="deck-hosts">${hosts.map((h, i) => `<div class="deck-host${DECK.host && h.id === DECK.host.id ? ' cur' : ''}">
+      <span class="status lv-${h.online ? 'ok' : ''}" data-dot="${i}"><i></i></span>
+      <div><b>${esc(h.name)}</b><span class="hint">${esc(h.via || h.addr)}</span></div>
       ${DECK.host && h.id === DECK.host.id ? '<span class="hint">In use</span>' : `<button class="btn ghost" type="button" data-use="${i}">Use</button>`}
       <button class="btn ghost" type="button" data-forget="${i}">Forget</button></div>`).join('') || '<p class="hint">None yet.</p>'}</div>
     <div class="row"><button class="btn" type="button" data-add>Add a PC</button></div>`);
+  // the list above only knows about open sessions: ask, then correct the dots
+  deckScan().then((r) => s.querySelectorAll('[data-dot]').forEach((d) => {
+    const h = r.hosts.find((x) => x.id === hosts[+d.dataset.dot].id);
+    d.classList.toggle('lv-ok', !!h && h.online);
+  }), (e) => console.warn(e.message));
   s.querySelector('[data-add]').addEventListener('click', () => deckPairSheet(false));
   s.querySelectorAll('[data-use]').forEach((b) => b.addEventListener('click', () => {
-    deckUse(DECK.hosts[+b.dataset.use]);
+    deckUse(hosts[+b.dataset.use]);
     closeSheet();
     deckConnect();
   }));
   s.querySelectorAll('[data-forget]').forEach((b) => b.addEventListener('click', async () => {
-    const h = DECK.hosts[+b.dataset.forget];
+    const h = hosts[+b.dataset.forget];
     const ok = await confirmSheet(`Forget ${h.name}?`,
       'This deck stops connecting to it. The PC keeps its record of this deck until you run `glassdeck devices revoke` there.', 'Forget', true);
     if (!ok) { deckHostsSheet(); return; }
@@ -524,30 +557,27 @@ async function deckHostsSheet() {
 }
 
 // ----------------------------------------------------------------- wake
-// Wake-on-LAN, then keep trying to connect while the PC starts (about 90 s).
-let deckWaking = null;
+// Power the PC on (through a PC at home if one answers, deck-refresh.js), then
+// keep asking while it starts. The banner says it's waiting; connect once it answers.
+let deckWaking = false;
 async function deckWake() {
   const host = DECK.host;
   if (!host || deckWaking) return;
+  deckWaking = true;
+  const gone = () => DECK.host !== host || !!DECK.hello;
   try {
-    await GD.wake(host.id);
-  } catch (e) { toast(e.message, true); return; }
-  toast(`Waking ${host.name}… It can take a minute.`);
-  $('#offlineWhy').textContent = `Sent the wake signal to ${host.name}. Waiting for it to start…`;
-  const until = Date.now() + 90000;
-  deckWaking = setInterval(async () => {
-    if (DECK.host !== host || DECK.hello || Date.now() > until) {
-      clearInterval(deckWaking);
-      deckWaking = null;
-      if (DECK.host === host && !DECK.hello) deckShow('offline', `${host.name} didn't wake. Is Wake-on-LAN on in its BIOS?`);
-      return;
-    }
-    // ask quietly, so the banner keeps saying it's waiting; connect for real once it answers
-    try { await GD.hello(host.id); } catch (e) { return; }
-    clearInterval(deckWaking);
-    deckWaking = null;
-    if (DECK.host === host) deckConnect();
-  }, 6000);
+    $('#offlineWhy').textContent = `Waking ${host.name}…`;
+    const by = await deckPowerOn(host);
+    if (gone()) return;
+    $('#offlineWhy').textContent = `${by || 'This deck'} sent the wake signal to ${host.name}. Waiting for it to start…`;
+    const up = await deckWaitFor(host.id, 120000, gone);
+    if (gone()) return;
+    if (up) deckConnect();
+    else deckShow('offline', wakeFailText(host.name, by));
+  } catch (e) {
+    toast(deckErrText(e), true);
+    if (!gone()) deckShow('offline', `Couldn't send the wake signal to ${host.name}.`);
+  } finally { deckWaking = false; }
 }
 
 // ------------------------------------------------------------- pairing

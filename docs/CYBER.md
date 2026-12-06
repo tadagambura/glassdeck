@@ -17,7 +17,7 @@ The map has nodes and links, drawn on a canvas you can pan and zoom, with a side
 | The hosts running agents (i7, N95, Inspiron) | the hub's inventory: each agent's hello and facts | confirmed |
 | Tailscale peers and their tailnet links | `tailscaled`'s local API (`/status`: peers, online, last seen, direct or DERP relay) | confirmed; "via relay" when DERP |
 | Docker networks and containers | the Docker Engine API on the local socket, read-only: networks, containers, attachments, IPs | confirmed |
-| LAN neighbours | `/proc/net/arp` (or the netlink neighbour table): IP, MAC, interface, state | confirmed that it's on the link; the name is inferred (from mDNS or reverse DNS, else shown as "unknown device") |
+| LAN neighbours | `/proc/net/arp` (or the netlink neighbour table): IP, MAC, interface, state | confirmed that it's on the link; the name is a hint from reverse DNS (private IPv4 only, looked up in the background, labelled "DNS name"), else the address. Only known hosts and paired PCs make a device Tada's, and their names win |
 | mDNS services | Avahi over D-Bus (`org.freedesktop.Avahi`), where it's running | confirmed |
 | The default gateway | the routing table | confirmed |
 | "Same LAN" links between hosts | two hosts with addresses in the same subnet on an up interface | inferred: "same subnet 192.168.1.0/24" |

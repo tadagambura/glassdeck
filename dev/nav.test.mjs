@@ -24,11 +24,19 @@ test('the main navigation is exactly the five pages of the brief', () => {
 });
 
 test('every page shipped in ui/ is a tab of a main page', () => {
-  for (const f of ['deck-apps.js', 'deck-health.js', 'deck-media.js', 'deck-processes.js', 'deck-sound.js', 'deck-power.js', 'deck-services.js', 'deck-widgets.js', 'deck-display.js', 'deck-monitors.js']) {
+  for (const f of ['deck-apps.js', 'deck-health.js', 'deck-media.js', 'deck-processes.js', 'deck-sound.js', 'deck-power.js', 'deck-display.js', 'deck-monitors.js']) {
     const m = read(f).match(/deckPage\(\{[\s\S]*?parent:\s*'(\w+)'/);
     assert.ok(m, `${f} has no parent`);
     assert.ok(['home', 'media', 'apps', 'displays', 'cyber'].includes(m[1]), `${f}: ${m[1]}`);
   }
+});
+
+test('Home tabs are Sys Health, Processes, Overview, Power', () => {
+  const order = (f, id) => +read(f).match(new RegExp(`deckPage\\(\\{ id: '${id}'[^\\n]*?order: (\\d+)`))[1];
+  const o = [order('deck-health.js', 'health'), order('deck-processes.js', 'processes'), order('deck.js', 'overview'), order('deck-power.js', 'power')];
+  assert.deepEqual(o.slice().sort((a, b) => a - b), o);
+  assert.match(read('deck-health.js'), /label: 'Sys Health'/);
+  assert.doesNotMatch(read('deck-health.js'), /deckRenderBoards|data-gauges/, 'one card per metric: no editable copies, no separate gauge row');
 });
 
 test('pages map to their main page; one without a parent goes under More', () => {
@@ -50,13 +58,15 @@ test('a swipe is long, sideways and quick', () => {
   assert.equal(deckIsSwipe(150, 0, 1500), false);  // too slow (a drag)
 });
 
-test("Cyber Networking opens on Archie's Network; Network Map is separate; Services isn't a tab", () => {
+test('Cyber Networking: the three maps, then Connections and Hosts; nothing under More', () => {
   const X = load();
-  const ctx = { deckPage: X.deckPage, SVG: new Proxy({}, { get: () => '<svg/>' }) };
-  vm.runInContext(read('deck-services.js'), vm.createContext(Object.assign(ctx, { console, Object, JSON, Math, Promise, Error, Array, String, Number, Map, Set })));
-  const all = X.DECK_PAGES.filter((p) => p.parent === 'cyber' && !p.more).map((p) => p.label);
-  assert.equal(all[0], "Archie's Network");
-  assert.ok(all.includes('Network Map'));
-  assert.ok(!all.includes('Services'));
-  assert.equal(X.DECK_PAGES.find((p) => p.id === 'services').more, true, 'still reachable from Hosts');
+  const tabs = X.DECK_PAGES.filter((p) => p.parent === 'cyber' && !p.more).map((p) => p.label);
+  assert.deepEqual([...tabs].slice(0, 3), ['Device Network Map', 'Home Network Map', 'Mobile Network Map']);
+  // Connections and Hosts are tabs inside Cyber Networking, after the maps; never under More
+  for (const f of ['deck-netconns.js', 'deck-hosts.js']) {
+    const src = readFileSync(new URL(`../ui/${f}`, import.meta.url), 'utf8');
+    assert.match(src, /parent: 'cyber'/);
+    assert.doesNotMatch(src, /more: true/, f);
+  }
+  assert.ok(!X.DECK_PAGES.some((p) => p.id === 'services'));
 });

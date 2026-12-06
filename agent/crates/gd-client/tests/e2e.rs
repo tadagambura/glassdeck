@@ -347,6 +347,37 @@ async fn quiet_sessions_close_and_pings_keep_them_open() {
 }
 
 #[tokio::test]
+async fn a_session_cut_off_silently_ends() {
+    let rig = rig(Limits::default()).await;
+    let (deck, mut host) = paired(&rig).await;
+    // a relay that stops carrying data but never closes, like a lost network
+    let relay = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let to = std::mem::replace(&mut host.addr, relay.local_addr().unwrap().to_string());
+    let cut = tokio_util::sync::CancellationToken::new();
+    let c2 = cut.clone();
+    tokio::spawn(async move {
+        let (mut a, _) = relay.accept().await.unwrap();
+        let mut b = tokio::net::TcpStream::connect(to).await.unwrap();
+        tokio::select! {
+            () = c2.cancelled() => std::future::pending::<()>().await,
+            _ = tokio::io::copy_bidirectional(&mut a, &mut b) => {}
+        }
+    });
+    let opts = Options {
+        ping_every: Duration::from_millis(50),
+        ping_timeout: Duration::from_millis(500),
+        ..Options::default()
+    };
+    let c = Client::connect(&host, &deck, opts).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(800)).await;
+    assert!(!c.closed().is_cancelled(), "answered pings keep it");
+    assert!(c.check(Duration::from_secs(2)).await);
+    cut.cancel();
+    tokio::time::timeout(Duration::from_secs(3), c.closed().cancelled()).await.expect("noticed");
+    assert!(!c.check(Duration::from_secs(2)).await);
+}
+
+#[tokio::test]
 async fn bursts_are_rate_limited() {
     let limits = Limits { rate_burst: 5.0, rate_per_sec: 1.0, ..Limits::default() };
     let rig = rig(limits).await;

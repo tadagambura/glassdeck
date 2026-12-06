@@ -1,6 +1,10 @@
-/* Sound: the PC's mixer (outputs, inputs, apps) and its soundboard.
+/* Sound (Audio Studio, brief 5.7): the PC's mixer and its soundboard.
    The mixer follows audio.mixer live; rows are updated in place so a slider
-   under a finger isn't redrawn. Pads play on tap and edit on long-press. */
+   under a finger isn't redrawn. Each app stream has its own volume and mute
+   and can be moved to another output. Outputs and inputs show a live level
+   from audio.levels: real PipeWire peaks, so a quiet device shows nothing.
+   Switching the default device and moving a stream are consequential, so
+   the deck asks first. Pads play on tap and edit on long-press. */
 'use strict';
 
 deckPage({ id: 'sound', label: 'Sound', parent: 'media', icon: SVG.volup, cap: 'audio.mixer', order: 30, render: deckRenderSound });
@@ -28,27 +32,36 @@ function deckMixer(el) {
   let shape = '';
   const rows = new Map(); // key -> { el, slider, item }
 
-  const keyOf = (kind, x) => (kind === 'app' ? `app:${x.kind}:${x.app}` : `dev:${x.id}`);
-  const send = (kind, x, patch) => (kind === 'app'
+  let mx = null;
+  const keyOf = (kind, x) => (kind === 'app' ? `app:${x.kind}:${x.app}` : kind === 'stream' ? `st:${x.id}` : `dev:${x.id}`);
+  const devName = (id) => { const d = mx && [...(mx.outputs || []), ...(mx.inputs || [])].find((x) => x.id === id); return d ? d.name : null; };
+  const pool = (x) => (mx ? (x.kind === 'record' ? mx.inputs : mx.outputs) || [] : []);
+  const streamSub = (x) => `${x.kind === 'record' ? 'Recording' : 'Playing'}${devName(x.device) ? ` · ${x.kind === 'record' ? 'from' : 'on'} ${devName(x.device)}` : ''}`;
+  const send = (kind, x, patch) => (kind === 'stream'
+    ? deckCall('audio.stream_set', Object.assign({ id: x.id }, patch))
+    : kind === 'app'
     ? deckCall('audio.app_volume', Object.assign({ app: x.app, kind: x.kind }, patch))
     : 'volume_pct' in patch ? deckCall('audio.set_volume', { id: x.id, volume_pct: patch.volume_pct })
       : deckCall('audio.set_mute', { id: x.id, muted: patch.muted }));
 
   function rowHTML(kind, x) {
-    const name = kind === 'app' ? x.app : x.name;
-    const sub = kind === 'app'
+    const name = kind === 'dev' ? x.name : x.app;
+    const sub = kind === 'stream' ? streamSub(x) : kind === 'app'
       ? `${x.kind === 'record' ? 'Recording' : 'Playing'}${x.streams > 1 ? ` · ${x.streams} streams` : ''}`
       : x.default ? (x.kind === 'input' ? 'Default input' : 'Default output') : 'Tap to make default';
-    const icon = kind === 'app' ? deckLetter(name, 'mic letter') : `<span class="mic">${x.kind === 'input' ? DECK_ICONS.mic : SVG.volup}</span>`;
-    return `<div class="mix${x.muted ? ' muted' : ''}${(kind === 'app' && x.active) || x.default ? ' live' : ''}" data-key="${esc(keyOf(kind, x))}">
-      ${icon}<button type="button" class="who" data-who><b>${esc(name)}</b><span class="sub">${esc(sub)}</span></button>
+    const icon = kind !== 'dev' ? deckLetter(name, 'mic letter') : `<span class="mic">${x.kind === 'input' ? DECK_ICONS.mic : SVG.volup}</span>`;
+    const canMove = kind === 'stream' && pool(x).length > 1;
+    return `<div class="mix${x.muted ? ' muted' : ''}${(kind !== 'dev' && x.active) || x.default ? ' live' : ''}" data-key="${esc(keyOf(kind, x))}">
+      ${icon}<button type="button" class="who" data-who${canMove ? ` aria-label="Move ${esc(name)} to another ${x.kind === 'record' ? 'input' : 'output'}"` : ''}><b>${esc(name)}</b><span class="sub">${esc(sub)}${canMove ? ' · <u>move</u>' : ''}</span>${kind === 'dev' ? '<i class="lvl" aria-hidden="true"><i></i></i>' : ''}</button>
       <input type="range" min="0" max="100" step="1" value="${Math.round(x.volume_pct || 0)}" aria-label="${esc(name)} volume">
       <span class="val">${Math.round(x.volume_pct || 0)}</span>
       <button type="button" class="round mute" aria-label="Mute">${x.muted ? SVG.mute : SVG.volup}</button></div>`;
   }
 
   function build(m) {
-    const groups = [['Outputs', 'dev', m.outputs || []], ['Inputs', 'dev', m.inputs || []], ['Apps', 'app', m.apps || []]];
+    // per-stream rows when the PC lists streams (Audio Studio); merged app rows from older agents
+    const apps = Array.isArray(m.streams) ? ['Apps', 'stream', m.streams] : ['Apps', 'app', m.apps || []];
+    const groups = [['Outputs', 'dev', m.outputs || []], ['Inputs', 'dev', m.inputs || []], apps];
     rows.clear();
     el.innerHTML = groups.filter(([, , xs]) => xs.length)
       .map(([title, kind, xs]) => `<div class="sd-group">${esc(title)}</div>${xs.map((x) => rowHTML(kind, x)).join('')}`).join('')
@@ -67,10 +80,14 @@ function deckMixer(el) {
         });
         if (kind === 'dev') {
           r.querySelector('[data-who]').addEventListener('click', async () => {
-            if (entry.item.default) return;
-            try { await deckCall('audio.set_default', { id: entry.item.id }); toast(`Now using ${entry.item.name}`); } catch (e) { toast(deckErrText(e), true); }
+            const d = entry.item;
+            if (d.default) return;
+            const what = d.kind === 'input' ? 'input' : 'output';
+            if (!await confirmSheet(`Use ${d.name}?`, `New sound will ${d.kind === 'input' ? 'be recorded from' : 'play on'} ${d.name}. Apps already ${d.kind === 'input' ? 'recording' : 'playing'} may follow.`, `Make default ${what}`)) return;
+            try { await deckCall('audio.set_default', { id: d.id }); toast(`Now using ${d.name}`); } catch (e) { toast(deckErrText(e), true); }
           });
         }
+        if (kind === 'stream') r.querySelector('[data-who]').addEventListener('click', () => moveSheet(entry.item));
         rows.set(keyOf(kind, x), entry);
       }
     }
@@ -82,6 +99,7 @@ function deckMixer(el) {
     entry.el.classList.toggle('live', entry.kind === 'app' ? !!x.active : !!x.default);
     entry.el.querySelector('.mute').innerHTML = x.muted ? SVG.mute : SVG.volup;
     if (entry.kind === 'dev') entry.el.querySelector('.sub').textContent = x.default ? (x.kind === 'input' ? 'Default input' : 'Default output') : 'Tap to make default';
+    if (entry.kind === 'stream') entry.el.querySelector('.sub').innerHTML = esc(streamSub(x)) + (pool(x).length > 1 ? ' · <u>move</u>' : '');
     const input = entry.el.querySelector('input');
     if (!deckDragging(input)) {
       entry.slider.set(Math.round(x.volume_pct || 0));
@@ -89,17 +107,49 @@ function deckMixer(el) {
     }
   }
 
+  async function moveSheet(x) {
+    const to = pool(x).filter((d) => d.id !== x.device);
+    if (!to.length) return;
+    const where = x.kind === 'record' ? 'input' : 'output';
+    const pick = await new Promise((resolve) => {
+      const s = openSheet(`<h2>Move ${esc(x.app)}</h2><p class="sub">${esc(streamSub(x))}. Pick another ${where}.</p>
+        <div class="mv-list">${to.map((d) => `<button type="button" class="btn ghost mv" data-id="${d.id}">${esc(d.name)}${d.default ? ' <span class="hint">default</span>' : ''}</button>`).join('')}</div>`, { onClose: () => resolve(null) });
+      s.querySelectorAll('[data-id]').forEach((b) => b.addEventListener('click', () => { resolve(to.find((d) => d.id === +b.dataset.id)); closeSheet(); }));
+    });
+    if (!pick) return;
+    if (!await confirmSheet(`Move ${x.app} to ${pick.name}?`, `Its sound will ${x.kind === 'record' ? 'come from' : 'play on'} ${pick.name} from now on.`, 'Move')) return;
+    try { await deckCall('audio.move_stream', { id: x.id, device: pick.id }); toast(`${x.app} moved to ${pick.name}`); } catch (e) { toast(deckErrText(e), true); }
+  }
+
+  function levels(ev) {
+    for (const l of ev.levels || []) {
+      const e = rows.get(`dev:${l.id}`);
+      const bar = e && e.el.querySelector('.lvl > i');
+      if (!bar) continue;
+      // dBFS -60…0 across the bar; null (no data) shows nothing
+      const w = l.db == null ? 0 : Math.max(0, Math.min(100, ((l.db + 60) / 60) * 100));
+      bar.style.width = `${w}%`;
+      bar.classList.toggle('hot', l.db != null && l.db > -3);
+    }
+  }
+
   function update(m) {
-    const all = [...(m.outputs || []).map((x) => ['dev', x]), ...(m.inputs || []).map((x) => ['dev', x]), ...(m.apps || []).map((x) => ['app', x])];
+    mx = m;
+    const streams = Array.isArray(m.streams);
+    const all = [...(m.outputs || []).map((x) => ['dev', x]), ...(m.inputs || []).map((x) => ['dev', x]),
+      ...(streams ? m.streams.map((x) => ['stream', x]) : (m.apps || []).map((x) => ['app', x]))];
     const s = all.map(([k, x]) => keyOf(k, x)).join('|') + `#${(m.outputs || []).length},${(m.inputs || []).length}`;
     if (s !== shape) { shape = s; build(m); return; }
     for (const [k, x] of all) { const e = rows.get(keyOf(k, x)); if (e) paint(e, x); }
   }
 
-  return deckSubscribe('audio.mixer', { interval_ms: 1000 }, update, (err) => {
+  const offMix = deckSubscribe('audio.mixer', { interval_ms: 1000 }, update, (err) => {
     shape = '';
     el.innerHTML = `<span class="hint">${esc(err ? deckErrText(err) : 'The PC stopped sending the mixer.')}</span>`;
   });
+  // older agents have no levels topic: the bars just stay empty
+  const offLvl = deckSubscribe('audio.levels', { interval_ms: 100 }, levels, () => {});
+  return () => { offMix(); offLvl(); };
 }
 
 // ------------------------------------------------------------- soundboard
@@ -176,7 +226,7 @@ function deckPadSheet(it, reload) {
   s.querySelector('[data-del]').addEventListener('click', async () => {
     closeSheet();
     const ask = { title: `Move ${it.name} to the trash?`, text: "It goes to the PC's trash, so it can be restored there.", ok: 'Move to trash' };
-    if (!(await confirmSheet(ask.title, ask.text, ask.ok, true))) return;
+    if (!(await pinConfirm(ask.title, ask.text, ask.ok))) return;
     try { if (await deckCall('soundboard.delete', { id: it.id }, ask)) { toast('Moved to the trash'); reload(); } } catch (e) { toast(deckErrText(e), true); }
   });
 }

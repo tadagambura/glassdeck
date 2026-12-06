@@ -2,6 +2,170 @@
   "title": "net: this host's interfaces, routes, LAN neighbours and Tailscale peers for the Cyber Networking map (scope monitor.read, Read). See docs/CYBER.md.",
   "$comment": "A gd-core SchemaStore bundle; see gen_modules.py.",
   "$defs": {
+    "WanParams": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:net:WanParams",
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false,
+      "description": "No parameters."
+    },
+    "WanTopicParams": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:net:WanTopicParams",
+      "type": "object",
+      "properties": {
+        "interval_ms": {
+          "type": "integer",
+          "minimum": 10000,
+          "maximum": 600000
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "WanProbe": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:net:WanProbe",
+      "type": "object",
+      "properties": {
+        "target": {
+          "enum": [
+            "gateway",
+            "first_hop",
+            "dns",
+            "internet"
+          ]
+        },
+        "host": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "latency_ms": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "loss_pct": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "ok": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "host",
+        "latency_ms",
+        "loss_pct",
+        "ok",
+        "target"
+      ],
+      "additionalProperties": false
+    },
+    "WanResult": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:net:WanResult",
+      "type": "object",
+      "properties": {
+        "taken_at": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Unix time in milliseconds."
+        },
+        "probes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "target": {
+                "enum": [
+                  "gateway",
+                  "first_hop",
+                  "dns",
+                  "internet"
+                ]
+              },
+              "host": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "latency_ms": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "minimum": 0
+              },
+              "loss_pct": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 100
+              },
+              "ok": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "host",
+              "latency_ms",
+              "loss_pct",
+              "ok",
+              "target"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 8
+        },
+        "dns_ms": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "public_ip": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "verdict": {
+          "enum": [
+            "ok",
+            "local",
+            "router",
+            "isp",
+            "external",
+            "unknown"
+          ]
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 8
+        }
+      },
+      "required": [
+        "dns_ms",
+        "evidence",
+        "probes",
+        "public_ip",
+        "taken_at",
+        "verdict"
+      ],
+      "additionalProperties": false
+    },
     "SnapshotParams": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "$id": "urn:glassdeck:v1:net:SnapshotParams",
@@ -10,6 +174,46 @@
       "required": [],
       "additionalProperties": false,
       "description": "No parameters."
+    },
+    "HostParams": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:net:HostParams",
+      "type": "object",
+      "properties": {
+        "host": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        }
+      },
+      "required": [
+        "host"
+      ],
+      "additionalProperties": false
+    },
+    "HostActionResult": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:net:HostActionResult",
+      "type": "object",
+      "properties": {
+        "host": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "done": {
+          "type": "boolean"
+        },
+        "detail": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "detail",
+        "done",
+        "host"
+      ],
+      "additionalProperties": false
     },
     "Interface": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -136,6 +340,20 @@
         },
         "state": {
           "type": "string"
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 64,
+          "description": "What the network calls this address: a hint the device itself may have chosen, never an identity."
+        },
+        "name_src": {
+          "enum": [
+            "reverse-dns",
+            null
+          ]
         }
       },
       "required": [
@@ -766,6 +984,20 @@
               },
               "state": {
                 "type": "string"
+              },
+              "name": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "maxLength": 64,
+                "description": "What the network calls this address: a hint the device itself may have chosen, never an identity."
+              },
+              "name_src": {
+                "enum": [
+                  "reverse-dns",
+                  null
+                ]
               }
             },
             "required": [
@@ -1087,6 +1319,43 @@
         "taken_at": {
           "type": "string",
           "format": "date-time"
+        },
+        "known": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "host": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "ip": {
+                "type": "string",
+                "minLength": 2,
+                "maxLength": 64
+              },
+              "source": {
+                "type": "string"
+              },
+              "can_wake": {
+                "type": "boolean"
+              },
+              "can_shutdown": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "can_shutdown",
+              "can_wake",
+              "host",
+              "ip",
+              "source"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 32,
+          "description": "Tada's own hosts from modules.net.known_hosts, pinged so the neighbour table has them."
         }
       },
       "required": [

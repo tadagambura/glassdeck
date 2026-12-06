@@ -5,6 +5,8 @@
 
 mod nvml;
 pub mod parse;
+pub mod portable;
+mod winwmi;
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -22,7 +24,47 @@ pub const SCHEMAS: &str = include_str!("../../../../protocol/v1/system.schema.js
 
 /// The module as glassdeckd registers it: reads the live host.
 pub fn module() -> std::sync::Arc<dyn Module> {
-    std::sync::Arc::new(SystemModule::default())
+    module_with(None)
+}
+
+/// The module with its config.json settings (`modules.system`):
+///
+/// ```json
+/// { "fans": { "hwmon:nct6687:fan5": { "label": "CPU FAN", "note": "AIO: pump + 2 radiator fans" } } }
+/// ```
+///
+/// Fan headers are wired per machine, and some drivers name them wrongly (nct6687
+/// calls an MSI board's CPU_FAN "System Fan #3"), so the owner names them here.
+pub fn module_with(cfg: Option<&Value>) -> std::sync::Arc<dyn Module> {
+    // no procfs on Windows: read the same things through sysinfo (no fans there yet)
+    #[cfg(windows)]
+    let m: std::sync::Arc<dyn Module> = {
+        let _ = cfg;
+        std::sync::Arc::new(portable::PortableSystem::default())
+    };
+    #[cfg(not(windows))]
+    let m: std::sync::Arc<dyn Module> = std::sync::Arc::new(SystemModule::default().with_fan_names(fan_names(cfg)));
+    m
+}
+
+/// The owner's name for one fan header, and what is plugged into it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FanName {
+    pub label: String,
+    pub note: Option<String>,
+}
+
+/// `modules.system.fans` from config.json, by fan id. Entries without a label are skipped.
+pub fn fan_names(cfg: Option<&Value>) -> BTreeMap<String, FanName> {
+    let text = |v: &Value, k: &str| {
+        v.get(k).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(String::from)
+    };
+    cfg.and_then(|c| c.get("fans"))
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+        .filter_map(|(id, v)| Some((id.clone(), FanName { label: text(v, "label")?, note: text(v, "note") })))
+        .collect()
 }
 
 /// Schema `$id` for one of this module's types, e.g. `schema_id("InfoResult")`.
@@ -101,11 +143,19 @@ pub struct SystemModule {
     nvml: tokio::sync::OnceCell<Option<Arc<nvml::NvmlGpus>>>,
     /// Desktop facts from the last probe, for `info`.
     desktop: Mutex<Option<Value>>,
+    /// The owner's fan names, by fan id (`fan_names`).
+    fan_names: BTreeMap<String, FanName>,
 }
 
 impl SystemModule {
     pub fn new(src: Sources) -> Self {
-        Self { src, nvml: tokio::sync::OnceCell::new(), desktop: Mutex::new(None) }
+        Self { src, nvml: tokio::sync::OnceCell::new(), desktop: Mutex::new(None), fan_names: BTreeMap::new() }
+    }
+
+    /// Names fans the owner has named; the others keep the driver's label.
+    pub fn with_fan_names(mut self, names: BTreeMap<String, FanName>) -> Self {
+        self.fan_names = names;
+        self
     }
 
     fn path(&self, rel: &str) -> PathBuf {
@@ -189,7 +239,8 @@ impl SystemModule {
                 json!({
                     "name": name,
                     "mount": m.map(|m| m.target.clone()),
-                    "total_bytes": m.map(|m| m.size),
+                    // not mounted: the disk's own size, with free space unknown
+                    "total_bytes": m.map(|m| m.size).or_else(|| parse::disk_size(&self.path("sys"), name)),
                     "free_bytes": m.map(|m| m.avail),
                     "read_bps": p.and_then(|p| rate(p.0, *r, dt)),
                     "write_bps": p.and_then(|p| rate(p.1, *w, dt)),
@@ -248,7 +299,16 @@ impl SystemModule {
             "disks": disks,
             "net": net,
             "temps": temps.iter().map(|t| json!({"id": t.id, "chip": t.chip, "label": t.label, "value_c": t.value_c})).collect::<Vec<_>>(),
-            "fans": fans.iter().map(|f| json!({"id": f.id, "chip": f.chip, "label": f.label, "rpm": f.rpm})).collect::<Vec<_>>(),
+            "fans": fans.iter().map(|f| {
+                let named = self.fan_names.get(&f.id);
+                json!({
+                    "id": f.id,
+                    "chip": f.chip,
+                    "label": named.map_or(&f.label, |n| &n.label),
+                    "note": named.and_then(|n| n.note.as_ref()),
+                    "rpm": f.rpm,
+                })
+            }).collect::<Vec<_>>(),
             "uptime_s": parse::uptime_s(&self.text("proc/uptime").await.unwrap_or_default()),
         })
     }
@@ -367,7 +427,7 @@ impl Module for SystemModule {
         }
         let every = params.get("interval_ms").and_then(Value::as_u64).unwrap_or(1000).clamp(1000, 60_000);
         // telemetry doesn't use the desktop facts, so a fresh module is enough
-        let me = SystemModule::new(self.src.clone());
+        let me = SystemModule::new(self.src.clone()).with_fan_names(self.fan_names.clone());
         let cancel = ctx.cancel.clone();
         let first = me.sample().await?;
         let stream = futures::stream::unfold((me, first, true), move |(me, prev, first_tick)| {

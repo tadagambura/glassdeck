@@ -1,13 +1,13 @@
 /* Cyber Networking › Hosts: every PC this deck is paired with. The one in use
    shows live health and opens its Health, Power, Services and Processes pages.
-   The others can be switched to, or woken (Wake-on-LAN, sent by the deck) when
+   The others can be switched to, or woken (deckPowerOn) when
    they're off and the deck knows their MAC. One PC at a time, directly; the
    hub's inventory comes later (docs/CYBER.md step 6). */
 'use strict';
 
-if (typeof deckPage === 'function') deckPage({ id: 'hosts', label: 'Hosts', parent: 'cyber', icon: SVG.gear, order: 5, render: deckRenderHosts });
+if (typeof deckPage === 'function') deckPage({ id: 'hosts', label: 'Hosts', parent: 'cyber', icon: SVG.gear, order: 30, render: deckRenderHosts });
 
-const HOST_TOOLS = [['health', 'Health'], ['power', 'Power'], ['services', 'Services'], ['processes', 'Processes']];
+const HOST_TOOLS = [['health', 'Health'], ['power', 'Power'], ['processes', 'Processes']];
 
 /** hosts (GD.hosts()) → cards: { id, name, addr, state, wake, use, tools }.
     pages are the page ids this PC offers (deckPages()), for the one in use. */
@@ -16,7 +16,7 @@ function hostCards(hosts, curId, pages) {
     const cur = h.id === curId;
     const state = cur ? 'in use' : h.online ? 'online' : 'offline';
     return {
-      id: h.id, name: h.name, addr: h.addr, state,
+      id: h.id, name: h.name, addr: h.via || h.addr, state,
       wake: !cur && !h.online && !!h.can_wake,
       use: !cur,
       tools: cur ? HOST_TOOLS.filter(([id]) => (pages || []).includes(id)) : [],
@@ -58,8 +58,8 @@ function deckRenderHosts(sec) {
     if (h) h.textContent = hostHealth(DECK.tele) || 'No live health from this PC.';
   }
   async function load() {
-    try { hosts = await GD.hosts(); DECK.hosts = hosts; } catch (e) { /* keep what we had */ }
-    draw();
+    try { hosts = (await deckScan()).hosts; } catch (e) { /* keep what we had */ }
+    if (box.isConnected) draw();
   }
   box.addEventListener('click', async (e) => {
     const card = e.target.closest('[data-id]');
@@ -69,7 +69,12 @@ function deckRenderHosts(sec) {
     if (go) { deckGo(go.dataset.go); return; }
     if (e.target.closest('[data-use]')) { deckUse(host); deckConnect(); return; }
     if (e.target.closest('[data-wake]')) {
-      try { await GD.wake(host.id); toast(`Wake signal sent to ${host.name}. Give it 30 seconds.`); setTimeout(load, 30000); }
+      try {
+        const by = await deckPowerOn(host);
+        toast(`${by || 'This deck'} sent the wake signal to ${host.name}. Give it a minute.`);
+        if (await deckWaitFor(host.id, 120000, () => !box.isConnected)) load();
+        else if (box.isConnected) toast(wakeFailText(host.name, by), true);
+      }
       catch (err) { toast(`Couldn't wake ${host.name}: ${deckErrText(err)}`, true); }
     }
   });

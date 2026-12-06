@@ -32,6 +32,16 @@ pub fn focus_changed(app: &AppHandle, focused: bool) {
     apply(app);
 }
 
+/// GlassDeck was launched again while it's already running: show the window
+/// that's there. Each step is best effort; the window may still be starting.
+pub fn bring_to_front(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.unminimize();
+        let _ = w.show();
+        let _ = w.set_focus();
+    }
+}
+
 /// Full screen on or off. Returns whether it's full screen now.
 #[tauri::command]
 pub fn deck_fullscreen(window: WebviewWindow, on: bool) -> Result<bool, String> {
@@ -44,6 +54,105 @@ pub fn deck_fullscreen(window: WebviewWindow, on: bool) -> Result<bool, String> 
 pub fn deck_keep_awake(app: AppHandle, on: bool) {
     app.state::<Awake>().wanted.store(on, Ordering::Relaxed);
     apply(&app);
+}
+
+/// A host name, IPv4 or bracketed IPv6 for the RDP client: letters, digits,
+/// '.', '-', ':' and brackets only, so it can't become a client option.
+pub fn rdp_target_ok(t: &str) -> bool {
+    !t.is_empty()
+        && t.len() <= 253
+        && !t.starts_with(['-', '/', '.', ':'])
+        && t.chars().all(|c| c.is_ascii_alphanumeric() || ".-:[]".contains(c))
+}
+
+/// A sign-in name for the RDP client: "archie", "PC\\name" or "name@domain".
+pub fn rdp_user_ok(u: &str) -> bool {
+    !u.is_empty()
+        && u.len() <= 104
+        && !u.starts_with(['-', '/', '\\'])
+        && !u.ends_with('\\')
+        && u.chars().all(|c| c.is_alphanumeric() || "._-@\\".contains(c))
+}
+
+/// Opens a PC's screen in the system's remote desktop client (Mobile Display).
+/// With `user`, its sign-in prompt starts with that name filled in. The
+/// password is only ever typed into that prompt.
+#[tauri::command]
+pub fn deck_remote_desktop(target: String, user: Option<String>) -> Result<(), String> {
+    if !rdp_target_ok(&target) {
+        return Err(format!("\u{201c}{target}\u{201d} isn't a PC address."));
+    }
+    if let Some(user) = user.filter(|u| !u.is_empty()) {
+        if !rdp_user_ok(&user) {
+            return Err(format!("\u{201c}{user}\u{201d} isn't a sign-in name."));
+        }
+        // best effort: without it the prompt still opens, with no name filled in
+        if let Err(e) = hint_user(&target, &user) {
+            eprintln!("remote desktop: couldn't fill in the name: {e}");
+        }
+    }
+    open_rdp(&target)
+}
+
+/// mstsc has no option for the name. It reads the last one used for each
+/// address from the registry, so that's where the deck puts it.
+#[cfg(windows)]
+fn hint_user(target: &str, user: &str) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let key = format!(r"HKCU\Software\Microsoft\Terminal Server Client\Servers\{target}");
+    let st = std::process::Command::new("reg.exe")
+        .args(["add", &key, "/v", "UsernameHint", "/t", "REG_SZ", "/d", user, "/f"])
+        .creation_flags(CREATE_NO_WINDOW)
+        .stdout(std::process::Stdio::null())
+        .status()
+        .map_err(|e| e.to_string())?;
+    if st.success() { Ok(()) } else { Err(format!("reg add: {st}")) }
+}
+
+#[cfg(not(windows))]
+fn hint_user(_target: &str, _user: &str) -> Result<(), String> {
+    Ok(())
+}
+
+#[cfg(windows)]
+fn open_rdp(target: &str) -> Result<(), String> {
+    std::process::Command::new("mstsc.exe")
+        .arg(format!("/v:{target}"))
+        .spawn()
+        .map(drop)
+        .map_err(|e| format!("Couldn't open Remote Desktop: {e}"))
+}
+
+#[cfg(not(windows))]
+fn open_rdp(_target: &str) -> Result<(), String> {
+    Err("Remote desktop opens from the Windows deck. Here, use an RDP app.".into())
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::{rdp_target_ok, rdp_user_ok};
+
+    #[test]
+    fn rdp_targets() {
+        for ok in ["100.88.10.30", "archie-ms-7d46.tailc1b5c5.ts.net", "[fd7a:115c::1]", "pc:3390"] {
+            assert!(rdp_target_ok(ok), "{ok}");
+        }
+        for bad in ["", "-admin", "/prompt", "a b", "pc /admin", "pc\\x", "pc;calc", "..", ".x"] {
+            assert!(!rdp_target_ok(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn rdp_users() {
+        for ok in ["archie", "tada.g", r"PC\tada", "me@example.com", "José"] {
+            assert!(rdp_user_ok(ok), "{ok}");
+        }
+        for bad in ["", "/f", "-x", "a b", "a\"b", r"\x", r"x\", "a%PATH%", "a\nb"] {
+            assert!(!rdp_user_ok(bad), "{bad}");
+        }
+    }
 }
 
 #[cfg(windows)]

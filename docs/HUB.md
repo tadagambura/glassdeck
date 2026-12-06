@@ -54,5 +54,5 @@ Limits: the document is at most 256 KiB, with at most 32 dashboards and 64 widge
 
 1. This document.
 2. `protocol/v1/hub.schema.json` and a `gd-mod-hub` crate: `boards_get` and `boards_put` over a JSON file, with compare-and-set and an atomic write (temp file, then rename). Off unless the config turns it on. Tests cover rev, conflict, limits and a restart.
-3. The deck: sync in `deck-widgets.js`, following §3 above. The mock serves `hub.boards` with a fake hub, and node tests cover conflicts and offline use.
+3. The deck: sync in `deck-widgets.js`, following §3 above. *(Removed on 2026-12-05 with the dashboards. See ROADMAP Phase 5. The agent side is unchanged.)*
 4. Turning it on for real means setting `modules.hub.enabled` on the i7, and each deck needs a `hub.sync` grant. Pairing and grants wait on Tada.

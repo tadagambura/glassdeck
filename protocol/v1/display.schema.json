@@ -52,6 +52,12 @@
           ],
           "default": "left",
           "description": "Where the new monitor goes, next to the PC's main screen. The other screens keep their places, rotations and scales."
+        },
+        "max_kbps": {
+          "type": "integer",
+          "minimum": 1000,
+          "maximum": 50000,
+          "description": "Bitrate cap in kbit/s (a quality preset). The bitrate adapts below it from the deck's stats; without it, up to 20000."
         }
       },
       "additionalProperties": false
@@ -96,6 +102,10 @@
         "codec": {
           "type": "string",
           "description": "Codec family. The exact WebCodecs string comes in the stream's 0x01 config message."
+        },
+        "relative_pointer": {
+          "type": "boolean",
+          "description": "The agent takes the relative `move` input message, so trackpad mode can carry the pointer past the display's edge onto the PC's other screens. Older agents leave it out: the deck then sends absolute `pointer`."
         }
       },
       "additionalProperties": false
@@ -442,6 +452,63 @@
       ],
       "additionalProperties": false
     },
+    "BrightnessResult": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:display:BrightnessResult",
+      "type": "object",
+      "required": [
+        "monitors"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "monitors": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "connector"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "connector": {
+                "type": "string"
+              },
+              "percent": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 100
+              },
+              "problem": {
+                "type": "string",
+                "description": "Why this monitor's brightness couldn't be read."
+              }
+            }
+          }
+        }
+      },
+      "description": "Brightness of each monitor that answers DDC/CI. Monitors that don't are not listed."
+    },
+    "SetBrightnessParams": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:display:SetBrightnessParams",
+      "type": "object",
+      "required": [
+        "connector",
+        "percent"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "connector": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,64}$"
+        },
+        "percent": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        }
+      }
+    },
     "ProfileName": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "$id": "urn:glassdeck:v1:display:ProfileName",
@@ -475,23 +542,24 @@
             "type": "object",
             "required": [
               "name",
-              "connectors",
-              "fits"
+              "current",
+              "missing"
             ],
             "additionalProperties": false,
             "properties": {
               "name": {
                 "type": "string"
               },
-              "connectors": {
+              "current": {
+                "type": "boolean",
+                "description": "The monitors are arranged like this now."
+              },
+              "missing": {
                 "type": "array",
                 "items": {
                   "type": "string"
-                }
-              },
-              "fits": {
-                "type": "boolean",
-                "description": "Every monitor it uses is plugged in now."
+                },
+                "description": "Names of the monitors it needs that aren't connected. It can't be applied until they are."
               }
             }
           }

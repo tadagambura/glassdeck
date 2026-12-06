@@ -195,9 +195,15 @@ async fn live_list() {
     assert!(!apps.is_empty());
 }
 
+/// id, connector, zone, fx, fy
+type Arranged = (u32, String, String, f64, f64);
+
 #[derive(Default)]
 struct FakePlacer {
     asked: Mutex<Vec<(String, String)>>,
+    moved: Mutex<Vec<(u32, String, f64, f64)>>,
+    arranged: Mutex<Vec<Arranged>>,
+    acted: Mutex<Vec<(u32, String)>>,
 }
 
 #[async_trait]
@@ -209,6 +215,93 @@ impl gd_mod_apps::Placer for FakePlacer {
         self.asked.lock().unwrap().push((app.into(), conn.into()));
         Ok(conn == "HDMI-1")
     }
+    async fn list_windows(&self) -> Result<Value, String> {
+        Ok(json!([{"id": 7, "title": "Notes", "app_id": "org.gnome.TextEditor.desktop", "app_name": "Text Editor",
+            "connector": "DP-1", "x": 10, "y": 20, "width": 800, "height": 600, "minimized": false, "maximized": false, "focused": true}]))
+    }
+    async fn move_window(&self, id: u32, conn: &str, fx: f64, fy: f64) -> Result<bool, String> {
+        self.moved.lock().unwrap().push((id, conn.into(), fx, fy));
+        Ok(id == 7 && conn == "HDMI-1")
+    }
+    async fn arrange_window(&self, id: u32, conn: &str, zone: &str, fx: f64, fy: f64) -> Result<bool, String> {
+        self.arranged.lock().unwrap().push((id, conn.into(), zone.into(), fx, fy));
+        Ok(id == 7)
+    }
+    async fn window_action(&self, id: u32, action: &str) -> Result<bool, String> {
+        self.acted.lock().unwrap().push((id, action.into()));
+        Ok(id == 7)
+    }
+}
+
+#[tokio::test]
+async fn snaps_focuses_minimizes_and_closes_windows() {
+    let p = Arc::new(FakePlacer::default());
+    let m = module(Arc::new(Fake::default())).with_placer(p.clone());
+    let params = json!({"id": 7, "monitor": "DP-1", "zone": "left"});
+    store().check(&schema_id("ArrangeWindowParams"), &params).unwrap();
+    m.call(&ctx(), "arrange_window", params).await.unwrap();
+    assert_eq!(p.arranged.lock().unwrap()[0], (7, "DP-1".into(), "left".into(), 0.5, 0.5));
+    m.call(&ctx(), "arrange_window", json!({"id": 7, "monitor": "DP-1", "zone": "move", "fx": 0.2, "fy": 3.0}))
+        .await
+        .unwrap();
+    assert_eq!(p.arranged.lock().unwrap()[1].3, 0.2);
+    assert_eq!(p.arranged.lock().unwrap()[1].4, 1.0);
+    let e =
+        m.call(&ctx(), "arrange_window", json!({"id": 7, "monitor": "DP-1", "zone": "sideways"})).await.unwrap_err();
+    assert_eq!(e.code, error::INVALID_PARAMS);
+    assert!(
+        store()
+            .check(&schema_id("ArrangeWindowParams"), &json!({"id": 7, "monitor": "DP-1", "zone": "sideways"}))
+            .is_err()
+    );
+    let e = m.call(&ctx(), "arrange_window", json!({"id": 8, "monitor": "DP-1", "zone": "full"})).await.unwrap_err();
+    assert_eq!(e.code, error::NOT_FOUND);
+
+    for a in ["focus", "minimize"] {
+        let params = json!({"id": 7, "action": a});
+        store().check(&schema_id("WindowActionParams"), &params).unwrap();
+        m.call(&ctx(), "window_action", params).await.unwrap();
+    }
+    // close is its own (audited) method, never a window_action
+    let e = m.call(&ctx(), "window_action", json!({"id": 7, "action": "close"})).await.unwrap_err();
+    assert_eq!(e.code, error::INVALID_PARAMS);
+    store().check(&schema_id("CloseWindowParams"), &json!({"id": 7})).unwrap();
+    m.call(&ctx(), "close_window", json!({"id": 7})).await.unwrap();
+    assert_eq!(*p.acted.lock().unwrap(), vec![(7, "focus".into()), (7, "minimize".into()), (7, "close".into())]);
+    let close = m.methods().iter().find(|s| s.name == "close_window").unwrap();
+    assert_eq!(close.risk, gd_core::Risk::Consequential);
+}
+
+#[tokio::test]
+async fn lists_and_moves_open_windows() {
+    let p = Arc::new(FakePlacer::default());
+    let m = module(Arc::new(Fake::default())).with_placer(p.clone());
+    let caps = m.probe(&host()).await;
+    assert!(caps.iter().any(|c| c.id == "apps.windows" && c.status == CapStatus::Available));
+    let v = m.call(&ctx(), "windows", json!({})).await.unwrap();
+    store().check(&schema_id("WindowsResult"), &v).unwrap();
+    assert_eq!(v["windows"][0]["title"], "Notes");
+    let params = json!({"id": 7, "monitor": "HDMI-1", "fx": 0.5, "fy": 0.25});
+    store().check(&schema_id("MoveWindowParams"), &params).unwrap();
+    m.call(&ctx(), "move_window", params).await.unwrap();
+    assert_eq!(p.moved.lock().unwrap()[0], (7, "HDMI-1".into(), 0.5, 0.25));
+    // gone window: not found; no params: invalid; fx out of range is clamped
+    let e = m.call(&ctx(), "move_window", json!({"id": 8, "monitor": "HDMI-1"})).await.unwrap_err();
+    assert_eq!(e.code, error::NOT_FOUND);
+    assert_eq!(p.moved.lock().unwrap()[1].2, -1.0);
+    let e = m.call(&ctx(), "move_window", json!({"monitor": "HDMI-1"})).await.unwrap_err();
+    assert_eq!(e.code, error::INVALID_PARAMS);
+    m.call(&ctx(), "move_window", json!({"id": 7, "monitor": "HDMI-1", "fx": 9.0})).await.unwrap();
+    assert_eq!(p.moved.lock().unwrap()[2].2, 1.0);
+}
+
+#[tokio::test]
+async fn without_the_extension_windows_are_unsupported() {
+    let m = module(Arc::new(Fake::default()));
+    let caps = m.probe(&host()).await;
+    assert!(caps.iter().any(|c| c.id == "apps.windows" && c.status == CapStatus::Unsupported));
+    let e = m.call(&ctx(), "windows", json!({})).await.unwrap_err();
+    assert_eq!(e.code, error::UNSUPPORTED);
 }
 
 #[tokio::test]

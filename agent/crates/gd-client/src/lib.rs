@@ -188,12 +188,20 @@ pub async fn pair(
 pub struct Options {
     /// How often to ping. The host closes sessions that are quiet for 15 s.
     pub ping_every: Duration,
+    /// A ping unanswered for this long ends the session. Without it, a session
+    /// cut off silently (the laptop slept or changed network, the PC went to
+    /// sleep) looks open until TCP gives up, which can take many minutes.
+    pub ping_timeout: Duration,
     pub call_timeout: Duration,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Self { ping_every: Duration::from_secs(5), call_timeout: Duration::from_secs(35) }
+        Self {
+            ping_every: Duration::from_secs(5),
+            ping_timeout: Duration::from_secs(15),
+            call_timeout: Duration::from_secs(35),
+        }
     }
 }
 
@@ -293,7 +301,9 @@ impl Client {
                 if c.closed.is_cancelled() {
                     break;
                 }
-                let _ = c.call("session.ping", json!({})).await;
+                if !c.check(c.opts.ping_timeout).await {
+                    break;
+                }
             }
         });
         Ok(client)
@@ -306,6 +316,24 @@ impl Client {
 
     pub fn close(&self) {
         self.closed.cancel();
+    }
+
+    /// The address this session was opened at.
+    pub fn addr(&self) -> &str {
+        &self.host.addr
+    }
+
+    /// Whether the PC still answers on this session, asked with one ping. No
+    /// answer within `wait` closes the session; an answer leaves it alone.
+    pub async fn check(&self, wait: Duration) -> bool {
+        match tokio::time::timeout(wait, self.call("session.ping", json!({}))).await {
+            // any reply counts, a refusal (rate limited) too
+            Ok(Ok(_) | Err(ClientError::Rpc(_))) if !self.closed.is_cancelled() => true,
+            _ => {
+                self.close();
+                false
+            }
+        }
     }
 
     async fn request(

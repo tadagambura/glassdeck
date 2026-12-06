@@ -42,7 +42,7 @@ Each owner works in their own worktree. A change to the other's files goes throu
 
   | Method | Does |
   |---|---|
-  | `session.hello` | Returns the protocol version, `host` (`id`, `facts`, and `macs`: the MAC addresses of the PC's physical Ethernet and Wi-Fi interfaces, wired first, for Wake-on-LAN), this device's record, the capability list (ARCHITECTURE §4.2) and `methods`: every method as `{ method, scope, risk }`, risk being `read`, `benign`, `consequential` or `destructive`, so a deck can choose how to confirm it. A deck must cope without `methods`, because older agents don't send it. The agent also probes every module once at startup, so calls work before the first hello |
+  | `session.hello` | Returns the protocol version, `host` (`id`, `facts`, and `macs`: the MAC addresses of the PC's physical Ethernet and Wi-Fi interfaces, wired first, for Wake-on-LAN; and `addrs`: `"ip:port"` for each private IPv4 address the agent can be reached at on its LAN, read afresh on every hello, so a deck can still find the PC when Tailscale or DNS is down. Older agents don't send `addrs`), this device's record, the capability list (ARCHITECTURE §4.2) and `methods`: every method as `{ method, scope, risk }`, risk being `read`, `benign`, `consequential` or `destructive`, so a deck can choose how to confirm it. A deck must cope without `methods`, because older agents don't send it. The agent also probes every module once at startup, so calls work before the first hello |
   | `session.subscribe` | `{topic, params}` → `{sub}`. The reply always arrives before the first event. Events look like `{"method":"event","params":{"sub","topic","data","ts"}}`; a final event with `"ended": true` means the stream finished. |
   | `session.unsubscribe` | `{sub}` |
   | `session.ping` | Heartbeat. The deck sends one every 5 s; the host closes a session that is quiet for 15 s. |
@@ -165,7 +165,7 @@ pub struct Capability {
 | `audio` | 88 | `mixer`, `set_volume`, `set_mute`, `set_default`, `app_volume` | `audio.mixer` | `audio` / Benign |
 | `soundboard` | 88 | `list`, `play`, `stop`, `update`, `delete`, `upload_token` | `soundboard.playing` | `audio` / Benign; `delete` Consequential |
 | `media` | 88 | `players`, `play_pause`, `next`, `prev` (MPRIS) | `media.now_playing` | `media` / Benign |
-| `apps` | 88 | `list`, `launch`, `icon_token` | n/a | `apps.launch` / Benign |
+| `apps` | 88 | `list`, `launch`, `icon_token`; `windows`, `move_window`, `arrange_window`, `window_action`, `close_window` | n/a | `apps.launch` / Benign; `apps.windows` (Read / Benign; `close_window` Consequential; needs the GNOME windows extension, v3 for snapping, focus, minimise and close) |
 | `power` | 88 | `lock`, `suspend`, `reboot`, `shutdown`, `cancel` (logind) | n/a | `power.lock` Benign; the rest `power.shutdown` / Destructive |
 | `services` | 52 | `list` (system and user units), `start`, `stop`, `restart`, `enable`, `disable` (systemd over D-Bus; protected units can't be stopped) | n/a | `list` `monitor.read` / Read; start, stop, restart `services.control` / Consequential; enable, disable `services.manage` / Destructive. Never asks polkit interactively: a refusal is a plain error |
 | `windows` | later | GNOME Shell extension needed | n/a | n/a |

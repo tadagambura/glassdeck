@@ -2,7 +2,7 @@
 
 Follows the brief's priority order. Each phase ends with a working, tested product, and **a phase isn't done until its features work end to end on real hardware**. A page that only draws doesn't count. The design is in [ARCHITECTURE.md](ARCHITECTURE.md); the starting point is in [AUDIT.md](AUDIT.md).
 
-Status key: ☐ not started · ◐ in progress · ☑ done (verified on hardware)
+Status key: ☐ not started · ◐ in progress · ☑ done (verified on hardware) · ☒ removed
 
 ---
 
@@ -92,7 +92,9 @@ Depends on X1, X2 and D5.
 
 | | Work |
 |---|---|
-| ☐ | GNOME Wayland: portal VIRTUAL stream, NVENC/VA encode, WebRTC, input through the RemoteDesktop portal, heartbeat release, emergency disconnect |
+| ◐ | GNOME Wayland: Mutter virtual monitor, NVENC/x264 encode over GlassDeck's own stream (not WebRTC), input through RemoteDesktop, heartbeat release, emergency disconnect. Verified on the i7 + EliteBook: other screens kept exactly (portrait RTK), placed left of main by default (#80, #87), video frames over 64 KiB (#93). Adaptive bitrate and quality presets merged (#101), not yet checked on the deck. |
+| ◐ | Windows deck (Tada's EliteBook, touchscreen): touch, pen, mouse and keyboard ☑; trackpad mode (#98) and on-screen keyboard with sticky modifiers (#99) merged, not yet tried on the touchscreen |
+| ◐ | Displays › Monitors: arrangement with 15 s keep/revert ☑ (read-only checked; first real change is Tada's); brightness over DDC/CI (#109) and saved layouts (#110) in review, checked live on the i7 with the agent's code only |
 | ☐ | Android native display activity: MediaCodec low latency, touch, trackpad mode, Bluetooth keyboard and mouse, modifier keys, adaptive bitrate |
 | ☐ | Windows: chosen IddCx driver, DXGI capture, hardware encode, CCD arrangement |
 | ☐ | KDE, Sway and X11 backends reported with an honest status |
@@ -109,7 +111,7 @@ Depends on X1, X2 and D5.
 
 | | Work |
 |---|---|
-| ◐ | Widget registry (#59; dashboards saved on the deck, hub sync still to do). Add, remove, resize and move widgets. Several saved dashboards, synced through the hub. |
+| ☒ | Widget registry (#59). Removed on 2026-12-05 at Tada's request: its widgets duplicated the Sys Health cards. Sys Health now has one card per metric, with its gauge inside. The hub's `hub.boards` store is still in the agent, but no deck uses it. |
 | ☑ | Command palette across hosts, services and modules, with confirmation driven by each action's risk level |
 
 ---

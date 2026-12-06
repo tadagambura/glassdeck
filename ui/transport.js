@@ -59,8 +59,12 @@
     return {
       kind: 'tauri',
       deviceName: () => invoke('gd_device_name'),
-      /** -> [{ id, name, addr, online }] */
+      /** -> [{ id, name, addr, via?, online, can_wake }]; via is the address the
+          open session uses (a LAN one when addr didn't answer) */
       hosts: () => invoke('gd_hosts'),
+      /** The same list after asking every paired PC right now (tailnet and LAN):
+          hosts() only knows about open sessions. Takes seconds if one is off. */
+      refresh: () => invoke('gd_refresh'),
       /** -> { protocol, host: { id, facts }, device, capabilities } */
       hello: (host) => invoke('gd_hello', { host }),
       /** -> the method's result. A destructive method first throws code -32004
@@ -99,6 +103,8 @@
       /** Wake-on-LAN to a paired PC that's off. Works once the deck has
           connected to it while it was on (hosts()[].can_wake). */
       wake: (host) => invoke('gd_wake', { host }),
+      /** This deck's own network: [{ name, network, ip, gateway }] (Windows decks). */
+      localNet: () => invoke('gd_local_net'),
       /** Opens a stream a method handed out ({ path: '/v1/stream/<token>' },
           e.g. display.start). onData(ArrayBuffer) gets each binary message;
           onEnd(err) once, when the PC or the network ends it (err null if
@@ -131,6 +137,9 @@
       app: {
         fullscreen: (on) => invoke('deck_fullscreen', { on: !!on }),
         keepAwake: (on) => invoke('deck_keep_awake', { on: !!on }),
+        /** Opens a PC's screen in the system's remote desktop client
+            (mstsc on Windows) at a host name or IP, with `user` filled in. */
+        remoteDesktop: (target, user) => invoke('deck_remote_desktop', { target: String(target || ''), user: user ? String(user) : null }),
       },
     };
   }
@@ -192,6 +201,7 @@
         const h = cfg.host();
         return h ? [{ id: h, name: h, addr: h, online: true }] : [];
       },
+      refresh() { return this.hosts(); },
       async hello() { throw unsupported('session.hello'); },
       async call(host, method, params = {}) {
         const f = V1[method];

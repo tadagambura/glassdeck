@@ -16,6 +16,7 @@ gd-net.workspace = true
 async-trait.workspace = true
 clap.workspace = true
 futures.workspace = true
+if-addrs = "0.15"
 serde.workspace = true
 serde_json.workspace = true
 time.workspace = true
@@ -32,12 +33,14 @@ gd-mod-power = { path = "../gd-mod-power" }
 gd-mod-services = { path = "../gd-mod-services" }
 gd-mod-hub = { path = "../gd-mod-hub" }
 gd-mod-registry = { path = "../gd-mod-registry" }
+gd-client = { path = "../gd-client" }
 gd-mod-net = { path = "../gd-mod-net" }
 gd-mod-process = { path = "../gd-mod-process" }
 gd-mod-soundboard = { path = "../gd-mod-soundboard" }
 gd-mod-system = { path = "../gd-mod-system" }
 
 [dev-dependencies]
+zbus = { workspace = true, features = ["service"] }
 tempfile.workspace = true
 
 [lints]

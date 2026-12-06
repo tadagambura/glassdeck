@@ -19,6 +19,17 @@ pub enum Event {
         #[serde(default)]
         buttons: u32,
     },
+    /// Trackpad mode: relative motion in fractions of the display's size.
+    /// Moves the real pointer, so it carries on past the display's edge onto
+    /// the PC's other screens (`pointer` is pinned to the virtual monitor).
+    Move {
+        #[serde(default)]
+        dx: f64,
+        #[serde(default)]
+        dy: f64,
+        #[serde(default)]
+        buttons: u32,
+    },
     Wheel {
         #[serde(default)]
         dx: f64,
@@ -36,7 +47,17 @@ pub enum Event {
         down: bool,
     },
     Keyframe,
-    Stats {},
+    /// Every 2 s from the deck; older decks send only decoded/dropped.
+    Stats {
+        #[serde(default)]
+        decoded: u64,
+        #[serde(default)]
+        dropped: u64,
+        #[serde(default)]
+        backlog: u32,
+        #[serde(default)]
+        jitter_ms: Option<f64>,
+    },
 }
 
 #[derive(Debug, Deserialize, PartialEq, Clone, Copy)]
@@ -75,6 +96,25 @@ impl Input {
         (unit(x) * (self.width - 1.0), unit(y) * (self.height - 1.0))
     }
 
+    /// A relative move in fractions of the display → logical pixels; `None`
+    /// for no motion. One message moves at most a display's width or height.
+    fn delta(&self, dx: f64, dy: f64) -> Option<(f64, f64)> {
+        let f = |v: f64| if v.is_finite() { v.clamp(-1.0, 1.0) } else { 0.0 };
+        let (mx, my) = (f(dx) * self.width, f(dy) * self.height);
+        (mx != 0.0 || my != 0.0).then_some((mx, my))
+    }
+
+    /// Presses and releases whatever changed since the last message.
+    async fn set_buttons(&mut self, vm: &VirtualMonitor, buttons: u32) {
+        let changed = buttons ^ self.buttons;
+        for (bit, code) in BUTTONS {
+            if changed & bit != 0 {
+                vm.button(code, buttons & bit != 0).await;
+            }
+        }
+        self.buttons = buttons;
+    }
+
     /// A free touch slot for `id`, or the one it already has.
     fn slot(&mut self, id: i64) -> Option<u32> {
         if let Some(&s) = self.touches.get(&id) {
@@ -88,19 +128,28 @@ impl Input {
         Some(s)
     }
 
-    pub async fn handle(&mut self, vm: &VirtualMonitor, text: &str) {
-        let Ok(ev) = serde_json::from_str::<Event>(text) else { return };
+    /// Acts on one message from the deck; a stats report is handed back.
+    pub async fn handle(&mut self, vm: &VirtualMonitor, text: &str) -> Option<crate::abr::Report> {
+        let Ok(ev) = serde_json::from_str::<Event>(text) else { return None };
         match ev {
+            Event::Stats { decoded, dropped, backlog, jitter_ms } => {
+                return Some(crate::abr::Report {
+                    decoded,
+                    dropped,
+                    backlog,
+                    jitter_ms: jitter_ms.filter(|j| j.is_finite()).unwrap_or(0.0),
+                });
+            }
             Event::Pointer { x, y, buttons } => {
                 let (px, py) = self.px(x, y);
                 vm.pointer(px, py).await;
-                let changed = buttons ^ self.buttons;
-                for (bit, code) in BUTTONS {
-                    if changed & bit != 0 {
-                        vm.button(code, buttons & bit != 0).await;
-                    }
+                self.set_buttons(vm, buttons).await;
+            }
+            Event::Move { dx, dy, buttons } => {
+                if let Some((mx, my)) = self.delta(dx, dy) {
+                    vm.pointer_relative(mx, my).await;
                 }
-                self.buttons = buttons;
+                self.set_buttons(vm, buttons).await;
             }
             Event::Wheel { dx, dy } if dx.is_finite() && dy.is_finite() => {
                 vm.axis(dx.clamp(-2000.0, 2000.0), dy.clamp(-2000.0, 2000.0)).await;
@@ -136,6 +185,7 @@ impl Input {
             // key frames come every 2 s and after any drop
             _ => {}
         }
+        None
     }
 
     /// What `release_all` must let go of: held buttons (evdev codes), touch
@@ -181,9 +231,18 @@ mod tests {
             p(r#"{"t":"touch","id":3,"phase":"down","x":0,"y":1}"#),
             Event::Touch { id: 3, phase: Phase::Down, x: 0.0, y: 1.0 }
         );
+        assert_eq!(p(r#"{"t":"move","dx":-0.01,"dy":0.02}"#), Event::Move { dx: -0.01, dy: 0.02, buttons: 0 });
+        assert_eq!(p(r#"{"t":"move","buttons":2}"#), Event::Move { dx: 0.0, dy: 0.0, buttons: 2 });
         assert_eq!(p(r#"{"t":"key","code":30,"down":true}"#), Event::Key { code: 30, down: true });
         assert_eq!(p(r#"{"t":"keyframe"}"#), Event::Keyframe);
-        assert_eq!(p(r#"{"t":"stats","decoded":5,"dropped":0,"rtt_ms":12}"#), Event::Stats {});
+        assert_eq!(
+            p(r#"{"t":"stats","decoded":5,"dropped":0,"rtt_ms":12}"#),
+            Event::Stats { decoded: 5, dropped: 0, backlog: 0, jitter_ms: None }
+        );
+        assert_eq!(
+            p(r#"{"t":"stats","decoded":5,"dropped":1,"backlog":4,"jitter_ms":7.5}"#),
+            Event::Stats { decoded: 5, dropped: 1, backlog: 4, jitter_ms: Some(7.5) }
+        );
         assert!(serde_json::from_str::<Event>(r#"{"t":"exec","cmd":"rm"}"#).is_err());
     }
 
@@ -201,6 +260,15 @@ mod tests {
             i.slot(1000 + n);
         }
         assert_eq!(i.touches.len(), MAX_TOUCHES);
+    }
+
+    #[test]
+    fn relative_moves_are_in_display_fractions_and_bounded() {
+        let i = Input::new(1920, 1080);
+        assert_eq!(i.delta(0.5, -0.25), Some((960.0, -270.0)));
+        assert_eq!(i.delta(0.0, 0.0), None, "a click alone doesn't move");
+        assert_eq!(i.delta(f64::NAN, f64::INFINITY), None);
+        assert_eq!(i.delta(-40.0, 3.0), Some((-1920.0, 1080.0)));
     }
 
     #[test]
