@@ -559,7 +559,7 @@ function deckMonitorsPage(sec) {
     // whichever leaves the screens bigger (a portrait one needs the height).
     const main = sec.querySelector('[data-main]'), foot = sec.querySelector('.mon-foot');
     const fullW = stage.clientWidth || 800;
-    const fullH = window.innerHeight - stage.getBoundingClientRect().top - 28 - (dirty ? 56 : 0);
+    const fullH = window.innerHeight - stage.getBoundingClientRect().top - 30 - (dirty ? 60 : 0);
     const SIDE = 132 + 8, ROW = 54 + 8; // .mon-foot and its gap, in deck.css
     let W = fullW, H = Math.max(300, Math.round(fullH - (foot ? ROW : 0)));
     let fit = MonLayout.fit(screens, W, H);
