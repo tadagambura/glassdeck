@@ -20,6 +20,20 @@ const MonLayout = {
     return { w, h };
   },
 
+  /** The arrangement as big as it goes in W×H px, centred, with a little gap
+      between screens so each reads as its own: {k, rects}, k in px per
+      layout unit. */
+  fit(screens, W, H, pad = 8, gap = 10) {
+    const minX = Math.min(...screens.map((s) => s.x)), minY = Math.min(...screens.map((s) => s.y));
+    const maxX = Math.max(...screens.map((s) => s.x + s.w)), maxY = Math.max(...screens.map((s) => s.y + s.h));
+    const gx = (s) => screens.filter((o) => o !== s && o.x + o.w <= s.x).length;
+    const gy = (s) => screens.filter((o) => o !== s && o.y + o.h <= s.y).length;
+    const nx = Math.max(0, ...screens.map(gx)), ny = Math.max(0, ...screens.map(gy));
+    const k = Math.min((W - 2 * pad - nx * gap) / Math.max(1, maxX - minX), (H - 2 * pad - ny * gap) / Math.max(1, maxY - minY));
+    const ox = (W - (maxX - minX) * k - nx * gap) / 2, oy = (H - (maxY - minY) * k - ny * gap) / 2;
+    return { k, rects: screens.map((s, i) => ({ s, i, k, l: ox + (s.x - minX) * k + gx(s) * gap, t: oy + (s.y - minY) * k + gy(s) * gap, w: s.w * k, h: s.h * k })) };
+  },
+
   overlaps(a, b) {
     return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
   },
@@ -159,8 +173,8 @@ function deckMonitorsPage(sec) {
     sec.innerHTML = `
       <div class="card deck-card deck-wide mon-card-main">
         <div class="mon-apps" data-noswipe>${apps.length ? apps.map((x, i) => `<button class="btn mon-app${pick === x.id ? ' on' : ''}" type="button" data-a="${i}">${appIcon(x.id, x.name)}${esc(x.name)}${x.running ? ' <i class="mon-dot" title="running"></i>' : ''}</button>`).join('') : `<span class="c-sub">${esc(appsErr || 'Reading your apps…')}</span>`}</div>
-        <div class="mon-stage" data-stage data-noswipe></div>
-        ${wins.length ? `<div class="mon-foot">${dropsHtml()}<div class="mon-tray" data-tray data-noswipe><span class="mon-tray-l">Minimised</span></div></div>` : ''}
+        <div class="mon-main" data-main><div class="mon-stage" data-stage data-noswipe></div>
+        ${wins.length ? `<div class="mon-foot">${dropsHtml()}<div class="mon-tray" data-tray data-noswipe><span class="mon-tray-l">Minimised</span></div></div>` : ''}</div>
         ${err ? `<p class="deck-err">${esc(err)}</p>` : ''}
         ${dirty ? `<div class="row mon-actions">
           <button class="btn primary" type="button" data-apply ${canArrange() && !busy ? '' : 'disabled'}>Apply</button>
@@ -241,7 +255,9 @@ function deckMonitorsPage(sec) {
       held = true;
       const over = (ev) => {
         const el = document.elementFromPoint(ev.clientX, ev.clientY);
-        return el && el.closest('.mon-box:not(.virt)');
+        // a screen's name lies on top of it
+        const label = el && el.closest('.mon-label:not(.virt)');
+        return label ? sec.querySelector(`.mon-box[data-b="${label.dataset.n}"]`) : el && el.closest('.mon-box:not(.virt)');
       };
       const move = (ev) => {
         if (!ghost && Math.hypot(ev.clientX - sx, ev.clientY - sy) < 8) return;
@@ -307,6 +323,8 @@ function deckMonitorsPage(sec) {
       const layer = document.createElement('div');
       layer.className = 'mon-wins';
       box.appendChild(layer);
+      const name = stage.querySelector(`.mon-label[data-n="${r.i}"]`);
+      const nameL = r.w - name.offsetWidth, nameH = name.offsetHeight;
       const mine = wins.filter((w) => !w.minimized && w.connector === r.s.connector);
       for (const w of mine) {
         const k = r.k;
@@ -322,6 +340,8 @@ function deckMonitorsPage(sec) {
         Object.assign(el.style, { left: `${l}px`, top: `${t}px`, width: `${ww}px`, height: `${wh}px` });
         el.innerHTML = `<div class="mon-win-bar">${appIcon(w.app_id, winName(w))}<span>${esc(w.title || winName(w))}</span></div>`;
         layer.appendChild(el);
+        // its title stops short of the screen's name in the corner
+        if (t < nameH - 8 && l + ww > nameL) el.firstElementChild.style.paddingRight = `${Math.max(8, Math.min(ww - 40, l + ww - nameL))}px`;
         wireWindow(el, w, stage, rects);
       }
     }
@@ -380,9 +400,12 @@ function deckMonitorsPage(sec) {
           drops.forEach((d) => d.classList.add('ready'));
         }
         const drop = drops.find((d) => within(ev, d.getBoundingClientRect()));
-        // over Minimise or Close the window sits above it, not on top of it
-        const gy = drop ? drop.getBoundingClientRect().top - st.gh - 10 : ev.clientY - st.gh / 2;
-        st.ghost.style.transform = `translate(${ev.clientX - st.gw / 2}px, ${gy}px)`;
+        let gx = ev.clientX - st.gw / 2, gy = ev.clientY - st.gh / 2;
+        if (drop) { // the window sits beside or above Minimise and Close, not on top
+          const d = drop.getBoundingClientRect();
+          if (drop.closest('.mon-side')) { gx = d.right + 10; gy = Math.min(gy, window.innerHeight - st.gh - 10); } else gy = d.top - st.gh - 10;
+        }
+        st.ghost.style.transform = `translate(${gx}px, ${gy}px)`;
         clear();
         drops.forEach((d) => d.classList.toggle('over', d === drop));
         const was = st.target;
@@ -531,27 +554,27 @@ function deckMonitorsPage(sec) {
 
   function drawStage() {
     const stage = sec.querySelector('[data-stage]');
-    // as big as the page allows: down to the bottom of the screen, less
-    // the tray and the Apply row under it
-    const below = 24 + (sec.querySelector('[data-tray]') ? 72 : 0) + (dirty ? 56 : 0);
-    const W = stage.clientWidth || 800;
-    const H = Math.max(300, Math.round(window.innerHeight - stage.getBoundingClientRect().top - below));
-    const pad = 16, top = 52, gap = 14;
-    const minX = Math.min(...screens.map((s) => s.x)), minY = Math.min(...screens.map((s) => s.y));
-    const maxX = Math.max(...screens.map((s) => s.x + s.w)), maxY = Math.max(...screens.map((s) => s.y + s.h));
-    // a little gap between screens, so each reads as its own
-    const gx = (s) => screens.filter((o) => o !== s && o.x + o.w <= s.x).length;
-    const gy = (s) => screens.filter((o) => o !== s && o.y + o.h <= s.y).length;
-    const nx = Math.max(0, ...screens.map(gx)), ny = Math.max(0, ...screens.map(gy));
-    const k = Math.min((W - 2 * pad - nx * gap) / Math.max(1, maxX - minX), (H - top - pad - ny * gap) / Math.max(1, maxY - minY));
-    const ox = (W - (maxX - minX) * k - nx * gap) / 2, oy = top + (H - top - pad - (maxY - minY) * k - ny * gap) / 2;
-    const rects = screens.map((s, i) => ({ s, i, k, l: ox + (s.x - minX) * k + gx(s) * gap, t: oy + (s.y - minY) * k + gy(s) * gap, w: s.w * k, h: s.h * k }));
+    // as big as the page allows, down to the bottom of the screen. Minimise,
+    // Close and the tray go under the screens or in a column on their left,
+    // whichever leaves the screens bigger (a portrait one needs the height).
+    const main = sec.querySelector('[data-main]'), foot = sec.querySelector('.mon-foot');
+    const fullW = stage.clientWidth || 800;
+    const fullH = window.innerHeight - stage.getBoundingClientRect().top - 28 - (dirty ? 56 : 0);
+    const SIDE = 132 + 8, ROW = 54 + 8; // .mon-foot and its gap, in deck.css
+    let W = fullW, H = Math.max(300, Math.round(fullH - (foot ? ROW : 0)));
+    let fit = MonLayout.fit(screens, W, H);
+    if (foot) {
+      const sideH = Math.max(300, Math.round(fullH));
+      const side = MonLayout.fit(screens, fullW - SIDE, sideH);
+      if (side.k > fit.k * 1.03) { W = fullW - SIDE; H = sideH; fit = side; main.classList.add('mon-side'); }
+    }
+    const rects = fit.rects;
     stage.style.height = `${H}px`;
     stage.innerHTML = rects.map(({ s, i, l, t, w, h }) => `<div class="mon-box${s.primary ? ' main' : ''}${s.virtual ? ' virt' : ''}${open === s.connector ? ' sel' : ''}" data-b="${i}" aria-label="${esc(s.name)}"
       style="left:${l}px;top:${t}px;width:${w}px;height:${h}px">
       <small>${s.w}×${s.h}</small></div>
-      <button class="btn mon-label${open === s.connector ? ' on' : ''}${s.virtual ? ' virt' : ''}" type="button" data-n="${i}" aria-expanded="${open === s.connector}"
-        style="left:${l + w / 2}px;top:${t - 4}px">${esc(s.name)}${s.primary ? ' ★' : ''}</button>`).join('');
+      <button class="mon-label${open === s.connector ? ' on' : ''}${s.virtual ? ' virt' : ''}" type="button" data-n="${i}" aria-expanded="${open === s.connector}"
+        style="left:${l + w}px;top:${t}px;max-width:${Math.max(44, w * 0.6)}px"><span>${esc(s.name)}${s.primary ? ' ★' : ''}</span></button>`).join('');
     stage.querySelectorAll('[data-n]').forEach((b) => wireLabel(b, rects[+b.dataset.n], stage));
     const os = open && screens.find((x) => x.connector === open);
     if (os) {
@@ -560,7 +583,7 @@ function deckMonitorsPage(sec) {
       const or = rects.find((r) => r.s === os);
       const cx = or.l + or.w / 2;
       pop.style.left = `${Math.max(8, Math.min(W - pop.offsetWidth - 8, cx - pop.offsetWidth / 2))}px`;
-      pop.style.top = `${Math.max(4, or.t + 4)}px`;
+      pop.style.top = `${Math.max(4, Math.min(H - pop.offsetHeight - 6, or.t + 40))}px`; // under the name if it fits
       wirePop(pop);
     }
     drawWindows(stage, rects);
