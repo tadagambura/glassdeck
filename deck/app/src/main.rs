@@ -178,6 +178,8 @@ fn gd_forget(app: S<'_>, host: String) -> Result<(), DeckError> {
 
 fn main() {
     tauri::Builder::default()
+        // first, so a second launch exits before it opens a window or the key store
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| kiosk::bring_to_front(app)))
         .manage(kiosk::Awake::default())
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::Focused(focused) = event {

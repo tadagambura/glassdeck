@@ -13,6 +13,7 @@ tauri-build = { version = "2", features = [] }
 gd-deck = { path = "../core" }
 serde_json = "1"
 tauri = { version = "2", features = [] }
+tauri-plugin-single-instance = "2"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_System_Power"] }
