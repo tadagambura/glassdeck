@@ -278,16 +278,12 @@ async fn run(paths: Paths) -> Result<(), String> {
         tokio::spawn(control::serve(ctl, ctx, stop.clone()));
     }
 
-    let _advert = match (cfg.advertise, system_bus) {
-        (true, Some(bus)) => match advertise::start(&bus, &name, cfg.port(), server.host_id()).await {
-            Ok(a) => Some(a),
-            Err(e) => {
-                tracing::warn!(error = %e, "couldn't announce on the LAN (is avahi-daemon running?)");
-                None
-            }
-        },
-        _ => None,
-    };
+    if cfg.advertise
+        && let Some(bus) = system_bus
+    {
+        let service = advertise::Service { name, port: cfg.port(), host_id: server.host_id().to_string() };
+        advertise::start(bus, service, stop.clone());
+    }
 
     tracing::info!(host_id = %server.host_id(), listen = ?listening, modules = ?ids, "GlassDeck agent ready");
     wait_for_signal().await;
