@@ -19,18 +19,21 @@ const shPctCls = (p) => (p == null ? '' : p >= 90 ? 'bad' : p >= 75 ? 'warn' : '
 const shTempCls = (c) => (c == null ? '' : c >= 85 ? 'bad' : c >= 70 ? 'warn' : '');
 const shClamp = (v) => Math.max(0, Math.min(100, v));
 
-/** A round % gauge. `size` 'sm' for the small ones in a list. A null `pct`
-    (the PC sent no reading) shows a dash; cards leave the ring out where they can. */
+/** A round % gauge, or nothing without a reading: an empty ring would look like
+    0%. The card says why in words (shNone). `size` 'sm' is for lists. */
 function shGauge(label, pct, size = '') {
-  const known = pct != null;
-  return `<div class="sh-ring ${size} ${shPctCls(pct)}" style="--p:${known ? shClamp(pct) : 0}" role="img"
-      aria-label="${esc(label)} ${known ? `${Math.round(pct)}%` : 'not available'}"><b>${known ? Math.round(pct) : '–'}${known ? '<small>%</small>' : ''}</b></div>`;
+  if (pct == null) return '';
+  return `<div class="sh-ring ${size} ${shPctCls(pct)}" style="--p:${shClamp(pct)}" role="img"
+      aria-label="${esc(label)} ${Math.round(pct)}%"><b>${Math.round(pct)}<small>%</small></b></div>`;
 }
+
+/** "<label>: not available", and why. */
+const shNone = (label, why) => `<div class="sh-temp none"><div class="sh-temp-top"><span>${esc(label)}</span><b>not available</b></div><span class="hint">${esc(why)}</span></div>`;
 
 /** A temperature bar on a 0–100 °C scale, marked where it turns amber (70) and red (85).
     `why` replaces the bar when the PC has no reading. */
 function shTempBar(c, why) {
-  if (c == null) return `<div class="sh-temp none"><div class="sh-temp-top"><span>Temperature</span><b>not available</b></div><span class="hint">${esc(why)}</span></div>`;
+  if (c == null) return shNone('Temperature', why);
   return `<div class="sh-temp ${shTempCls(c)}" role="img" aria-label="Temperature ${Math.round(c)}°C">
       <div class="sh-temp-top"><span>Temperature</span><b>${Math.round(c)}°C</b></div>
       <div class="sh-temp-bar"><i style="width:${shClamp(c)}%"></i><s style="left:70%"></s><s style="left:85%"></s></div></div>`;
@@ -84,7 +87,7 @@ function deckRenderHealth(sec) {
     ]);
     return card('Processor', info && info.cpu ? info.cpu.model : '', `
       <div class="sh-main">${shGauge('Processor', cpu.util_pct)}<div class="sh-side">${shTempBar(cpu.temp_c, noTemp())}${facts}</div></div>
-      ${deckSpark(hist.cpu, 'cpu')}${cores ? `<div class="hl-cores">${cores}</div>` : ''}`);
+      ${deckSpark(hist.cpu, 'cpu')}${cores ? `<div class="hl-cores" style="--n:${cpu.per_core_pct.length}">${cores}</div>` : ''}`);
   }
 
   function memCard(t) {
@@ -107,11 +110,14 @@ function deckRenderHealth(sec) {
       const facts = shFacts([
         ['Power', g.power_w != null ? `${Math.round(g.power_w)} W` : ''],
         ['Fan', g.fan_pct != null ? `${Math.round(g.fan_pct)}%` : ''],
+        // Windows gives what's in use but not the card's total
+        ['VRAM in use', !g.mem_total_bytes && g.mem_used_bytes != null ? fmtBytes(g.mem_used_bytes) : ''],
       ]);
-      const vram = g.mem_total_bytes ? shMeter('Video memory', (100 * g.mem_used_bytes) / g.mem_total_bytes, `${fmtBytes(g.mem_used_bytes)} of ${fmtBytes(g.mem_total_bytes)}`) : '';
+      const use = g.util_pct == null ? shNone('Usage', shWhy('system.gpu', "This PC doesn't report it")) : '';
+      const vram = g.mem_total_bytes ? shMeter('VRAM', (100 * g.mem_used_bytes) / g.mem_total_bytes, `${fmtBytes(g.mem_used_bytes)} of ${fmtBytes(g.mem_total_bytes)}`) : '';
       return card(gpus.length > 1 ? `Graphics ${i + 1}` : 'Graphics', g.name || '', `
-        <div class="sh-main">${shGauge('Graphics', g.util_pct)}<div class="sh-side">${shTempBar(g.temp_c, noTemp())}${vram}${facts}</div></div>
-        ${deckSpark(hist.gpu[i] || [], 'gpu')}`);
+        <div class="sh-main">${shGauge('Graphics', g.util_pct)}<div class="sh-side">${use}${shTempBar(g.temp_c, noTemp())}${vram}${facts}</div></div>
+        ${g.util_pct == null ? '' : deckSpark(hist.gpu[i] || [], 'gpu')}`);
     }).join('');
   }
 

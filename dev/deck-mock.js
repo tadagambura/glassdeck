@@ -10,7 +10,8 @@
      &pcs=0       start with no paired PC (first run: the Add a PC sheet)
      &offline=1   the PC doesn't answer (the offline banner, Wake PC)
      &tele=i7    Sys Health shows a real reading taken on the i7
-     &tele=windows  telemetry as the Windows agent sends it (no temperatures or GPU)
+     &tele=windows  telemetry shaped like the Windows agent's (GPU use, no GPU temperature)
+     &tele=windows-bare  the same, when Windows shares no temperatures or GPU use
 
    Pages add their own answers, in the console or a dev script:
      GD_MOCK.on('process.list', (params) => ({ processes: [...] }))   a method
@@ -148,19 +149,22 @@
     }],
   ]);
   // &tele=i7 replays a real reading from the i7 (protocol/v1/examples); &tele=windows
-  // is what the Windows agent sends (no temperatures or GPU yet, PROTOCOL.md §3 rule 4)
+  // and windows-bare have the Windows agent's shape (portable.rs), values made up
   const teleMode = new URLSearchParams(location.search).get('tele');
   let i7 = null;
   if (teleMode === 'i7') fetch('/dev/i7-telemetry.json').then((r) => r.json()).then((j) => { i7 = j; });
-  if (teleMode === 'windows') {
+  if (teleMode === 'windows-bare') {
     caps = caps.map((c) => (c.id === 'system.sensors' ? { ...c, status: 'degraded', note: "This PC doesn't share its temperature sensors with GlassDeck." }
-      : c.id === 'system.gpu' ? { ...c, status: 'degraded', note: "GPU readings aren't read on this PC yet." } : c));
+      : c.id === 'system.gpu' ? { ...c, status: 'degraded', note: "Windows doesn't share this graphics card's use, so it's left out." } : c));
   }
   const reading = () => {
     if (teleMode === 'i7') return i7 || { error: 'Loading the i7 reading…' };
     const t = telemetry();
-    if (teleMode === 'windows') {
-      t.cpu.temp_c = null; t.cpu.load_avg = []; t.gpus = []; t.temps = []; t.fans = [];
+    if (teleMode === 'windows' || teleMode === 'windows-bare') {
+      const bare = teleMode === 'windows-bare';
+      t.cpu.load_avg = []; t.fans = [];
+      t.gpus = [{ name: 'Intel(R) Iris(R) Xe Graphics', util_pct: bare ? null : t.gpus[0].util_pct, temp_c: null, fan_pct: null, power_w: null, mem_used_bytes: bare ? null : 9.1e8, mem_total_bytes: null }];
+      if (bare) { t.cpu.temp_c = null; t.temps = []; } else t.temps = [{ id: 'acpi:tz0', chip: 'acpi', label: 'CPU zone', value_c: t.cpu.temp_c }];
       t.disks = [{ name: 'C:', mount: 'C:\\', total_bytes: 2.55e11, free_bytes: 1.02e11, read_bps: null, write_bps: null, temp_c: null }];
     }
     return t;
