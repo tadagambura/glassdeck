@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
 
-const { netGraph, netLayout, isAway, NM_MAX_CTR } = createRequire(import.meta.url)('../ui/deck-netmap.js');
+const { netGraph, netLayout, isAway, netDnsName, NM_MAX_CTR } = createRequire(import.meta.url)('../ui/deck-netmap.js');
 const SNAP = JSON.parse(readFileSync(new URL('./mock-net.json', import.meta.url), 'utf8'));
 
 test('every node and link comes from a source, and links join real nodes', () => {
@@ -166,4 +166,33 @@ test('Device map memory: offline shows the last online state; back online it upd
   const on = netGraph(snap, 'i7', 'mine', [], '', null, mem).nodes.filter((n) => n.label === 'inspiron');
   assert.equal(on.length, 1);
   assert.ok(!on[0].off && on[0].sub === '192.168.1.126');
+});
+
+test('a reverse DNS name is a label with its source: never an identity, and a given name wins', () => {
+  const snap = structuredClone(SNAP);
+  const add = (ip, name) => snap.neighbours.push({ ip, mac: '02:00:00:00:aa:01', dev: 'eno1', state: 'reachable', name, name_src: name && 'reverse-dns' });
+  add('192.168.1.201', 'printer.example');
+  add('192.168.1.202', 'archie-n95'); // borrows the name of one of Tada's machines
+  add('192.168.1.203', 'wrong.example');
+  add('192.168.1.204', null);
+  snap.known = [{ host: 'study-pc', ip: '192.168.1.203', source: 'agent config' }];
+  const at = (view, ip) => netGraph(snap, 'i7', view).nodes.find((n) => n.kind === 'device' && n.data.neighbour.ip === ip);
+  const p = at('building', '192.168.1.201');
+  assert.deepEqual([p.id, p.label, p.sub, p.mine], ['ip:192.168.1.201', 'printer.example', '192.168.1.201 · DNS name', false]);
+  assert.match(p.src, /reverse DNS, not verified/);
+  assert.equal(at('building', '192.168.1.202').mine, false);
+  assert.equal(at('mine', '192.168.1.202'), undefined, "not on Tada's own map");
+  const own = at('building', '192.168.1.203');
+  assert.deepEqual([own.label, own.mine], ['study-pc', true]);
+  assert.doesNotMatch(own.src, /DNS/);
+  assert.equal(at('building', '192.168.1.204').label, '192.168.1.204');
+});
+
+test('a DNS name is untrusted text', () => {
+  const nm = (name, name_src = 'reverse-dns') => netDnsName({ name, name_src });
+  assert.equal(nm('<img src=x onerror=a()>\u202e\n'), 'imgsrcxonerrora');
+  assert.equal(nm('a'.repeat(300)).length, 64);
+  assert.equal(nm('tv.example', 'somewhere'), '', 'only from a source we know');
+  for (const x of [null, undefined, 5, {}]) assert.equal(nm(x), '');
+  assert.equal(netDnsName(null), '');
 });
