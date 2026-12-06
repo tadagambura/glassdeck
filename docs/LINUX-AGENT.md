@@ -27,6 +27,14 @@ loginctl enable-linger "$USER"
 
 The agent then answers decks with no one logged in, but desktop features (media, audio, displays) still need a logged-in graphical session.
 
+It then starts before you log in, and can't see the desktop you log in to later. So also install the unit that restarts it at each login, or Monitors and Extra Display stay unavailable after a reboot:
+
+```sh
+install -Dm644 packaging/glassdeck-login.service ~/.config/systemd/user/glassdeck-login.service
+systemctl --user daemon-reload
+systemctl --user enable glassdeck-login
+```
+
 ## Use
 
 | Command | Does |
