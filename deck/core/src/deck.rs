@@ -41,6 +41,10 @@ const HEAD_START: Duration = Duration::from_millis(500);
 /// One address gets this long, TLS included: on another network, something
 /// else may hold the PC's LAN address, take the connection and say nothing.
 const TRY_FOR: Duration = Duration::from_secs(12);
+/// [`Deck::refresh`]: how long an open session has to answer a ping, and how
+/// long a PC has in all.
+const CHECK_FOR: Duration = Duration::from_secs(4);
+const REFRESH_FOR: Duration = Duration::from_secs(20);
 
 /// Where events go: the web view in the app, a channel in tests.
 pub trait Emit: Send + Sync + 'static {
@@ -110,6 +114,8 @@ pub struct Deck {
     subs: Mutex<HashMap<String, (String, CancellationToken)>>,
     streams: Arc<Mutex<HashMap<String, OpenStream>>>,
     next_sub: AtomicU64,
+    /// Wakes subscriptions that wait to reconnect, so they try at once.
+    retry: Arc<tokio::sync::Notify>,
     pairing: Mutex<Option<tokio::sync::oneshot::Sender<bool>>>,
     emit: Arc<dyn Emit>,
     opts: Options,
@@ -132,6 +138,7 @@ impl Deck {
             subs: Mutex::new(HashMap::new()),
             streams: Arc::new(Mutex::new(HashMap::new())),
             next_sub: AtomicU64::new(1),
+            retry: Arc::default(),
             pairing: Mutex::new(None),
             emit,
             opts,
@@ -184,6 +191,35 @@ impl Deck {
         let c = connect_any(saved.paired(), &self.identity, &self.opts).await?;
         *g = Some(c.clone());
         Ok(c)
+    }
+
+    /// Finds out which paired PCs answer right now, all at once, and returns
+    /// them. [`Deck::hosts`] only knows about open sessions; this pings those
+    /// (one that answers is kept, with its subscriptions and streams; a dead
+    /// one is dropped) and connects to every PC without one.
+    pub async fn refresh(self: &Arc<Self>) -> Vec<HostView> {
+        let ids: Vec<String> = lock(&self.hosts).iter().map(|h| h.id.clone()).collect();
+        let mut checks = tokio::task::JoinSet::new();
+        for id in ids {
+            let deck = self.clone();
+            checks.spawn(async move {
+                let slot = lock(&deck.conns).get(&id).cloned();
+                let open = slot.and_then(|s| s.try_lock().ok()?.clone());
+                if let Some(c) = open.filter(|c| !c.closed().is_cancelled())
+                    && c.check(CHECK_FOR).await
+                {
+                    return;
+                }
+                match tokio::time::timeout(REFRESH_FOR, deck.hello(&id)).await {
+                    Ok(Ok(_)) => {}
+                    Ok(Err(e)) => tracing::debug!(host = %id, error = %e, "no answer"),
+                    Err(_) => tracing::debug!(host = %id, "no answer in time"),
+                }
+            });
+        }
+        while checks.join_next().await.is_some() {}
+        self.retry.notify_waiters();
+        self.hosts()
     }
 
     /// Also remembers the PC's MACs from it, for waking it later, and its LAN
@@ -343,6 +379,7 @@ impl Deck {
             topic: topic.to_string(),
             params,
             cancel,
+            retry: self.retry.clone(),
         };
         tokio::spawn(run.run(client, first));
         Ok(id)
@@ -529,6 +566,7 @@ struct SubRun {
     topic: String,
     params: Value,
     cancel: CancellationToken,
+    retry: Arc<tokio::sync::Notify>,
 }
 
 impl SubRun {
@@ -571,6 +609,7 @@ impl SubRun {
                 tokio::select! {
                     _ = self.cancel.cancelled() => return,
                     _ = tokio::time::sleep(wait) => {}
+                    _ = self.retry.notified() => {}
                 }
                 wait = (wait * 2).min(MAX_BACKOFF);
                 let Some(deck) = self.deck.upgrade() else {

@@ -34,6 +34,7 @@
 
 const DECK = {
   hosts: [],
+  knownBy: {},  // per PC id, the PCs it can power on (deckScan, deck-refresh.js)
   host: null,   // { id, name, addr, online }
   hello: null,  // session.hello: { host: { id, facts }, device, capabilities }
   stop: null,   // stops the telemetry subscription
@@ -135,6 +136,7 @@ async function deckBoot() {
   $('#me').addEventListener('click', deckHostsSheet);
   $('#retryBtn').addEventListener('click', () => deckConnect());
   $('#wakeBtn').addEventListener('click', deckWake);
+  $('#refreshBtn').addEventListener('click', deckRefreshAll);
   attachPress($('#pcCta'), { scale: false, tap: deckCta });
   $('#ambient').addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); hideAmbient(); });
   document.addEventListener('pointerdown', poke, true);
@@ -152,6 +154,7 @@ async function deckBoot() {
     deckShow('broken', e.message);
     return;
   }
+  deckMarkNav();
   if (DECK.host) deckConnect();
   else { deckShow('none'); deckPairSheet(true); }
 }
@@ -196,6 +199,7 @@ function deckMoreSheet() {
 
 function deckMarkNav() {
   const main = deckMainOf(DECK.page);
+  $('#refreshBtn').hidden = main !== 'home' || !DECK.host;
   $('#tabs').querySelectorAll('[data-page]').forEach((b) => {
     const on = b.dataset.page === main;
     b.classList.toggle('on', on);
@@ -517,22 +521,28 @@ function deckSettingsSheet() {
 
 // ------------------------------------------------------------ PC list
 async function deckHostsSheet() {
-  try { DECK.hosts = await GD.hosts(); } catch (e) { toast(e.message, true); return; }
+  let hosts;
+  try { hosts = DECK.hosts = await GD.hosts(); } catch (e) { toast(e.message, true); return; }
   const s = openSheet(`<h2>Paired PCs</h2><p class="sub">This deck can control these PCs.</p>
-    <div class="deck-hosts">${DECK.hosts.map((h, i) => `<div class="deck-host${DECK.host && h.id === DECK.host.id ? ' cur' : ''}">
-      <span class="status lv-${h.online ? 'ok' : ''}"><i></i></span>
+    <div class="deck-hosts">${hosts.map((h, i) => `<div class="deck-host${DECK.host && h.id === DECK.host.id ? ' cur' : ''}">
+      <span class="status lv-${h.online ? 'ok' : ''}" data-dot="${i}"><i></i></span>
       <div><b>${esc(h.name)}</b><span class="hint">${esc(h.via || h.addr)}</span></div>
       ${DECK.host && h.id === DECK.host.id ? '<span class="hint">In use</span>' : `<button class="btn ghost" type="button" data-use="${i}">Use</button>`}
       <button class="btn ghost" type="button" data-forget="${i}">Forget</button></div>`).join('') || '<p class="hint">None yet.</p>'}</div>
     <div class="row"><button class="btn" type="button" data-add>Add a PC</button></div>`);
+  // the list above only knows about open sessions: ask, then correct the dots
+  deckScan().then((r) => s.querySelectorAll('[data-dot]').forEach((d) => {
+    const h = r.hosts.find((x) => x.id === hosts[+d.dataset.dot].id);
+    d.classList.toggle('lv-ok', !!h && h.online);
+  }), (e) => console.warn(e.message));
   s.querySelector('[data-add]').addEventListener('click', () => deckPairSheet(false));
   s.querySelectorAll('[data-use]').forEach((b) => b.addEventListener('click', () => {
-    deckUse(DECK.hosts[+b.dataset.use]);
+    deckUse(hosts[+b.dataset.use]);
     closeSheet();
     deckConnect();
   }));
   s.querySelectorAll('[data-forget]').forEach((b) => b.addEventListener('click', async () => {
-    const h = DECK.hosts[+b.dataset.forget];
+    const h = hosts[+b.dataset.forget];
     const ok = await confirmSheet(`Forget ${h.name}?`,
       'This deck stops connecting to it. The PC keeps its record of this deck until you run `glassdeck devices revoke` there.', 'Forget', true);
     if (!ok) { deckHostsSheet(); return; }
@@ -547,30 +557,27 @@ async function deckHostsSheet() {
 }
 
 // ----------------------------------------------------------------- wake
-// Wake-on-LAN, then keep trying to connect while the PC starts (about 90 s).
-let deckWaking = null;
+// Power the PC on (through a PC at home if one answers, deck-refresh.js), then
+// keep asking while it starts. The banner says it's waiting; connect once it answers.
+let deckWaking = false;
 async function deckWake() {
   const host = DECK.host;
   if (!host || deckWaking) return;
+  deckWaking = true;
+  const gone = () => DECK.host !== host || !!DECK.hello;
   try {
-    await GD.wake(host.id);
-  } catch (e) { toast(e.message, true); return; }
-  toast(`Waking ${host.name}… It can take a minute.`);
-  $('#offlineWhy').textContent = `Sent the wake signal to ${host.name}. Waiting for it to start…`;
-  const until = Date.now() + 90000;
-  deckWaking = setInterval(async () => {
-    if (DECK.host !== host || DECK.hello || Date.now() > until) {
-      clearInterval(deckWaking);
-      deckWaking = null;
-      if (DECK.host === host && !DECK.hello) deckShow('offline', `${host.name} didn't wake. Is Wake-on-LAN on in its BIOS?`);
-      return;
-    }
-    // ask quietly, so the banner keeps saying it's waiting; connect for real once it answers
-    try { await GD.hello(host.id); } catch (e) { return; }
-    clearInterval(deckWaking);
-    deckWaking = null;
-    if (DECK.host === host) deckConnect();
-  }, 6000);
+    $('#offlineWhy').textContent = `Waking ${host.name}…`;
+    const by = await deckPowerOn(host);
+    if (gone()) return;
+    $('#offlineWhy').textContent = `${by || 'This deck'} sent the wake signal to ${host.name}. Waiting for it to start…`;
+    const up = await deckWaitFor(host.id, 120000, gone);
+    if (gone()) return;
+    if (up) deckConnect();
+    else deckShow('offline', wakeFailText(host.name, by));
+  } catch (e) {
+    toast(deckErrText(e), true);
+    if (!gone()) deckShow('offline', `Couldn't send the wake signal to ${host.name}.`);
+  } finally { deckWaking = false; }
 }
 
 // ------------------------------------------------------------- pairing

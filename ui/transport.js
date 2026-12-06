@@ -62,6 +62,9 @@
       /** -> [{ id, name, addr, via?, online, can_wake }]; via is the address the
           open session uses (a LAN one when addr didn't answer) */
       hosts: () => invoke('gd_hosts'),
+      /** The same list after asking every paired PC right now (tailnet and LAN):
+          hosts() only knows about open sessions. Takes seconds if one is off. */
+      refresh: () => invoke('gd_refresh'),
       /** -> { protocol, host: { id, facts }, device, capabilities } */
       hello: (host) => invoke('gd_hello', { host }),
       /** -> the method's result. A destructive method first throws code -32004
@@ -198,6 +201,7 @@
         const h = cfg.host();
         return h ? [{ id: h, name: h, addr: h, online: true }] : [];
       },
+      refresh() { return this.hosts(); },
       async hello() { throw unsupported('session.hello'); },
       async call(host, method, params = {}) {
         const f = V1[method];

@@ -4,8 +4,9 @@
    - Power on / Shut down, sent by a paired PC that stays on at home (the N95,
      net.wake / net.shutdown for its config's known hosts), or Wake-on-LAN from
      the deck itself when no such PC answers;
-   - Remote desktop: opens the PC's screen in the system's RDP client (mstsc on
-     a Windows deck) at the address the deck already uses for it. */
+   - Connect: opens the PC's screen in the system's RDP client (mstsc on a
+     Windows deck) at the address the deck already uses for it. A PC that's off
+     is powered on first, and its screen opens once it answers. */
 'use strict';
 
 if (typeof deckPage === 'function') deckPage({ id: 'mobile-display', label: 'Mobile Display', parent: 'displays', icon: SVG.monitor, cap: null, order: 2, render: deckRenderMobile });
@@ -52,6 +53,7 @@ function mobileCards(hosts, knownBy) {
     key: c.key, name: c.name, knownName: c.knownName, hostId: c.hostId, via: c.via, viaName: c.viaName,
     state: c.online ? 'online' : c.hostId ? 'off or away' : 'not paired',
     wake: !c.online && (c.canWake || c.deckWake),
+    connect: !!c.hostId && (c.online || c.canWake || c.deckWake),
     wakeBy: !c.online && c.canWake ? 'gateway' : !c.online && c.deckWake ? 'deck' : null,
     shutdown: c.online && c.canShut,
     rdp: c.online ? mobileRdpTarget(c.addr) : '',
@@ -72,7 +74,8 @@ async function mobileCallOn(hostId, method, params, ask) {
 function deckRenderMobile(sec) {
   const canRdp = !!(GD.app && GD.app.remoteDesktop);
   let hosts = DECK.hosts || [];
-  let knownBy = {};
+  let knownBy = DECK.knownBy || {};
+  const waiting = new Map(); // card key -> what it's waiting for, while a PC starts
   let loaded = false;
   sec.innerHTML = `<div class="card deck-card deck-wide"><b class="c-title">Your PCs from anywhere</b>
       <p class="deck-p">Power a PC on, open its screen, and shut it down when you're done. Away from home this goes over Tailscale; the N95 at home sends the power signals.</p></div>
@@ -88,8 +91,9 @@ function deckRenderMobile(sec) {
           <div><b>${esc(c.name)}</b><span class="hint">${c.via ? `power through ${esc(c.viaName)}` : c.wakeBy === 'deck' ? 'wakes from this deck on the same network' : ''}</span></div>
           <span class="hs-state">${c.state}</span></div>
         <div class="hs-acts">
-          ${c.rdp && canRdp ? '<button type="button" class="btn" data-act="rdp">Remote desktop</button>' : ''}
-          ${c.wake ? '<button type="button" class="btn" data-act="wake">Power on</button>' : ''}
+          ${waiting.has(c.key) ? `<span class="hint deck-found-wait"><span class="deck-spin sm"></span>${esc(waiting.get(c.key))}</span>` : `
+          ${c.connect && canRdp ? `<button type="button" class="btn" data-act="connect">${c.wake ? 'Power on and connect' : 'Connect'}</button>` : ''}
+          ${c.wake ? `<button type="button" class="btn${c.connect && canRdp ? ' ghost' : ''}" data-act="wake">${c.connect && canRdp ? 'Just power on' : 'Power on'}</button>` : ''}`}
           ${c.shutdown ? '<button type="button" class="btn ghost" data-act="shutdown">Shut down</button>' : ''}
           ${c.rdp && !canRdp ? `<span class="hint">Remote desktop opens from the Windows deck. Elsewhere, use an RDP app with ${esc(c.rdp)}.</span>` : ''}
           ${!c.rdp && !c.wake && c.state !== 'online' ? '<span class="hint">No PC at home can power this one on.</span>' : ''}
@@ -98,15 +102,40 @@ function deckRenderMobile(sec) {
   }
 
   async function load() {
-    try { hosts = await GD.hosts(); DECK.hosts = hosts; } catch (e) { /* keep what we had */ }
-    const next = {};
-    await Promise.all(hosts.filter((h) => h.online).map(async (h) => {
-      try { const s = await GD.call(h.id, 'net.snapshot', {}); if (s && s.known && s.known.length) next[h.id] = s.known; }
-      catch (e) { /* no net module or not allowed: not a gateway */ }
-    }));
-    knownBy = next;
+    // ask every PC, not only those with an open session: the N95 must be found
+    // for it to power the others on
+    try { ({ hosts, knownBy } = await deckScan()); } catch (e) { /* keep what we had */ }
     loaded = true;
-    draw();
+    if (box.isConnected) draw();
+  }
+
+  /** Opens a PC's screen at the address its session uses now. */
+  async function openScreen(c) {
+    const h = (await GD.hosts()).find((x) => x.id === c.hostId);
+    await GD.app.remoteDesktop(mobileRdpTarget(h ? h.via || h.addr : c.rdp));
+    toast(`Opening ${c.name}'s screen. Sign in with your remote desktop password.`);
+  }
+
+  /** Powers a PC on; for a paired one, waits for it and then opens its screen if asked. */
+  async function powerOn(c, thenOpen) {
+    const say = (t) => { if (t) waiting.set(c.key, t); else waiting.delete(c.key); if (box.isConnected) draw(); };
+    say(`Waking ${c.name}…`);
+    try {
+      if (!c.hostId) { // only the PC at home knows it, so nothing here can tell when it's up
+        const r = await GD.call(c.via, 'net.wake', { host: c.knownName });
+        toast(`${r.detail || 'Wake signal sent'}. It takes about a minute to come up.`);
+        return;
+      }
+      const by = await deckPowerOn(hosts.find((h) => h.id === c.hostId));
+      say(`${by || 'This deck'} sent the wake signal. Waiting for ${c.name} to start…`);
+      if (!(await deckWaitFor(c.hostId, 120000, () => !box.isConnected))) {
+        if (box.isConnected) toast(wakeFailText(c.name, by), true);
+        return;
+      }
+      await load();
+      if (thenOpen && box.isConnected) await openScreen(c);
+      else toast(`${c.name} is on.`);
+    } finally { say(''); }
   }
 
   box.addEventListener('click', async (e) => {
@@ -117,24 +146,16 @@ function deckRenderMobile(sec) {
     if (!c) return;
     b.disabled = true;
     try {
-      if (b.dataset.act === 'rdp') {
-        await GD.app.remoteDesktop(c.rdp);
-        toast(`Opening ${c.name}'s screen. Sign in with your remote desktop password.`);
-      } else if (b.dataset.act === 'wake') {
-        if (c.wakeBy === 'gateway') {
-          const r = await mobileCallOn(c.via, 'net.wake', { host: c.knownName }, { title: `Power on ${c.name}?`, text: `${c.viaName} sends the wake signal at home.`, ok: 'Power on' });
-          if (r) toast(`${r.detail || 'Wake signal sent'}. It takes about a minute to come up.`);
-        } else {
-          await GD.wake(c.hostId);
-          toast(`Wake signal sent to ${c.name}. Give it a minute.`);
-        }
-        setTimeout(load, 45000);
+      if (b.dataset.act === 'connect' && !c.wake) {
+        await openScreen(c);
+      } else if (b.dataset.act === 'connect' || b.dataset.act === 'wake') {
+        await powerOn(c, b.dataset.act === 'connect');
       } else if (b.dataset.act === 'shutdown') {
         const r = await mobileCallOn(c.via, 'net.shutdown', { host: c.knownName }, { title: `Shut down ${c.name}?`, text: 'Open apps close and any remote desktop session ends.', ok: 'Shut down' });
         if (r) { toast(r.detail || `${c.name} is shutting down.`); setTimeout(load, 20000); }
       }
     } catch (err) {
-      toast(`${b.dataset.act === 'rdp' || !c.via ? c.name : c.viaName}: ${deckErrText(err)}`, true);
+      toast(`${b.dataset.act === 'connect' || !c.via ? c.name : c.viaName}: ${deckErrText(err)}`, true);
     } finally { b.disabled = false; }
   });
 

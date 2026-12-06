@@ -140,7 +140,10 @@ for the PC. Mobile Display is for reaching a PC at home from anywhere:
   grant the deck `power.shutdown` (`glassdeck devices grant "<deck>" power.shutdown`).
   When no such PC answers, the deck falls back to its own Wake-on-LAN, which only
   works on the same network.
-- **Remote desktop** opens the system's RDP client (`mstsc /v:<host>` on the
+- The page asks every paired PC (`gd_refresh`), so the N95 is found even if the deck
+  hadn't talked to it yet.
+- **Connect** (**Power on and connect** when the PC is off) wakes it if needed, waits up
+  to two minutes for its agent to answer, then opens the system's RDP client (`mstsc /v:<host>` on the
   Windows deck) at the PC's host name, through the `deck_remote_desktop` command.
   On the i7 this is GNOME Remote Desktop in system mode (port 3389): sign in at
   the login screen, then to Tada's desktop.
