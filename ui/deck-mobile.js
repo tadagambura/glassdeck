@@ -6,7 +6,11 @@
      the deck itself when no such PC answers;
    - Connect: opens the PC's screen in the system's RDP client (mstsc on a
      Windows deck) at the address the deck already uses for it. A PC that's off
-     is powered on first, and its screen opens once it answers. */
+     is powered on first, and its screen opens once it answers.
+   The RDP client's prompt wants the PC's remote desktop name and password, which
+   on GNOME (Archie) aren't the person's own login. So the deck asks for that name
+   once per PC, fills it in, and says which password goes where. It never sees
+   or keeps the password. */
 'use strict';
 
 if (typeof deckPage === 'function') deckPage({ id: 'mobile-display', label: 'Mobile Display', parent: 'displays', icon: SVG.monitor, cap: null, order: 2, render: deckRenderMobile });
@@ -60,6 +64,38 @@ function mobileCards(hosts, knownBy) {
   })).sort((a, b) => (b.state === 'online') - (a.state === 'online') || (b.wake - a.wake) || a.name.localeCompare(b.name));
 }
 
+/** A typed sign-in name, or '' if the deck app would refuse it (rdp_user_ok in kiosk.rs). */
+function mobileRdpUser(v) {
+  const u = String(v || '').trim();
+  return u.length <= 104 && /^[\p{L}\p{N}._@][\p{L}\p{N}._@\\-]*$/u.test(u) && !u.endsWith('\\') ? u : '';
+}
+
+/** Says which login each prompt wants and asks for the first one's name.
+    Saves it for this PC. Resolves to the name, or '' if closed. */
+function mobileSignIn(c, okLabel) {
+  const users = S.prefs.rdpUser || {};
+  return new Promise((resolve) => {
+    let name = '';
+    const s = openSheet(`<h2>Signing in to ${esc(c.name)}</h2>
+      <p class="sub">There can be two sign-ins, with different passwords.</p>
+      <p class="deck-p"><b>1. The Windows prompt</b> wants the remote desktop name and password set up on ${esc(c.name)}. Not your Microsoft account.</p>
+      <p class="deck-p"><b>2. ${esc(c.name)}'s login screen</b>, if it shows one, wants your usual login for that PC.</p>
+      <form data-form><label for="rdpUser">Remote desktop name (for the Windows prompt)</label>
+        <input type="text" id="rdpUser" maxlength="104" autocomplete="off" autocapitalize="none" spellcheck="false" value="${esc(users[c.hostId] || '')}">
+        <p class="hint" data-bad role="alert"></p>
+        <div class="row"><button class="btn" type="submit">${esc(okLabel)}</button></div></form>`, { onClose: () => resolve(name) });
+    s.querySelector('[data-form]').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const u = mobileRdpUser(s.querySelector('#rdpUser').value);
+      if (!u) { s.querySelector('[data-bad]').textContent = 'Enter the name without spaces.'; return; }
+      name = u;
+      S.prefs.rdpUser = Object.assign({}, S.prefs.rdpUser, { [c.hostId]: u });
+      savePrefs();
+      closeSheet();
+    });
+  });
+}
+
 /** GD.call on a given PC, asking first for a destructive method (see deckCall). */
 async function mobileCallOn(hostId, method, params, ask) {
   try {
@@ -81,6 +117,7 @@ function deckRenderMobile(sec) {
       <p class="deck-p">Power a PC on, open its screen, and shut it down when you're done. Away from home this goes over Tailscale; the N95 at home sends the power signals.</p></div>
     <div class="hs-grid" data-cards><span class="hint">Looking for your PCs…</span></div>`;
   const box = sec.querySelector('[data-cards]');
+  const userOf = (c) => (S.prefs.rdpUser || {})[c.hostId] || '';
 
   function draw() {
     const cards = mobileCards(hosts, knownBy);
@@ -94,6 +131,7 @@ function deckRenderMobile(sec) {
           ${waiting.has(c.key) ? `<span class="hint deck-found-wait"><span class="deck-spin sm"></span>${esc(waiting.get(c.key))}</span>` : `
           ${c.connect && canRdp ? `<button type="button" class="btn" data-act="connect">${c.wake ? 'Power on and connect' : 'Connect'}</button>` : ''}
           ${c.wake ? `<button type="button" class="btn${c.connect && canRdp ? ' ghost' : ''}" data-act="wake">${c.connect && canRdp ? 'Just power on' : 'Power on'}</button>` : ''}`}
+          ${c.connect && canRdp && userOf(c) ? `<button type="button" class="btn ghost" data-act="signin">Signs in as ${esc(userOf(c))}</button>` : ''}
           ${c.shutdown ? '<button type="button" class="btn ghost" data-act="shutdown">Shut down</button>' : ''}
           ${c.rdp && !canRdp ? `<span class="hint">Remote desktop opens from the Windows deck. Elsewhere, use an RDP app with ${esc(c.rdp)}.</span>` : ''}
           ${!c.rdp && !c.wake && c.state !== 'online' ? '<span class="hint">No PC at home can power this one on.</span>' : ''}
@@ -112,8 +150,8 @@ function deckRenderMobile(sec) {
   /** Opens a PC's screen at the address its session uses now. */
   async function openScreen(c) {
     const h = (await GD.hosts()).find((x) => x.id === c.hostId);
-    await GD.app.remoteDesktop(mobileRdpTarget(h ? h.via || h.addr : c.rdp));
-    toast(`Opening ${c.name}'s screen. Sign in with your remote desktop password.`);
+    await GD.app.remoteDesktop(mobileRdpTarget(h ? h.via || h.addr : c.rdp), userOf(c));
+    toast(`Opening ${c.name}'s screen. First the remote desktop password for ${userOf(c)}, then your usual login.`);
   }
 
   /** Powers a PC on; for a paired one, waits for it and then opens its screen if asked. */
@@ -146,6 +184,12 @@ function deckRenderMobile(sec) {
     if (!c) return;
     b.disabled = true;
     try {
+      if (b.dataset.act === 'signin') { await mobileSignIn(c, 'Save'); draw(); return; }
+      // asked before waking, so a PC that takes a minute to start isn't kept waiting
+      if (b.dataset.act === 'connect' && !userOf(c)) {
+        if (!(await mobileSignIn(c, c.wake ? 'Power on and connect' : 'Connect'))) return;
+        draw();
+      }
       if (b.dataset.act === 'connect' && !c.wake) {
         await openScreen(c);
       } else if (b.dataset.act === 'connect' || b.dataset.act === 'wake') {
@@ -165,4 +209,4 @@ function deckRenderMobile(sec) {
   return () => clearInterval(timer);
 }
 
-if (typeof module !== 'undefined') module.exports = { mobileCards, mobileRdpTarget };
+if (typeof module !== 'undefined') module.exports = { mobileCards, mobileRdpTarget, mobileRdpUser };
