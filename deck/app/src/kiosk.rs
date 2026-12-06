@@ -32,6 +32,16 @@ pub fn focus_changed(app: &AppHandle, focused: bool) {
     apply(app);
 }
 
+/// GlassDeck was launched again while it's already running: show the window
+/// that's there. Each step is best effort; the window may still be starting.
+pub fn bring_to_front(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.unminimize();
+        let _ = w.show();
+        let _ = w.set_focus();
+    }
+}
+
 /// Full screen on or off. Returns whether it's full screen now.
 #[tauri::command]
 pub fn deck_fullscreen(window: WebviewWindow, on: bool) -> Result<bool, String> {
