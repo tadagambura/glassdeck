@@ -254,6 +254,8 @@ async fn run(paths: Paths) -> Result<(), String> {
     )
     .map_err(|e| e.to_string())?;
     server.set_wake_macs(facts::wake_macs());
+    let listen = cfg.listen.clone();
+    server.set_lan_addrs(Box::new(move || facts::lan_addrs(&listen)));
     let stop = CancellationToken::new();
     // never blocks: it connects and checks in from its own task (docs/REGISTRY.md §3)
     let _uplink = uplink::start(&paths.state, my_key, router.clone(), stop.clone());

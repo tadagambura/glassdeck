@@ -521,7 +521,7 @@ async function deckHostsSheet() {
   const s = openSheet(`<h2>Paired PCs</h2><p class="sub">This deck can control these PCs.</p>
     <div class="deck-hosts">${DECK.hosts.map((h, i) => `<div class="deck-host${DECK.host && h.id === DECK.host.id ? ' cur' : ''}">
       <span class="status lv-${h.online ? 'ok' : ''}"><i></i></span>
-      <div><b>${esc(h.name)}</b><span class="hint">${esc(h.addr)}</span></div>
+      <div><b>${esc(h.name)}</b><span class="hint">${esc(h.via || h.addr)}</span></div>
       ${DECK.host && h.id === DECK.host.id ? '<span class="hint">In use</span>' : `<button class="btn ghost" type="button" data-use="${i}">Use</button>`}
       <button class="btn ghost" type="button" data-forget="${i}">Forget</button></div>`).join('') || '<p class="hint">None yet.</p>'}</div>
     <div class="row"><button class="btn" type="button" data-add>Add a PC</button></div>`);

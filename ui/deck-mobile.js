@@ -37,7 +37,7 @@ function mobileCards(hosts, knownBy) {
       const key = lc(k.host);
       if (cards.has(key)) continue;
       const h = hosts.find((x) => lc(x.name) === key) || null;
-      cards.set(key, { key, name: h ? h.name : k.host, knownName: k.host, hostId: h ? h.id : null, addr: h ? h.addr : '',
+      cards.set(key, { key, name: h ? h.name : k.host, knownName: k.host, hostId: h ? h.id : null, addr: h ? h.via || h.addr : '',
         online: !!(h && h.online), via: gw, viaName: g.name, canWake: !!k.can_wake, canShut: !!k.can_shutdown, deckWake: false });
     }
   }
@@ -45,7 +45,7 @@ function mobileCards(hosts, knownBy) {
   for (const h of hosts) {
     if (cards.has(lc(h.name))) continue;
     if (h.online && (knownBy || {})[h.id]) continue; // a gateway stays on at home; nothing to do for it here
-    cards.set(lc(h.name), { key: lc(h.name), name: h.name, knownName: h.name, hostId: h.id, addr: h.addr, online: !!h.online,
+    cards.set(lc(h.name), { key: lc(h.name), name: h.name, knownName: h.name, hostId: h.id, addr: h.via || h.addr, online: !!h.online,
       via: null, viaName: '', canWake: false, canShut: false, deckWake: !!h.can_wake });
   }
   return [...cards.values()].map((c) => ({

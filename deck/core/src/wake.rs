@@ -28,30 +28,36 @@ pub fn magic_packet(mac: [u8; 6]) -> [u8; 102] {
     p
 }
 
-/// Where to send: the limited broadcast, and the /24 broadcast of the PC's
-/// last IPv4 (a router may only pass that one). Port 9 ("discard"), the usual one.
-pub fn targets(last_addr: &str) -> Vec<SocketAddr> {
+/// Where to send: the limited broadcast, and the /24 broadcast of each private
+/// IPv4 known for the PC (a router may only pass that one). Port 9 ("discard"), the usual one.
+pub fn targets(addrs: &[String]) -> Vec<SocketAddr> {
     let mut t = vec![SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::BROADCAST, 9))];
-    if let Ok(SocketAddr::V4(a)) = last_addr.parse::<SocketAddr>()
-        && a.ip().is_private()
-    {
-        let [x, y, z, _] = a.ip().octets();
-        t.push(SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::new(x, y, z, 255), 9)));
+    for a in addrs {
+        if let Ok(SocketAddr::V4(a)) = a.parse::<SocketAddr>()
+            && a.ip().is_private()
+        {
+            let [x, y, z, _] = a.ip().octets();
+            let to = SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::new(x, y, z, 255), 9));
+            if !t.contains(&to) {
+                t.push(to);
+            }
+        }
     }
     t
 }
 
 /// Sends one packet per MAC to every target, three times (UDP may drop one).
 /// Returns how many were sent; an error only if none could be.
-pub fn send(macs: &[[u8; 6]], last_addr: &str) -> std::io::Result<usize> {
+pub fn send(macs: &[[u8; 6]], addrs: &[String]) -> std::io::Result<usize> {
     let sock = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))?;
     sock.set_broadcast(true)?;
     let mut sent = 0;
     let mut last_err = None;
+    let targets = targets(addrs);
     for _ in 0..3 {
         for mac in macs {
             let p = magic_packet(*mac);
-            for to in targets(last_addr) {
+            for to in &targets {
                 match sock.send_to(&p, to) {
                     Ok(_) => sent += 1,
                     Err(e) => last_err = Some(e),
@@ -87,11 +93,20 @@ mod tests {
 
     #[test]
     fn where_it_goes() {
-        let all = |a: &str| targets(a).iter().map(|t| t.to_string()).collect::<Vec<_>>();
+        let many = |a: &[&str]| {
+            let a: Vec<String> = a.iter().map(|s| s.to_string()).collect();
+            targets(&a).iter().map(|t| t.to_string()).collect::<Vec<_>>()
+        };
+        let all = |a: &str| many(&[a]);
         assert_eq!(all("192.168.1.50:8788"), ["255.255.255.255:9", "192.168.1.255:9"]);
         assert_eq!(all("pc.lan:8788"), ["255.255.255.255:9"]);
         assert_eq!(all("[fd00::5]:8788"), ["255.255.255.255:9"]);
         assert_eq!(all("8.8.8.8:8788"), ["255.255.255.255:9"], "never a public subnet");
+        assert_eq!(
+            many(&["pc.tail.ts.net:8788", "192.168.1.50:8788", "192.168.1.51:8788"]),
+            ["255.255.255.255:9", "192.168.1.255:9"],
+            "a PC paired by name is woken through its LAN addresses, once per subnet"
+        );
     }
 
     #[test]

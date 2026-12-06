@@ -52,3 +52,8 @@ test('no gateway online: the deck wakes on its own network only', () => {
   assert.equal(a.shutdown, false);
   assert.deepEqual(mobileCards(null, null), []);
 });
+
+test('when the deck had to use a LAN address, remote desktop goes there too', () => {
+  const onLan = { ...archie, via: '192.168.1.219:8788' };
+  for (const by of [known, {}]) assert.equal(mobileCards([onLan, n95], by).find((x) => x.key === 'archie-ms-7d46').rdp, '192.168.1.219');
+});

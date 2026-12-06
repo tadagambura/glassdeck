@@ -16,7 +16,7 @@ function hostCards(hosts, curId, pages) {
     const cur = h.id === curId;
     const state = cur ? 'in use' : h.online ? 'online' : 'offline';
     return {
-      id: h.id, name: h.name, addr: h.addr, state,
+      id: h.id, name: h.name, addr: h.via || h.addr, state,
       wake: !cur && !h.online && !!h.can_wake,
       use: !cur,
       tools: cur ? HOST_TOOLS.filter(([id]) => (pages || []).includes(id)) : [],
