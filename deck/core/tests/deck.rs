@@ -509,3 +509,65 @@ async fn the_deck_learns_lan_addresses_from_hello_and_moves_a_subscription_there
     while next(&mut rx).await.1["status"] != "live" {}
     assert_eq!(deck.hosts()[0].via.as_deref(), Some(rig.addr.as_str()));
 }
+
+/// A way to the PC that can go silent without closing, like a laptop that
+/// slept or changed network: connections stay open and carry nothing.
+async fn silenceable(to: &str) -> (String, CancellationToken) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    let silent = CancellationToken::new();
+    let (to, quiet) = (to.to_string(), silent.clone());
+    tokio::spawn(async move {
+        while let Ok((mut a, _)) = listener.accept().await {
+            let (to, quiet) = (to.clone(), quiet.clone());
+            tokio::spawn(async move {
+                let mut b = tokio::net::TcpStream::connect(to).await.unwrap();
+                tokio::select! {
+                    biased;
+                    () = quiet.cancelled() => std::future::pending::<()>().await, // holds both ends open
+                    _ = tokio::io::copy_bidirectional(&mut a, &mut b) => {}
+                }
+            });
+        }
+    });
+    (addr, silent)
+}
+
+#[tokio::test]
+async fn refresh_finds_out_who_answers_now() {
+    let rig = rig().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (deck, mut rx) = open(dir.path());
+    let id = pair(&rig, &deck, &mut rx, true).await.unwrap().id;
+    drop(deck);
+
+    // a PC nobody has talked to yet: hosts() can't know it's on, refresh asks
+    let (tail, silent) = silenceable(&rig.addr).await;
+    let (deck, mut rx) = reopen(dir.path(), &tail, &[&rig.addr]);
+    assert!(!deck.hosts()[0].online);
+    let h = deck.refresh().await.remove(0);
+    assert_eq!((h.online, h.via.as_deref()), (true, Some(tail.as_str())));
+
+    // a healthy session is kept, and what runs on it isn't interrupted
+    deck.subscribe(&id, "demo.forever", json!({})).await.unwrap();
+    let before = rig.server.session_count();
+    assert!(deck.refresh().await[0].online);
+    assert_eq!(rig.server.session_count(), before);
+    while let Ok((_, p)) = rx.try_recv() {
+        assert!(p.get("data").is_some(), "only data, no reconnect: {p}");
+    }
+
+    // the network changed: the old session looks open but is dead
+    silent.cancel();
+    assert!(deck.hosts()[0].online, "nothing has told the deck");
+    let h = deck.refresh().await.remove(0);
+    assert_eq!((h.online, h.via.as_deref()), (true, Some(rig.addr.as_str())), "reached another way");
+    while next(&mut rx).await.1["status"] != "live" {}
+    drop(deck);
+
+    // a PC that's off is reported off
+    let (deck, _rx) = reopen(dir.path(), &nobody().await, &[]);
+    assert!(!deck.refresh().await[0].online);
+    let empty = tempfile::tempdir().unwrap();
+    assert!(open(empty.path()).0.refresh().await.is_empty());
+}

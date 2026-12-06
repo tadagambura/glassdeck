@@ -57,3 +57,11 @@ test('when the deck had to use a LAN address, remote desktop goes there too', ()
   const onLan = { ...archie, via: '192.168.1.219:8788' };
   for (const by of [known, {}]) assert.equal(mobileCards([onLan, n95], by).find((x) => x.key === 'archie-ms-7d46').rdp, '192.168.1.219');
 });
+
+test('Connect is offered for a paired PC that is on or can be woken', () => {
+  const at = (hosts, k, key) => mobileCards(hosts, k).find((x) => x.key === key).connect;
+  assert.equal(at([archie, n95], known, 'archie-ms-7d46'), true);
+  assert.equal(at([{ ...archie, online: false }, n95], known, 'archie-ms-7d46'), true, 'powered on first');
+  assert.equal(at([archie, n95], known, 'inspiron'), false, 'not paired: no address to open');
+  assert.equal(at([{ ...archie, online: false, can_wake: false }], {}, 'archie-ms-7d46'), false);
+});

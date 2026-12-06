@@ -58,6 +58,18 @@ fn gd_hosts(app: S<'_>) -> Result<Vec<HostView>, DeckError> {
     Ok(app.deck()?.hosts())
 }
 
+/// Checks every paired PC now: listens briefly for PCs that changed address on
+/// the LAN, then pings or connects to each one over the tailnet or the LAN.
+#[tauri::command]
+async fn gd_refresh(app: S<'_>) -> Result<Vec<HostView>, DeckError> {
+    let deck = app.deck()?;
+    // away from home, or with multicast blocked, this finds nothing: that's fine
+    if let Err(e) = deck.discover(std::time::Duration::from_millis(1500)).await {
+        eprintln!("refresh: couldn't look for PCs on the LAN: {e}");
+    }
+    Ok(deck.refresh().await)
+}
+
 #[tauri::command]
 async fn gd_hello(app: S<'_>, host: String) -> Result<Value, DeckError> {
     app.deck()?.hello(&host).await
@@ -196,6 +208,7 @@ fn main() {
             gd_device_name,
             gd_local_net,
             gd_hosts,
+            gd_refresh,
             gd_hello,
             gd_call,
             gd_subscribe,

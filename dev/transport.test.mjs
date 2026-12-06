@@ -94,11 +94,13 @@ function tauri(handlers) {
 test('tauri: commands, and errors from the deck as GdError', async () => {
   const { GD, invoked } = tauri({
     gd_hosts: () => [{ id: 'h1', name: 'i7', addr: 'a:8788', online: false }],
+    gd_refresh: () => [{ id: 'h1', name: 'i7', addr: 'a:8788', online: true }],
     gd_call: () => { throw { kind: 'rpc', code: -32004, message: 'Confirm first', data: { confirm_token: 't' } }; },
   });
   assert.equal(GD.kind, 'tauri');
   assert.equal(GD.legacy, undefined, 'no PIN path in the deck app');
   assert.equal((await GD.hosts())[0].name, 'i7');
+  assert.equal((await GD.refresh())[0].online, true);
   await assert.rejects(GD.call('h1', 'power.shutdown'), (e) => e.name === 'GdError' && e.code === -32004 && e.data.confirm_token === 't' && e.message === 'Confirm first');
   same(invoked[1], ['gd_call', { host: 'h1', method: 'power.shutdown', params: {} }]);
 });

@@ -32,6 +32,12 @@
   sessionStorage.setItem('gd.mock.started', '1');
   let hosts = JSON.parse(localStorage.getItem(KEY) || 'null') || [PC];
   let awake = q.get('offline') !== '1';
+  // ?away=1: the i7 sleeps; the N95 is on and can wake it (deck-refresh.js)
+  const away = q.get('away') === '1';
+  const N95 = { id: 'cd'.repeat(32), name: 'n95', addr: 'n95.tail0000.ts.net:8788', can_wake: true };
+  if (away) { hosts = [PC, N95]; awake = false; }
+  const known = [{ host: 'i7', ip: '192.168.1.50', can_wake: true, can_shutdown: true }];
+  const up = (id) => awake || (away && id === N95.id);
   const save = () => localStorage.setItem(KEY, JSON.stringify(hosts));
 
   let caps = [
@@ -176,20 +182,25 @@
   let pairing = null;
 
   const fail = (kind, message, extra = {}) => { throw Object.assign({ kind, message, code: null, data: null }, extra); };
-  const online = () => { if (!awake) fail('connect', "Can't reach the PC."); };
+  const online = (id) => { if (!up(id)) fail('connect', "Can't reach the PC."); };
 
   const H = {
     gd_device_name: () => 'ELITEBOOK',
-    gd_hosts: () => hosts.map((h) => Object.assign({}, h, { online: awake })),
-    gd_hello: () => { online(); return hello(); },
-    gd_call: ({ method, params }) => {
-      online();
+    gd_hosts: () => hosts.map((h) => Object.assign({}, h, { online: up(h.id) })),
+    gd_refresh: () => new Promise((r) => setTimeout(() => r(H.gd_hosts()), 1200)),
+    gd_hello: ({ host }) => { online(host); return hello(); },
+    gd_call: async ({ host, method, params }) => {
+      online(host);
+      if (away && host === N95.id) {
+        if (method === 'net.wake') { setTimeout(() => { awake = true; }, q.get('nowake') ? 1e9 : 6000); return { host: params.host, done: true, detail: `Wake packet sent from this PC to ${params.host}` }; }
+        if (method === 'net.snapshot') return Object.assign(await methods.get(method)({}), { known });
+      }
       const f = methods.get(method);
       if (!f) fail('rpc', "This PC doesn't know that command.", { code: -32601 });
       return f(params || {});
     },
-    gd_subscribe: ({ topic, params }) => {
-      online();
+    gd_subscribe: ({ host, topic, params }) => {
+      online(host);
       const f = topics.get(topic);
       if (!f) fail('rpc', "This PC doesn't know that topic.", { code: -32601 });
       const sub = 'd' + nextSub++;
@@ -258,6 +269,7 @@
     gd_stream_close: ({ stream }) => { const s = streams.get(stream); if (s) s.stop(); streams.delete(stream); return null; },
     deck_fullscreen: ({ on }) => on,
     deck_keep_awake: () => null,
+    deck_remote_desktop: () => null,
   };
 
   // Extra Display: a fake desktop, really H.264-encoded by the browser, so the

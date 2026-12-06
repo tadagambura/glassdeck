@@ -60,6 +60,9 @@
 .vdisplay-end.holding { background: rgba(220, 38, 38, .8); }
 .deck-subtabs { margin-left: 16px; align-self: center; }
 .deck-subtabs button { padding: 0 14px; }
+/* Home's Refresh: a finger-sized target */
+.deck-app .refresh:not([hidden]) { width: 44px; height: 44px; margin: 0; border-radius: 12px; }
+.deck-app .refresh svg { width: 20px; height: 20px; }
 .trow:has(.deck-subtabs) h1 { flex: none; }
 /* Displays › Monitors */
 .mon-stage { position: relative; margin-top: 10px; border-radius: 12px; background: rgba(0, 0, 0, .35); border: 1px solid var(--line); touch-action: none; }
