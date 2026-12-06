@@ -19,7 +19,8 @@ tracing.workspace = true
 zbus.workspace = true
 
 [dev-dependencies]
-tokio = { workspace = true, features = ["process", "rt-multi-thread", "macros"] }
+tokio = { workspace = true, features = ["process", "rt-multi-thread", "macros", "test-util"] }
+zbus = { workspace = true, features = ["service"] }
 
 [lints]
 workspace = true

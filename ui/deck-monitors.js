@@ -67,6 +67,12 @@ const MonLayout = {
     return rects.map((r) => Object.assign({}, r, { x: r.x - mx, y: r.y - my }));
   },
 
+  /** Whether two display.monitors results have the same layout, in any order. */
+  same(a, b) {
+    const key = (d) => JSON.stringify((d.logical || []).map((l) => JSON.stringify([l.monitors.map((m) => [m.connector, m.mode]), l.x, l.y, l.scale, l.transform, l.primary])).sort());
+    return key(a) === key(b);
+  },
+
   /** The display.arrange params for the editable screens. */
   params(screens) {
     return {
@@ -137,7 +143,7 @@ function monScreens(data) {
 
 function deckMonitorsPage(sec) {
   let data = null, screens = [], dirty = false, busy = false, err = '';
-  let open = null, apps = [], appsErr = '', pick = null, wins = [], winTimer = null;
+  let open = null, apps = [], appsErr = '', pick = null, wins = [], winTimer = null, trialTimer = null;
   // A window or label is pressed, or a window's menu is open: redrawing then
   // would pull the DOM out from under the finger, so it waits (redraw).
   let held = false, pendingDraw = false, noSnap = false;
@@ -160,6 +166,10 @@ function deckMonitorsPage(sec) {
       screens = monScreens(data);
       dirty = false;
       err = '';
+      // a trial this page isn't asking about (another deck's, or the answer got
+      // lost): show how it ends
+      clearTimeout(trialTimer);
+      if (data.pending && !busy) trialTimer = setTimeout(() => { if (!busy && !dirty) load(); }, 2000);
     } catch (e) { err = e.message; }
     redraw();
   }
@@ -644,42 +654,80 @@ function deckMonitorsPage(sec) {
 
   async function applyLayout() {
     const edit = MonLayout.normalise(screens.filter((s) => !s.virtual));
-    busy = true; err = ''; draw();
-    let r;
-    try {
-      r = await deckCall('display.arrange', MonLayout.params(edit), { title: 'Change the monitor layout?', text: 'The PC\'s screens will change. You\'ll get a few seconds to keep it, or it goes back.', ok: 'Try it' });
-    } catch (e) { err = e.message; }
-    busy = false;
-    if (!r) { draw(); return; }
-    await keepSheet(r.revert_after_s || 15);
-    await load();
+    await tryLayout('display.arrange', MonLayout.params(edit));
   }
 
-  /** "Keep these settings?" with a countdown; the PC reverts on its own too. */
-  function keepSheet(secs) {
+  /** Changes the layout for a trial (display.arrange) and sees it through:
+      kept, undone or gone back by itself. */
+  async function tryLayout(method, params) {
+    if (busy) return;
+    busy = true; redraw();
+    let before, r, lost = false;
+    try {
+      before = await deckCall('display.monitors');
+      r = await deckCall(method, params);
+    } catch (e) {
+      toast(deckErrText(e), true);
+      lost = e.kind !== 'rpc'; // no answer: the PC may have changed it, and goes back by itself
+    }
+    if (r) await keepSheet(r.revert_after_s || 15, before);
+    busy = false;
+    if (r || lost) await load(); else redraw();
+  }
+
+  /** "Keep these settings?" with a countdown; the PC goes back on its own too.
+      It only says the layout is kept or back once the PC says so. */
+  function keepSheet(secs, before) {
     return new Promise((done) => {
-      let left = secs, settled = false;
-      const sh = openSheet(`<h3>Keep these settings?</h3><p class="deck-p">Going back in <b data-left>${left}</b> s.</p>
+      let left = secs, sending = false, over = false, maybeKept = false;
+      const sh = openSheet(`<h3>Keep these settings?</h3><p class="deck-p" data-count>Going back in <b data-left>${left}</b> s.</p><p class="deck-err" data-why hidden></p>
         <div class="row"><button class="btn primary" type="button" data-keep>Keep</button><button class="btn" type="button" data-undo>Undo</button></div>`, { dismiss: false });
-      const finish = async (keep) => {
-        if (settled) return;
-        settled = true;
+      const [count, num, why, keepB, undoB] = ['[data-count]', '[data-left]', '[data-why]', '[data-keep]', '[data-undo]'].map((q) => sh.querySelector(q));
+      const buttons = (on) => { keepB.disabled = undoB.disabled = !on; };
+      const close = (text) => { if (count.isConnected) closeSheet(); if (text) toast(text); done(); };
+      const bad = (title, text) => {
+        const s = openSheet(`<h3>${esc(title)}</h3><p class="deck-p">${esc(text)}</p><div class="row"><button class="btn" type="button" data-ok>OK</button></div>`, { dismiss: false });
+        s.querySelector('[data-ok]').addEventListener('click', () => { closeSheet(); done(); });
+      };
+      /** Time's up, or the PC has no trial any more: look at what's there. */
+      const look = async () => {
+        if (over) return;
+        over = true;
         clearInterval(t);
-        closeSheet();
-        if (keep !== null) {
-          try { await deckCall(keep ? 'display.keep' : 'display.revert'); toast(keep ? 'Layout kept.' : 'Layout undone.'); } catch (e) { toast(e.message, true); }
-        } else toast('Layout not kept: back to how it was.');
-        done();
+        buttons(false); why.hidden = true; count.textContent = 'Going back…';
+        let now = null, e = null;
+        for (let i = 0; i < 24; i++) {
+          try { now = await deckCall('display.monitors'); e = null; if (!now.pending) break; } catch (x) { e = x; now = null; }
+          await new Promise((r) => setTimeout(r, 500));
+        }
+        if (!now) bad('Can\'t tell if the layout went back', `${deckErrText(e)} The PC goes back by itself unless something stops it.`);
+        else if (MonLayout.same(now, before)) close('Layout not kept: back to how it was.');
+        else if (maybeKept) close('Layout kept.'); // only the answer to Keep got lost
+        else bad('The layout didn\'t change back', 'The PC couldn\'t put the old one back. Change it here, or in Settings on the PC.');
+      };
+      const settle = async (keep) => {
+        if (sending || over) return;
+        sending = true; buttons(false); why.hidden = true;
+        try {
+          await deckCall(keep ? 'display.keep' : 'display.revert');
+          over = true;
+          clearInterval(t);
+          close(keep ? 'Layout kept.' : 'Layout undone.');
+        } catch (e) {
+          sending = false;
+          if (keep && e.kind !== 'rpc') maybeKept = true;
+          if (e.code === GD.CODES.not_found || left <= 0) { look(); return; }
+          why.textContent = deckErrText(e); why.hidden = false; // the countdown goes on
+          buttons(true);
+        }
       };
       const t = setInterval(() => {
         left -= 1;
-        const el = sh && sh.querySelector('[data-left]');
-        if (el) el.textContent = String(Math.max(0, left));
-        if (left <= 0) finish(null); // the PC reverts by itself
+        num.textContent = String(Math.max(0, left));
+        if (left <= 0 && !sending) look();
       }, 1000);
-      if (!sh) { finish(false); return; }
-      sh.querySelector('[data-keep]').addEventListener('click', () => finish(true));
-      sh.querySelector('[data-undo]').addEventListener('click', () => finish(false));
+      keepB.addEventListener('click', () => settle(true));
+      undoB.addEventListener('click', () => settle(false));
     });
   }
 
@@ -687,7 +735,7 @@ function deckMonitorsPage(sec) {
   loadApps();
   loadWindows();
   winTimer = setInterval(loadWindows, 4000);
-  return () => { clearInterval(winTimer); sec.innerHTML = ''; };
+  return () => { clearInterval(winTimer); clearTimeout(trialTimer); sec.innerHTML = ''; };
 }
 
 if (typeof deckPage === 'function') {

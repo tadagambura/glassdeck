@@ -97,3 +97,15 @@ test('fit: the arrangement fills its room, wholly inside it, screens apart', () 
     assert.ok(rects.every((r) => Math.abs(r.w - r.s.w * k) < 0.01));
   }
 });
+
+test('the same layout is the same in any order, and any change shows', () => {
+  const copy = JSON.parse(JSON.stringify(I7));
+  copy.logical.reverse();
+  assert.ok(MonLayout.same(I7, copy));
+  for (const [k, v] of [['x', 5], ['y', 5], ['scale', 1.25], ['transform', 2], ['primary', true], ['monitors', [{ connector: 'HDMI-1', mode: 'other' }]]]) {
+    const d = JSON.parse(JSON.stringify(I7));
+    d.logical[0][k] = v;
+    assert.ok(!MonLayout.same(I7, d), k);
+  }
+  assert.ok(!MonLayout.same(I7, { logical: I7.logical.slice(1) }), 'a screen fewer');
+});

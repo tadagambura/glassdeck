@@ -265,10 +265,11 @@ async fn run(paths: Paths) -> Result<(), String> {
     }
 
     let mut listening = Vec::new();
+    let mut serving = tokio::task::JoinSet::new();
     for addr in &cfg.listen {
         let l = TcpListener::bind(addr).await.map_err(|e| format!("can't listen on {addr}: {e}"))?;
         listening.push(addr.clone());
-        tokio::spawn(server.clone().serve(l, stop.clone()));
+        serving.spawn(server.clone().serve(l, stop.clone()));
     }
 
     {
@@ -290,10 +291,20 @@ async fn run(paths: Paths) -> Result<(), String> {
     tracing::info!("stopping");
     stop.cancel();
     let _ = std::fs::remove_file(paths.control_socket());
-    // give sessions a moment to close cleanly and modules to release
-    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    // a moment for sessions to close cleanly, and longer only if a module is
+    // still letting go (a monitor layout on trial goes back first)
+    let (_, released) = tokio::join!(
+        tokio::time::sleep(std::time::Duration::from_millis(300)),
+        tokio::time::timeout(RELEASE_LIMIT, async { while serving.join_next().await.is_some() {} }),
+    );
+    if released.is_err() {
+        tracing::warn!("stopping before every module had let go");
+    }
     Ok(())
 }
+
+/// How long stopping may wait for modules to let go of what they hold.
+const RELEASE_LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
 
 #[cfg(not(unix))]
 async fn wait_for_signal() {

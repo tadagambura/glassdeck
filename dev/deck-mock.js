@@ -8,6 +8,7 @@
    The mock server adds this script to index.html only for ?mock=deck; the
    app itself never loads it. Options in the URL:
      &pcs=0       start with no paired PC (first run: the Add a PC sheet)
+     &trial=3     a monitor layout goes back after 3 s instead of 15 unless kept
      &offline=1   the PC doesn't answer (the offline banner, Wake PC)
      &tele=i7    Sys Health shows a real reading taken on the i7
      &tele=windows  telemetry shaped like the Windows agent's (GPU use, no GPU temperature)
@@ -99,7 +100,30 @@
     tl: [0, 0, 0.5, 0.5], tr: [0.5, 0, 0.5, 0.5], bl: [0, 0.5, 0.5, 0.5], br: [0.5, 0.5, 0.5, 0.5] };
   const gone = () => { throw Object.assign(new Error('That window or screen isn\'t there any more.'), { kind: 'rpc', code: -32011 }); };
   const raise = (w) => { MOCK_WINS.forEach((x) => { x.focused = false; }); w.focused = true; w.minimized = false; MOCK_WINS.splice(MOCK_WINS.indexOf(w), 1); MOCK_WINS.push(w); };
+  // the monitors' layout and its trial: back after 15 s (&trial=) unless kept
+  const logical = (...s) => s.map(([connector, mode, x, y, transform, primary]) => ({ x, y, scale: 1, transform, primary, monitors: [{ connector, mode }] }));
+  const DP = ['DP-1', '2560x1440@60'], HDMI = ['HDMI-1', '1920x1080@60'];
+  const trialS = Number(q.get('trial')) || 15;
+  let layout = logical([...DP, 0, 0, 0, true], [...HDMI, 2560, 180, 0, false]), trial = null;
+  const rpcFail = (message, code) => { throw Object.assign(new Error(message), { kind: 'rpc', code }); };
+  const tryLayout = (next) => {
+    if (trial) rpcFail('Keep or undo the last layout change first.', -32602);
+    trial = { prev: layout, timer: setTimeout(() => settle(false), trialS * 1000) };
+    layout = next;
+    return { revert_after_s: trialS };
+  };
+  const settle = (keep) => {
+    if (!trial) rpcFail('There\'s no layout change waiting. It may have been undone already.', -32011);
+    clearTimeout(trial.timer);
+    // GD_MOCK.stuck: GNOME refuses the old layout
+    if (!keep && !GD_MOCK.stuck) layout = trial.prev;
+    trial = null;
+    return {};
+  };
   const methods = new Map([
+    ['display.arrange', (p) => tryLayout(p.logical)],
+    ['display.keep', () => settle(true)],
+    ['display.revert', () => settle(false)],
     ['power.lock', () => ({})],
     ['display.start', (p) => ({ id: 'v1', stream: { path: '/v1/stream/mock-' + Date.now(), expires_s: 60 }, width: p.width, height: p.height, codec: 'avc1.42E01F' })],
     ['display.stop', () => ({})],
@@ -148,10 +172,9 @@
     ['display.monitors', () => {
       const m = (connector, name, w, h, builtin) => ({ connector, name, builtin, virtual: false,
         modes: [{ id: `${w}x${h}@60`, width: w, height: h, refresh: 60, preferred: true, current: true, scales: [1, 1.25, 1.5, 2] }] });
-      return { can_change: true, layout_mode: 1, revert_after_s: 15,
+      return { can_change: true, layout_mode: 1, revert_after_s: trialS, pending: !!trial,
         monitors: [m('DP-1', 'Dell U2720Q', 2560, 1440, false), m('HDMI-1', 'LG 24GN600', 1920, 1080, false)],
-        logical: [{ x: 0, y: 0, scale: 1, transform: 0, primary: true, monitors: [{ connector: 'DP-1', mode: '2560x1440@60' }] },
-          { x: 2560, y: 180, scale: 1, transform: 0, primary: false, monitors: [{ connector: 'HDMI-1', mode: '1920x1080@60' }] }] };
+        logical: layout };
     }],
   ]);
   // &tele=i7 replays a real reading from the i7 (protocol/v1/examples); &tele=windows
@@ -340,6 +363,8 @@
     calls: [],
     uploads: [],
     on(method, fn) { methods.set(method, fn); return GD_MOCK; },
+    method: (name) => methods.get(name),
+    stuck: false, // true: the monitors' old layout doesn't come back
     topic(name, fn) { topics.set(name, fn); return GD_MOCK; },
     blob(path, mime, bytes) { blobs.set(path, { mime, bytes: bytes instanceof Uint8Array ? bytes : new TextEncoder().encode(String(bytes)) }); return GD_MOCK; },
     caps(list) { caps = list; return GD_MOCK; },

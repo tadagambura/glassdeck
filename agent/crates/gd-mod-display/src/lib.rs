@@ -12,6 +12,9 @@ pub mod h264;
 pub mod input;
 pub mod layout;
 pub mod mutter;
+mod trial;
+#[cfg(all(test, unix))]
+mod trial_tests;
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -108,14 +111,6 @@ static METHODS: &[MethodSpec] = &[
     },
 ];
 
-/// A layout applied for a trial: back to `prev` unless kept in time.
-struct Pending {
-    device: String,
-    prev: Vec<layout::ApplyLogical>,
-    new: Vec<layout::ApplyLogical>,
-    done: CancellationToken,
-}
-
 /// Message types, host → deck (docs/DISPLAY.md §2).
 pub mod msg {
     pub const CONFIG: u8 = 0x01;
@@ -146,7 +141,7 @@ struct State {
 #[derive(Default)]
 pub struct DisplayModule {
     state: Mutex<State>,
-    pending: Arc<Mutex<Option<Pending>>>,
+    trials: trial::Trials,
     displays: Arc<Mutex<HashMap<String, Arc<Entry>>>>,
 }
 
@@ -209,69 +204,38 @@ impl DisplayModule {
 
     async fn monitors(&self) -> Result<Value, RpcError> {
         let dc = self.dc().await?;
+        // first: it waits for a change that's under way
+        let pending = self.trials.pending().await;
         let st = dc.state().await.map_err(|e| RpcError::backend(e.to_string()))?;
         let mut v = layout::describe(&st, dc.can_change().await);
-        v["pending"] = json!(self.pending.lock().unwrap_or_else(|e| e.into_inner()).is_some());
+        v["pending"] = json!(pending);
         Ok(v)
     }
 
     async fn arrange(&self, ctx: &CallCtx, p: &Value) -> Result<Value, RpcError> {
+        let req: Vec<layout::ReqLogical> = serde_json::from_value(p["logical"].clone())
+            .map_err(|e| RpcError::invalid_params("/logical", e.to_string()))?;
+        self.try_layout(ctx, |_| Ok(req)).await
+    }
+
+    async fn try_layout(
+        &self,
+        ctx: &CallCtx,
+        want: impl FnOnce(&layout::State) -> Result<Vec<layout::ReqLogical>, String> + Send + 'static,
+    ) -> Result<Value, RpcError> {
         let dc = self.dc().await?;
         if !dc.can_change().await {
             return Err(RpcError::unsupported(MONITORS, "GNOME doesn't allow changing the monitor layout on this PC."));
         }
-        if self.pending.lock().unwrap_or_else(|e| e.into_inner()).is_some() {
-            return Err(RpcError::invalid_params("/", "Keep or undo the last layout change first."));
-        }
-        let req: Vec<layout::ReqLogical> = serde_json::from_value(p["logical"].clone())
-            .map_err(|e| RpcError::invalid_params("/logical", e.to_string()))?;
-        let st = dc.state().await.map_err(|e| RpcError::backend(e.to_string()))?;
-        let new = layout::validate(&st, &req).map_err(|e| RpcError::invalid_params("/logical", e))?;
-        let prev = layout::current_layout(&st);
-        dc.apply(&new, false).await.map_err(RpcError::backend)?;
-        let done = CancellationToken::new();
-        *self.pending.lock().unwrap_or_else(|e| e.into_inner()) =
-            Some(Pending { device: ctx.device.0.clone(), prev, new, done: done.clone() });
-        tracing::info!(device = %ctx.device.0, "monitor layout changed for a trial");
-        // nobody confirmed in time (or the deck went away): put the old layout back
-        let pending = self.pending.clone();
-        tokio::spawn(async move {
-            tokio::select! {
-                _ = done.cancelled() => {}
-                _ = tokio::time::sleep(layout::REVERT_AFTER) => {
-                    let p = pending.lock().unwrap_or_else(|e| e.into_inner()).take();
-                    if let Some(p) = p {
-                        match dc.apply(&p.prev, false).await {
-                            Ok(()) => tracing::info!("monitor layout not kept: reverted"),
-                            Err(e) => tracing::warn!(%e, "couldn't revert the monitor layout"),
-                        }
-                    }
-                }
-            }
-        });
+        let displays = self.displays.clone();
+        let extra = move || !displays.lock().unwrap_or_else(|e| e.into_inner()).is_empty();
+        self.trials.start(dc, ctx.device.0.clone(), extra, want).await?;
         Ok(json!({ "revert_after_s": layout::REVERT_AFTER.as_secs() }))
     }
 
     /// `keep`: make the trial layout permanent. `revert`: go back now.
     async fn settle(&self, ctx: &CallCtx, keep: bool) -> Result<Value, RpcError> {
-        let dc = self.dc().await?;
-        let p = {
-            let mut g = self.pending.lock().unwrap_or_else(|e| e.into_inner());
-            match g.as_ref() {
-                Some(p) if p.device == ctx.device.0 => g.take(),
-                Some(_) => return Err(RpcError::not_found("Another deck is trying a layout.")),
-                None => {
-                    return Err(RpcError::not_found(
-                        "There's no layout change waiting. It may have been undone already.",
-                    ));
-                }
-            }
-        };
-        let Some(p) = p else { return Err(RpcError::not_found("There's no layout change waiting.")) };
-        p.done.cancel();
-        let r = if keep { dc.apply(&p.new, true).await } else { dc.apply(&p.prev, false).await };
-        r.map_err(RpcError::backend)?;
-        tracing::info!(device = %ctx.device.0, keep, "monitor layout settled");
+        self.trials.settle(ctx.device.0.clone(), keep).await?;
         Ok(json!({}))
     }
 
@@ -318,6 +282,9 @@ impl DisplayModule {
             }
         }
 
+        // a trial must not be what's remembered as the layout to go back to
+        // when this display closes, and none may start before it's listed
+        let no_trial = self.trials.hold_off().await?;
         let side: layout::Side =
             serde_json::from_value(p.get("side").cloned().unwrap_or(Value::Null)).unwrap_or_default();
         // the real screens as they are now: GNOME builds its own default layout
@@ -348,6 +315,7 @@ impl DisplayModule {
             stop: CancellationToken::new(),
         });
         self.displays.lock().unwrap_or_else(|e| e.into_inner()).insert(id.clone(), entry.clone());
+        drop(no_trial);
 
         let (e2, vm2, displays, id2) = (entry.clone(), vm.clone(), self.displays.clone(), id.clone());
         let handler: gd_core::StreamHandler = Box::new(move |conn: StreamConn| {
@@ -794,9 +762,12 @@ impl Module for DisplayModule {
         }
     }
 
-    async fn release(&self, _reason: ReleaseReason) {
+    async fn release(&self, reason: ReleaseReason) {
         for e in self.displays.lock().unwrap_or_else(|e| e.into_inner()).values() {
             e.stop.cancel();
+        }
+        if matches!(reason, ReleaseReason::Shutdown) {
+            self.trials.stop().await;
         }
     }
 }
