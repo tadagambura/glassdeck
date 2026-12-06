@@ -152,7 +152,10 @@ for the PC. Mobile Display is for reaching a PC at home from anywhere:
     `sessionMode.js`), so the deck says the PC is locked instead of connecting. It doesn't unlock it.
   - **Nobody logged in:** Remote Login (system mode, port 3389), the login screen. With a session
     already running it can only offer to stop that session, so the deck doesn't use it then.
-  - An agent without `power.session` gets the login screen, as before.
+  - An agent without `power.session` gets the login screen, as before. If the question fails any
+    other way, the deck shows the error and opens nothing.
+  - Both services listen on every interface. The PC's own firewall has to limit them to the LAN and
+    Tailscale; on the i7 it was off on 2026-12-06, which leaves the router and the RDP passwords.
 - The two services have separate names and passwords, neither of them a Linux or Microsoft account:
   `grdctl --system rdp set-credentials` for Remote Login, `grdctl rdp set-credentials` (as the user)
   for Desktop Sharing. The deck asks for each name once per PC and fills it in through mstsc's

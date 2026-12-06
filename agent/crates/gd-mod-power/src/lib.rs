@@ -139,6 +139,12 @@ impl Logind {
     }
 }
 
+/// Whether a logind session is a desktop at the PC itself: not a text console
+/// or SSH, and not a desktop opened over remote login, which has no seat.
+pub fn at_the_pc(kind: &str, remote: bool, seat: &str) -> bool {
+    matches!(kind, "wayland" | "x11") && !remote && !seat.is_empty()
+}
+
 /// One D-Bus property.
 async fn prop<T>(bus: &zbus::Connection, dest: &str, path: &str, iface: &str, name: &str) -> Result<T, String>
 where
@@ -218,21 +224,28 @@ impl Backend for Logind {
         self.manager("CancelScheduledShutdown", &()).await
     }
     async fn session(&self) -> Result<Session, String> {
-        // the user's graphical session, or ("", "/") when there's none
+        // the user's graphical session; without one, their oldest session of any
+        // kind; ("", "/") when there's none
         let display: zbus::OwnedVariant =
             prop(&self.0, DEST, "/org/freedesktop/login1/user/self", "org.freedesktop.login1.User", "Display").await?;
         let (id, path): (String, zbus::OwnedObjectPath) = display.try_into().map_err(|e: zbus::Error| e.to_string())?;
         if id.is_empty() {
             return Ok(Session::default());
         }
-        let iface = "org.freedesktop.login1.Session";
-        let remote: bool = prop(&self.0, DEST, path.as_str(), iface, "Remote").await?;
-        let locked: bool = prop(&self.0, DEST, path.as_str(), iface, "LockedHint").await?;
+        let (path, iface) = (path.as_str(), "org.freedesktop.login1.Session");
+        let kind: String = prop(&self.0, DEST, path, iface, "Type").await?;
+        let remote: bool = prop(&self.0, DEST, path, iface, "Remote").await?;
+        let seat: zbus::OwnedVariant = prop(&self.0, DEST, path, iface, "Seat").await?;
+        let (seat, _): (String, zbus::OwnedObjectPath) = seat.try_into().map_err(|e: zbus::Error| e.to_string())?;
+        if !at_the_pc(&kind, remote, &seat) {
+            return Ok(Session::default());
+        }
+        let locked: bool = prop(&self.0, DEST, path, iface, "LockedHint").await?;
         let share_port = match &self.1 {
-            Some(bus) if !remote => share_port(bus).await,
-            _ => None,
+            Some(bus) => share_port(bus).await,
+            None => None,
         };
-        Ok(Session { local: !remote, locked, share_port })
+        Ok(Session { local: true, locked, share_port })
     }
 }
 

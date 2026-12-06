@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 
-const { mobileCards, mobileRdpTarget, mobileRdpUser, mobileRoute } = createRequire(import.meta.url)('../ui/deck-mobile.js');
+const { mobileCards, mobileRdpTarget, mobileRdpUser, mobileRoute, mobileCantSay } = createRequire(import.meta.url)('../ui/deck-mobile.js');
 const archie = { id: 'a', name: 'Archie-MS-7D46', addr: 'archie-ms-7d46.tailc1b5c5.ts.net:8788', online: true, can_wake: true };
 const n95 = { id: 'n', name: 'archie-n95', addr: 'archie-n95.tailc1b5c5.ts.net:8788', online: true, can_wake: true };
 const known = { n: [
@@ -30,6 +30,12 @@ test('the running desktop when logged in, else the login screen', () => {
   assert.equal(mobileRoute({ logged_in: true, locked: false, share_port: 3390 }), 'desktop');
   assert.equal(mobileRoute({ logged_in: true, locked: true, share_port: 3390 }), 'locked');
   assert.equal(mobileRoute({ logged_in: true, locked: false, share_port: null }), 'unshared');
+});
+
+test('only a PC that cannot say falls back to the login screen', () => {
+  const codes = { method_not_found: -32601, unsupported: -32002, backend: -32010 };
+  for (const code of [codes.method_not_found, codes.unsupported]) assert.equal(mobileCantSay({ code }, codes), true);
+  for (const e of [{ code: codes.backend }, { kind: 'timeout' }, new Error('closed'), null]) assert.equal(mobileCantSay(e, codes), false);
 });
 
 test('an online PC: remote desktop and shut down through the N95', () => {

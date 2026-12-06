@@ -75,12 +75,17 @@ function mobileRdpUser(v) {
 /** power.session's answer → which of a PC's two RDP doors to use:
     'desktop' (the one running there), 'login' (the login screen), or why the
     running desktop can't be opened: 'locked' or 'unshared'.
-    No answer (an older agent, or Windows) means the login screen, as before. */
+    null (a PC that can't say, see mobileCantSay) means the login screen, as before. */
 function mobileRoute(s) {
   if (!s || !s.logged_in) return 'login';
   if (s.locked) return 'locked';
   return s.share_port ? 'desktop' : 'unshared';
 }
+
+/** The PC has no power.session to ask (an older agent, or Windows). Any other
+    failure must not open the login screen: with a desktop running, it offers to
+    stop it. */
+const mobileCantSay = (e, codes) => !!e && (e.code === codes.method_not_found || e.code === codes.unsupported);
 
 /** Each door has its own name, so each is saved by itself. */
 const mobileUserKey = (c, door) => (door === 'desktop' ? `${c.hostId}:desktop` : c.hostId);
@@ -177,7 +182,7 @@ function deckRenderMobile(sec) {
   /** Opens a PC's screen at the address its session uses now: the running
       desktop if there is one, else the login screen. */
   async function openScreen(c) {
-    const s = await GD.call(c.hostId, 'power.session', {}).catch(() => null);
+    const s = await GD.call(c.hostId, 'power.session', {}).catch((e) => { if (mobileCantSay(e, GD.CODES)) return null; throw e; });
     const door = mobileRoute(s);
     if (door === 'locked' || door === 'unshared') { mobileBlocked(c, door); return; }
     if (!mobileUser(c, door)) {
@@ -247,4 +252,4 @@ function deckRenderMobile(sec) {
   return () => clearInterval(timer);
 }
 
-if (typeof module !== 'undefined') module.exports = { mobileCards, mobileRdpTarget, mobileRdpUser, mobileRoute };
+if (typeof module !== 'undefined') module.exports = { mobileCards, mobileRdpTarget, mobileRdpUser, mobileRoute, mobileCantSay };

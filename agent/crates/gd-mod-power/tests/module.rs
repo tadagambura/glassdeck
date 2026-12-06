@@ -6,7 +6,7 @@
 use std::sync::{Arc, Mutex};
 
 use gd_core::*;
-use gd_mod_power::{Backend, Kind, PowerModule, SCHEMAS, Session, schema_id};
+use gd_mod_power::{Backend, Kind, PowerModule, SCHEMAS, Session, at_the_pc, schema_id};
 use serde_json::{Value, json};
 
 #[derive(Default)]
@@ -153,6 +153,16 @@ async fn session_says_who_is_logged_in_and_where_the_desktop_is_shared() {
     }
     let (m, _) = with(Fake { can: "yes", refuse: true, ..Fake::default() });
     assert_eq!(m.call(&ctx(), "session", json!({})).await.unwrap_err().code, error::BACKEND);
+}
+
+#[test]
+fn only_a_desktop_on_a_seat_is_at_the_pc() {
+    assert!(at_the_pc("wayland", false, "seat0"));
+    assert!(at_the_pc("x11", false, "seat0"));
+    assert!(!at_the_pc("tty", false, "seat0"), "a text console");
+    assert!(!at_the_pc("tty", true, ""), "SSH");
+    assert!(!at_the_pc("wayland", true, ""), "remote login");
+    assert!(!at_the_pc("wayland", false, ""), "remote login not marked as remote");
 }
 
 #[tokio::test]
