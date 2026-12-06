@@ -308,6 +308,11 @@ impl Client {
         self.closed.cancel();
     }
 
+    /// The address this session was opened at.
+    pub fn addr(&self) -> &str {
+        &self.host.addr
+    }
+
     async fn request(
         &self,
         method: &str,

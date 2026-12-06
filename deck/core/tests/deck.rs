@@ -376,3 +376,136 @@ async fn errors_reach_the_ui_with_their_kind() {
     let e = deck.pair("http://x", "123456", "x").await.unwrap_err();
     assert_eq!(e.kind, "connect");
 }
+
+/// Another address of the same PC, with its own off switch.
+async fn also_at(rig: &Rig) -> (String, CancellationToken) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    let stop = CancellationToken::new();
+    tokio::spawn(rig.server.clone().serve(listener, stop.clone()));
+    (addr, stop)
+}
+
+/// An address where nothing listens.
+async fn nobody() -> String {
+    TcpListener::bind("127.0.0.1:0").await.unwrap().local_addr().unwrap().to_string()
+}
+
+/// Reopens the deck in `dir` with its one PC at these addresses.
+fn reopen(dir: &std::path::Path, addr: &str, lan: &[&str]) -> (Arc<Deck>, mpsc::UnboundedReceiver<(String, Value)>) {
+    let store = Store::new(dir);
+    let mut hosts = store.hosts().unwrap();
+    hosts[0].addr = addr.to_string();
+    hosts[0].lan = lan.iter().map(|s| s.to_string()).collect();
+    store.save_hosts(&hosts).unwrap();
+    open(dir)
+}
+
+#[tokio::test]
+async fn a_lan_address_answers_when_the_main_one_does_not() {
+    let rig = rig().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (deck, mut rx) = open(dir.path());
+    let id = pair(&rig, &deck, &mut rx, true).await.unwrap().id;
+    drop(deck);
+    let dead = nobody().await;
+
+    // the main address wins when it works, though the LAN one would too
+    let (lan, _lan_stop) = also_at(&rig).await;
+    let (deck, _rx) = reopen(dir.path(), &rig.addr, &[&lan]);
+    assert_eq!(deck.hosts()[0].via, None, "no session yet");
+    deck.hello(&id).await.unwrap();
+    assert_eq!(deck.hosts()[0].via.as_deref(), Some(rig.addr.as_str()));
+    drop(deck);
+
+    // Tailscale is down: its name doesn't resolve, or nothing answers there
+    for main in ["glassdeck-test.invalid:8788", &dead] {
+        let (deck, _rx) = reopen(dir.path(), main, &[&dead, &lan]);
+        deck.hello(&id).await.unwrap();
+        let h = deck.hosts().remove(0);
+        assert_eq!((h.online, h.via.as_deref(), h.addr.as_str()), (true, Some(lan.as_str()), main));
+        // blobs open their own connection: they must use the address that works
+        let icon = deck.call(&id, "demo.icon", json!({})).await.unwrap();
+        assert_eq!(deck.get_blob(&id, icon["path"].as_str().unwrap()).await.unwrap().1, ICON);
+    }
+
+    // something takes the connection and never speaks
+    let silent = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let (deck, _rx) = reopen(dir.path(), &silent.local_addr().unwrap().to_string(), &[&lan]);
+    tokio::time::timeout(Duration::from_secs(5), deck.hello(&id)).await.expect("not held up by it").unwrap();
+
+    // nothing answers: the error is about the address the person knows
+    let dead2 = nobody().await;
+    let (deck, _rx) = reopen(dir.path(), &dead, &[&dead2]);
+    let e = deck.hello(&id).await.unwrap_err();
+    assert_eq!(e.kind, "connect");
+    assert!(e.message.contains(&dead), "{}", e.message);
+    assert!(!deck.hosts()[0].online);
+}
+
+#[tokio::test]
+async fn the_pin_is_checked_at_every_address() {
+    let real = rig().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (deck, mut rx) = open(dir.path());
+    let id = pair(&real, &deck, &mut rx, true).await.unwrap().id;
+    // another GlassDeck PC that even knows this deck, at the PC's LAN address
+    let other = rig().await;
+    pair(&other, &deck, &mut rx, true).await.unwrap();
+    let other_id = other.server.host_id().to_string();
+    deck.forget(&other_id).unwrap();
+    drop(deck);
+
+    let (deck, _rx) = reopen(dir.path(), &nobody().await, &[&other.addr]);
+    assert_eq!(deck.hello(&id).await.unwrap_err().kind, "connect");
+    assert_eq!(deck.call(&id, "demo.echo", json!({ "text": "x" })).await.unwrap_err().kind, "connect");
+    assert!(!deck.hosts()[0].online);
+    assert_eq!(other.server.session_count(), 0, "the deck never opened a session with it");
+
+    let (deck, _rx) = reopen(dir.path(), &other.addr, &[]);
+    let e = deck.hello(&id).await.unwrap_err();
+    assert!(e.message.contains("not the paired PC"), "{}", e.message);
+
+    // it can't get in the real PC's way either
+    let (deck, _rx) = reopen(dir.path(), &other.addr, &[&other.addr, &real.addr]);
+    assert_eq!(deck.hello(&id).await.unwrap()["host"]["id"], id.as_str());
+    assert_eq!(deck.hosts()[0].via.as_deref(), Some(real.addr.as_str()));
+
+    // a revoked deck hears that from the PC, not "can't reach"
+    real.devices.revoke(deck.device_id()).unwrap();
+    let (deck, _rx) = reopen(dir.path(), &nobody().await, &[&real.addr]);
+    assert_eq!(deck.hello(&id).await.unwrap_err().kind, "refused");
+}
+
+#[tokio::test]
+async fn the_deck_learns_lan_addresses_from_hello_and_moves_a_subscription_there() {
+    let rig = rig().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (deck, mut rx) = open(dir.path());
+    let id = pair(&rig, &deck, &mut rx, true).await.unwrap().id;
+    let lan = || Store::new(dir.path()).hosts().unwrap().remove(0).lan;
+    deck.hello(&id).await.unwrap();
+    assert!(lan().is_empty(), "an agent that doesn't say");
+    let said = Arc::new(std::sync::Mutex::new(vec!["192.168.1.219:8788".to_string(), "8.8.8.8:8788".to_string()]));
+    let s = said.clone();
+    rig.server.set_lan_addrs(Box::new(move || s.lock().unwrap().clone()));
+    deck.hello(&id).await.unwrap();
+    assert_eq!(lan(), ["192.168.1.219:8788"], "saved, private addresses only");
+    *said.lock().unwrap() = vec!["192.168.1.50:8788".into()];
+    deck.hello(&id).await.unwrap();
+    assert_eq!(lan(), ["192.168.1.50:8788"], "follows a DHCP change");
+    said.lock().unwrap().clear();
+    deck.hello(&id).await.unwrap();
+    assert_eq!(lan(), ["192.168.1.50:8788"], "kept while the PC has none to offer");
+    drop(deck);
+
+    // the main address goes away under a live subscription
+    let (main, main_stop) = also_at(&rig).await;
+    let (deck, mut rx) = reopen(dir.path(), &main, &[&rig.addr]);
+    deck.subscribe(&id, "demo.forever", json!({})).await.unwrap();
+    assert_eq!(deck.hosts()[0].via.as_deref(), Some(main.as_str()));
+    main_stop.cancel();
+    rig.server.disconnect_device(deck.device_id());
+    while next(&mut rx).await.1["status"] != "live" {}
+    assert_eq!(deck.hosts()[0].via.as_deref(), Some(rig.addr.as_str()));
+}

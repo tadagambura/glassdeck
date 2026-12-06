@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use futures::{SinkExt, StreamExt};
@@ -66,6 +66,9 @@ impl Default for Limits {
     }
 }
 
+/// Lists the PC's LAN addresses, see [`Server::set_lan_addrs`].
+pub type LanAddrs = Box<dyn Fn() -> Vec<String> + Send + Sync>;
+
 pub struct Server {
     identity: Identity,
     host: Arc<Host>,
@@ -80,6 +83,7 @@ pub struct Server {
     streams: Mutex<HashMap<u64, (String, CancellationToken)>>,
     next_session: AtomicU64,
     macs: Mutex<Vec<String>>,
+    lan_addrs: OnceLock<LanAddrs>,
 }
 
 enum Route {
@@ -112,6 +116,7 @@ impl Server {
             streams: Mutex::new(HashMap::new()),
             next_session: AtomicU64::new(1),
             macs: Mutex::new(Vec::new()),
+            lan_addrs: OnceLock::new(),
         }))
     }
 
@@ -124,6 +129,13 @@ impl Server {
         if let Ok(mut m) = self.macs.lock() {
             *m = macs;
         }
+    }
+
+    /// Where this PC can be reached on its LAN ("ip:port"), shown in
+    /// `session.hello` as `host.addrs`. Asked on every hello, because DHCP and
+    /// Wi-Fi change it while the agent runs. Only the first call counts.
+    pub fn set_lan_addrs(&self, f: LanAddrs) {
+        let _ = self.lan_addrs.set(f);
     }
 
     pub fn session_count(&self) -> usize {
@@ -457,7 +469,8 @@ impl Server {
                 let r = json!({
                     "protocol": { "major": PROTOCOL_MAJOR, "minor": PROTOCOL_MINOR },
                     "host": { "id": self.identity.id(), "facts": self.host.facts,
-                              "macs": self.macs.lock().map(|m| m.clone()).unwrap_or_default() },
+                              "macs": self.macs.lock().map(|m| m.clone()).unwrap_or_default(),
+                              "addrs": self.lan_addrs.get().map(|f| f()).unwrap_or_default() },
                     "device": { "id": dev.id, "name": dev.name, "scopes": dev.scopes, "expires_at": dev.expires_at },
                     "capabilities": caps,
                     // added in protocol 1.x: each method's scope and risk (older decks ignore it)

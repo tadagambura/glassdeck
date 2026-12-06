@@ -16,6 +16,7 @@ gd-net.workspace = true
 async-trait.workspace = true
 clap.workspace = true
 futures.workspace = true
+if-addrs = "0.15"
 serde.workspace = true
 serde_json.workspace = true
 time.workspace = true

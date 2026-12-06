@@ -59,7 +59,8 @@
     return {
       kind: 'tauri',
       deviceName: () => invoke('gd_device_name'),
-      /** -> [{ id, name, addr, online }] */
+      /** -> [{ id, name, addr, via?, online, can_wake }]; via is the address the
+          open session uses (a LAN one when addr didn't answer) */
       hosts: () => invoke('gd_hosts'),
       /** -> { protocol, host: { id, facts }, device, capabilities } */
       hello: (host) => invoke('gd_hello', { host }),

@@ -10,14 +10,14 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use gd_client::{Client, ClientError, Options, Subscription};
+use gd_client::{Client, ClientError, Options, PairedHost, Subscription};
 use gd_net::Identity;
 use serde::Serialize;
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 use crate::discover::Found;
-use crate::store::{SavedHost, Store};
+use crate::store::{MAX_LAN, SavedHost, Store};
 
 /// Port of protocol v1 (PROTOCOL.md §2), used when an address has none.
 pub const DEFAULT_PORT: u16 = 8788;
@@ -35,6 +35,12 @@ pub const PAIR_STATUS: &str = "gd:pair-status";
 /// How long the words wait for an answer before pairing stops.
 const CONFIRM_WAIT: Duration = Duration::from_secs(120);
 const MAX_BACKOFF: Duration = Duration::from_secs(30);
+/// Each further address of a PC is tried this long after the one before it,
+/// so the main address wins when it works.
+const HEAD_START: Duration = Duration::from_millis(500);
+/// One address gets this long, TLS included: on another network, something
+/// else may hold the PC's LAN address, take the connection and say nothing.
+const TRY_FOR: Duration = Duration::from_secs(12);
 
 /// Where events go: the web view in the app, a channel in tests.
 pub trait Emit: Send + Sync + 'static {
@@ -84,6 +90,10 @@ pub struct HostView {
     pub id: String,
     pub name: String,
     pub addr: String,
+    /// The address the open session uses: `addr`, or a LAN one when `addr`
+    /// didn't answer.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub via: Option<String>,
     /// A session is open right now.
     pub online: bool,
     /// The deck knows a MAC to send Wake-on-LAN to.
@@ -137,15 +147,17 @@ impl Deck {
         let conns = lock(&self.conns);
         lock(&self.hosts)
             .iter()
-            .map(|h| HostView {
-                id: h.id.clone(),
-                name: h.name.clone(),
-                addr: h.addr.clone(),
-                online: conns
-                    .get(&h.id)
-                    .and_then(|s| s.try_lock().ok().and_then(|c| c.as_ref().map(|c| !c.closed().is_cancelled())))
-                    .unwrap_or(false),
-                can_wake: h.macs.iter().any(|m| crate::wake::parse_mac(m).is_some()),
+            .map(|h| {
+                let open = conns.get(&h.id).and_then(|s| s.try_lock().ok()?.clone());
+                let via = open.filter(|c| !c.closed().is_cancelled()).map(|c| c.addr().to_string());
+                HostView {
+                    id: h.id.clone(),
+                    name: h.name.clone(),
+                    addr: h.addr.clone(),
+                    online: via.is_some(),
+                    via,
+                    can_wake: h.macs.iter().any(|m| crate::wake::parse_mac(m).is_some()),
+                }
             })
             .collect()
     }
@@ -158,7 +170,8 @@ impl Deck {
             .ok_or_else(|| DeckError::new("unknown_host", "That PC isn't paired with this deck."))
     }
 
-    /// The open session to `host`, connecting if there is none.
+    /// The open session to `host`, connecting if there is none: at its main
+    /// address or a LAN one, whichever answers with the pinned key.
     async fn client(&self, host: &str) -> Result<Arc<Client>, DeckError> {
         let saved = self.saved(host)?;
         let slot = lock(&self.conns).entry(saved.id.clone()).or_default().clone();
@@ -168,12 +181,13 @@ impl Deck {
         {
             return Ok(c.clone());
         }
-        let c = Client::connect(&saved.paired(), &self.identity, self.opts.clone()).await?;
+        let c = connect_any(saved.paired(), &self.identity, &self.opts).await?;
         *g = Some(c.clone());
         Ok(c)
     }
 
-    /// Also remembers the PC's MACs from it, for waking it later.
+    /// Also remembers the PC's MACs from it, for waking it later, and its LAN
+    /// addresses, for when the main one doesn't answer.
     pub async fn hello(&self, host: &str) -> Result<Value, DeckError> {
         let hello = self.client(host).await?.hello().await?;
         let macs: Vec<String> = hello["host"]["macs"]
@@ -187,15 +201,24 @@ impl Deck {
                     .collect()
             })
             .unwrap_or_default();
-        if !macs.is_empty() {
-            let mut hosts = lock(&self.hosts);
-            if let Some(h) = hosts.iter_mut().find(|h| h.id == host)
-                && h.macs != macs
-            {
+        let said = hello["host"]["addrs"].as_array().map(Vec::as_slice).unwrap_or_default();
+        let lan = lan_addrs(said.iter().filter_map(Value::as_str));
+        let mut hosts = lock(&self.hosts);
+        if let Some(h) = hosts.iter_mut().find(|h| h.id == host) {
+            // an older agent, or a PC that's off its LAN, says nothing: keep what we knew
+            let new_macs = !macs.is_empty() && h.macs != macs;
+            let new_lan = !lan.is_empty() && h.lan != lan;
+            if new_macs {
                 h.macs = macs;
+            }
+            if new_lan {
+                h.lan = lan;
+            }
+            if new_macs || new_lan {
                 self.store.save_hosts(&hosts)?;
             }
         }
+        drop(hosts);
         Ok(hello)
     }
 
@@ -278,13 +301,14 @@ impl Deck {
 
     /// Sends Wake-on-LAN to a paired PC, using the MACs from its last hello.
     pub fn wake(&self, host: &str) -> Result<(), DeckError> {
-        let (macs, addr) = {
+        let (macs, addrs) = {
             let hosts = lock(&self.hosts);
             let h = hosts
                 .iter()
                 .find(|h| h.id == host)
                 .ok_or_else(|| DeckError::new("unknown_host", "That PC isn't paired."))?;
-            (h.macs.iter().filter_map(|m| crate::wake::parse_mac(m)).collect::<Vec<_>>(), h.addr.clone())
+            let addrs: Vec<String> = h.paired().into_iter().map(|p| p.addr).collect();
+            (h.macs.iter().filter_map(|m| crate::wake::parse_mac(m)).collect::<Vec<_>>(), addrs)
         };
         if macs.is_empty() {
             return Err(DeckError::new(
@@ -292,7 +316,7 @@ impl Deck {
                 "The deck doesn't know this PC's network card yet. Connect once while it's on, then Wake works.",
             ));
         }
-        crate::wake::send(&macs, &addr)
+        crate::wake::send(&macs, &addrs)
             .map_err(|e| DeckError::new("wake", format!("Couldn't send the wake signal: {e}")))?;
         Ok(())
     }
@@ -358,7 +382,8 @@ impl Deck {
         *lock(&self.pairing) = None;
         let host = r?;
 
-        let saved = SavedHost { id: host.id, name: host.name, addr, paired_at: unix_now(), macs: Vec::new() };
+        let saved =
+            SavedHost { id: host.id, name: host.name, addr, lan: Vec::new(), paired_at: unix_now(), macs: Vec::new() };
         {
             let mut hosts = lock(&self.hosts);
             hosts.retain(|h| h.id != saved.id);
@@ -367,7 +392,7 @@ impl Deck {
         }
         // a session from before the new pairing would carry the old grants
         self.drop_session(&saved.id);
-        Ok(HostView { id: saved.id, name: saved.name, addr: saved.addr, online: false, can_wake: false })
+        Ok(HostView { id: saved.id, name: saved.name, addr: saved.addr, via: None, online: false, can_wake: false })
     }
 
     /// The person's answer to the words: `true` if they match the PC's.
@@ -379,16 +404,23 @@ impl Deck {
 
     /// Looks for PCs on the LAN for `wait` (DNS-SD). Marks the paired ones, and
     /// takes a paired PC's new address when its saved IP isn't among those it
-    /// answered from (a DHCP change). The pinned key still decides who it is.
+    /// answered from (a DHCP change). Its LAN addresses are kept too, unless
+    /// one already known is still right. The pinned key still decides who it is.
     pub async fn discover(&self, wait: Duration) -> Result<Vec<Found>, DeckError> {
         let mut found = tokio::task::spawn_blocking(move || crate::discover::browse(wait))
             .await
             .map_err(|e| DeckError::new("discover", e.to_string()))??;
         let mut hosts = lock(&self.hosts);
         let mut moved = Vec::new();
+        let mut learned = false;
         for f in &mut found {
             let Some(h) = f.id.as_ref().and_then(|id| hosts.iter_mut().find(|h| &h.id == id)) else { continue };
             f.paired = true;
+            let lan = lan_addrs(f.addrs.iter().map(String::as_str));
+            if !lan.is_empty() && !h.lan.iter().any(|a| lan.contains(a)) {
+                h.lan = lan;
+                learned = true;
+            }
             // a name (pc.lan:8788) finds the PC by itself; only a stale IP is replaced
             if let Some(first) = f.addrs.first()
                 && h.addr.parse::<std::net::SocketAddr>().is_ok()
@@ -398,12 +430,12 @@ impl Deck {
                 moved.push(h.id.clone());
             }
         }
-        if !moved.is_empty() {
+        if learned || !moved.is_empty() {
             self.store.save_hosts(&hosts)?;
-            drop(hosts);
-            for id in moved {
-                self.drop_session(&id);
-            }
+        }
+        drop(hosts);
+        for id in moved {
+            self.drop_session(&id);
         }
         Ok(found)
     }
@@ -444,6 +476,48 @@ impl Deck {
             c.close();
         }
     }
+}
+
+/// Connects to one PC at whichever of its addresses answers first, starting
+/// them [`HEAD_START`] apart. An address only counts as answering once the PC
+/// there has proved the pinned key, so a stranger on the LAN can't win or
+/// block the race. If none works, the main address's error is the one to show.
+async fn connect_any(at: Vec<PairedHost>, identity: &Identity, opts: &Options) -> Result<Arc<Client>, ClientError> {
+    let mut tries = tokio::task::JoinSet::new();
+    for (i, host) in (0u32..).zip(at) {
+        let (identity, opts) = (identity.clone(), opts.clone());
+        tries.spawn(async move {
+            tokio::time::sleep(HEAD_START * i).await;
+            let r = tokio::time::timeout(TRY_FOR, Client::connect(&host, &identity, opts)).await;
+            (i, r.unwrap_or_else(|_| Err(ClientError::Connect(format!("No answer from {}.", host.addr)))))
+        });
+    }
+    let mut main = None;
+    while let Some(done) = tries.join_next().await {
+        match done {
+            Ok((_, Ok(c))) => return Ok(c), // dropping `tries` stops the others
+            // the pinned PC itself said no (revoked): it would at every address
+            Ok((_, Err(e @ ClientError::Refused(_)))) => return Err(e),
+            Ok((0, Err(e))) => main = Some(e),
+            Ok((_, Err(e))) => tracing::debug!(error = %e, "another address didn't work either"),
+            Err(e) => tracing::warn!(error = %e, "a connection attempt failed"),
+        }
+    }
+    Err(main.unwrap_or(ClientError::Closed))
+}
+
+/// The usable LAN addresses among `addrs`, in order: private IPv4 only, so
+/// neither a PC nor an announcement can point the deck anywhere else.
+fn lan_addrs<'a>(addrs: impl Iterator<Item = &'a str>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for a in addrs.filter_map(|a| a.parse::<std::net::SocketAddrV4>().ok()) {
+        let s = a.to_string();
+        if a.ip().is_private() && a.port() > 0 && !out.contains(&s) {
+            out.push(s);
+        }
+    }
+    out.truncate(MAX_LAN);
+    out
 }
 
 /// One subscription's forwarding task.
@@ -608,6 +682,15 @@ mod tests {
         for bad in ["", "a b", "http://x", "x:", ":80", "x:0", "x:99999", "[nope]", "[::1]x", "a:b:c"] {
             assert!(normalize_addr(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn lan_addresses_are_private_ipv4_only() {
+        let said = ["192.168.1.219:8788", "8.8.8.8:8788", "100.88.10.30:8788", "pc.lan:8788", "[fd00::5]:8788"];
+        let more = ["127.0.0.1:8788", "10.0.0.2:0", "192.168.1.219:8788", "10.0.0.2:9000"];
+        assert_eq!(lan_addrs(said.into_iter().chain(more)), ["192.168.1.219:8788", "10.0.0.2:9000"]);
+        let many: Vec<String> = (1..20).map(|n| format!("10.0.0.{n}:8788")).collect();
+        assert_eq!(lan_addrs(many.iter().map(String::as_str)).len(), MAX_LAN);
     }
 
     #[test]
