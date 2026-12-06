@@ -269,7 +269,7 @@ apps = module("apps", "apps: installed applications (scope apps.launch, Benign);
 
 # ------------------------------------------------------------------- power
 DELAY = {"type": "integer", "minimum": 0, "maximum": 3600, "default": 0, "description": "Seconds; cancel stops it until then."}
-power = module("power", "power: logind (lock: power.lock, Benign; the rest: power.shutdown, Destructive)", {
+power = module("power", "power: logind (lock: power.lock, Benign; session: monitor.read, Read; the rest: power.shutdown, Destructive)", {
     "LockParams": EMPTY,
     "SuspendParams": EMPTY,
     "RebootParams": obj({"delay_s": DELAY}, required=[]),
@@ -277,6 +277,12 @@ power = module("power", "power: logind (lock: power.lock, Benign; the rest: powe
     "CancelParams": EMPTY,
     "ScheduledResult": obj({"at": nul(TIME), "action": {"enum": ["lock", "suspend", "reboot", "shutdown"]}}),
     "CancelResult": obj({"cancelled": {"type": "boolean", "description": "False when nothing was scheduled."}}),
+    "SessionParams": EMPTY,
+    "SessionResult": obj({
+        "logged_in": {"type": "boolean", "description": "The user has a desktop session open at the PC itself. One opened over remote login doesn't count."},
+        "locked": {"type": "boolean", "description": "That session's screen is locked. GNOME refuses desktop sharing until it's unlocked."},
+        "share_port": nul({"type": "integer", "minimum": 1, "maximum": 65535, "description": "The RDP port that shares that running desktop; null when sharing is off."}),
+    }),
 })
 
 # ---------------------------------------------------------------- services

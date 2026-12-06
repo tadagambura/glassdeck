@@ -143,11 +143,20 @@ for the PC. Mobile Display is for reaching a PC at home from anywhere:
 - The page asks every paired PC (`gd_refresh`), so the N95 is found even if the deck
   hadn't talked to it yet.
 - **Connect** (**Power on and connect** when the PC is off) wakes it if needed, waits up
-  to two minutes for its agent to answer, then opens the system's RDP client (`mstsc /v:<host>` on the
-  Windows deck) at the PC's host name, through the `deck_remote_desktop` command.
-  On the i7 this is GNOME Remote Desktop in system mode (port 3389), which has two
-  sign-ins. The Windows prompt wants the remote desktop name and password
-  (`grdctl --system rdp set-credentials`), not a Linux or Microsoft account. The PC's
-  login screen then wants Tada's own login.
-- The deck asks for the remote desktop name once per PC and fills it in through mstsc's
+  to two minutes for its agent to answer, then opens the system's RDP client (`mstsc /v:<address>` on
+  the Windows deck) through the `deck_remote_desktop` command. GNOME has two RDP services, and the
+  agent's `power.session` says which one to use:
+  - **Logged in at the PC:** Desktop Sharing, the desktop that's already running. Its port is the next
+    free one after Remote Login's (3390 on the i7), so the agent reads it from the service.
+    GNOME Shell stops all desktop sharing while the screen is locked (`allowScreencast` in its
+    `sessionMode.js`), so the deck says the PC is locked instead of connecting. It doesn't unlock it.
+  - **Nobody logged in:** Remote Login (system mode, port 3389), the login screen. With a session
+    already running it can only offer to stop that session, so the deck doesn't use it then.
+  - An agent without `power.session` gets the login screen, as before. If the question fails any
+    other way, the deck shows the error and opens nothing.
+  - Both services listen on every interface. The PC's own firewall has to limit them to the LAN and
+    Tailscale; on the i7 it was off on 2026-12-06, which leaves the router and the RDP passwords.
+- The two services have separate names and passwords, neither of them a Linux or Microsoft account:
+  `grdctl --system rdp set-credentials` for Remote Login, `grdctl rdp set-credentials` (as the user)
+  for Desktop Sharing. The deck asks for each name once per PC and fills it in through mstsc's
   `UsernameHint` registry value for that address. It never handles the password.

@@ -6,7 +6,7 @@
 use std::sync::{Arc, Mutex};
 
 use gd_core::*;
-use gd_mod_power::{Backend, Kind, PowerModule, SCHEMAS, schema_id};
+use gd_mod_power::{Backend, Kind, PowerModule, SCHEMAS, Session, at_the_pc, schema_id};
 use serde_json::{Value, json};
 
 #[derive(Default)]
@@ -14,6 +14,7 @@ struct Fake {
     calls: Mutex<Vec<String>>,
     refuse: bool,
     can: &'static str,
+    session: Session,
 }
 
 #[async_trait]
@@ -44,6 +45,9 @@ impl Backend for Fake {
         let had = self.calls.lock().unwrap().iter().any(|c| c.starts_with("schedule"));
         self.calls.lock().unwrap().push("cancel".into());
         Ok(had)
+    }
+    async fn session(&self) -> Result<Session, String> {
+        if self.refuse { Err("no".into()) } else { Ok(self.session) }
     }
 }
 
@@ -123,6 +127,45 @@ async fn logind_refusals_come_back_as_backend_errors() {
 }
 
 #[tokio::test]
+async fn session_says_who_is_logged_in_and_where_the_desktop_is_shared() {
+    let s = store();
+    for (session, want) in [
+        (Session::default(), json!({"logged_in": false, "locked": false, "share_port": null})),
+        (
+            Session { local: true, locked: false, share_port: Some(3390) },
+            json!({"logged_in": true, "locked": false, "share_port": 3390}),
+        ),
+        (
+            Session { local: true, locked: true, share_port: None },
+            json!({"logged_in": true, "locked": true, "share_port": null}),
+        ),
+        // a locked remote-login session isn't a locked PC
+        (
+            Session { local: false, locked: true, share_port: None },
+            json!({"logged_in": false, "locked": false, "share_port": null}),
+        ),
+    ] {
+        let (m, f) = with(Fake { can: "yes", session, ..Fake::default() });
+        let v = m.call(&ctx(), "session", json!({})).await.unwrap();
+        s.check(&schema_id("SessionResult"), &v).unwrap();
+        assert_eq!(v, want);
+        assert!(f.calls.lock().unwrap().is_empty(), "it only reads");
+    }
+    let (m, _) = with(Fake { can: "yes", refuse: true, ..Fake::default() });
+    assert_eq!(m.call(&ctx(), "session", json!({})).await.unwrap_err().code, error::BACKEND);
+}
+
+#[test]
+fn only_a_desktop_on_a_seat_is_at_the_pc() {
+    assert!(at_the_pc("wayland", false, "seat0"));
+    assert!(at_the_pc("x11", false, "seat0"));
+    assert!(!at_the_pc("tty", false, "seat0"), "a text console");
+    assert!(!at_the_pc("tty", true, ""), "SSH");
+    assert!(!at_the_pc("wayland", true, ""), "remote login");
+    assert!(!at_the_pc("wayland", false, ""), "remote login not marked as remote");
+}
+
+#[tokio::test]
 async fn probe_follows_logind() {
     let (m, _) = with(Fake { can: "challenge", ..Fake::default() });
     let caps = m.probe(&host()).await;
@@ -157,10 +200,13 @@ async fn registers_with_the_router() {
 #[ignore]
 async fn live_logind_answers() {
     let bus = zbus::Connection::system().await.unwrap();
-    let m = PowerModule::new(Some(Arc::new(gd_mod_power::Logind(bus))));
+    let m = PowerModule::new(Some(Arc::new(gd_mod_power::Logind(bus, zbus::Connection::session().await.ok()))));
     let caps = m.probe(&host()).await;
     for c in &caps {
         eprintln!("{} {:?} {:?} {:?}", c.id, c.status, c.operations, c.note);
     }
     assert!(caps.iter().any(|c| c.id == "power.reboot" && c.status != CapStatus::Unsupported));
+    let v = m.call(&ctx(), "session", json!({})).await.unwrap();
+    store().check(&schema_id("SessionResult"), &v).unwrap();
+    eprintln!("session {v}");
 }
