@@ -74,7 +74,7 @@ pub fn rdp_user_ok(u: &str) -> bool {
         && u.chars().all(|c| c.is_alphanumeric() || "._-@\\".contains(c))
 }
 
-/// Opens a PC's screen in the system's remote desktop client (Mobile Display).
+/// Opens a PC's screen in the system's remote desktop client (Displays › Remote Desktop).
 /// With `user`, its sign-in prompt starts with that name filled in. The
 /// password is only ever typed into that prompt.
 #[tauri::command]

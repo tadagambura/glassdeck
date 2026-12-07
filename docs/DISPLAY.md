@@ -137,10 +137,11 @@ Read live from the i7 (2026-12-04): DP-1 Lenovo 24" main, at 1920×1080@60. It a
 - **Quality** (#101): the Sharpness preset scales this screen's size (full, 3/4, half). The Smoothness preset is adaptive (up to 20 Mbit/s), sharp at 60 fps, or weak Wi-Fi (30 fps, up to 5 Mbit/s). Within the cap, `abr::Abr` picks 3, 5, 8, 12 or 20 Mbit/s from the deck's 2 s stats (decoder backlog, new drops, arrival jitter). It steps down after about 4 s of trouble, up after about 10 s clean, and at most once every 10 s. A change restarts the encoder; the new key frame comes in about 0.2 s (measured on the i7).
 - **Not measured yet:** latency with the adaptive bitrate, and trackpad and keyboard on the real touchscreen. Both wait for a deploy and a deck install.
 
-## 10. Displays › Mobile Display: Archie's screen while travelling (2026-12-05)
+## 10. Displays › Remote Desktop: Archie's screen while travelling (2026-12-05)
 
-Not the same as Extra Display. Extra Display uses the deck as a second monitor
-for the PC. Mobile Display is for reaching a PC at home from anywhere:
+Called Mobile Display until 2026-12-07; the page id (`mobile-display`) and `ui/deck-mobile.js` keep the old
+name. Not the same as Extra Display. Extra Display uses the deck as a second monitor
+for the PC. Remote Desktop is for reaching a PC at home from anywhere:
 
 - The deck saves each PC by its Tailscale name (for example
   `archie-ms-7d46.<tailnet>.ts.net:8788`), not its LAN IP, so it connects both at
@@ -165,7 +166,7 @@ for the PC. Mobile Display is for reaching a PC at home from anywhere:
   - An agent without `power.session` gets the login screen, as before. If the question fails any
     other way, the deck shows the error and opens nothing.
   - Both services listen on every interface. The PC's own firewall has to limit them to the LAN and
-    Tailscale; on the i7 it was off on 2026-12-06, which leaves the router and the RDP passwords.
+    Tailscale; on the i7 it has been on since 2026-12-07.
 - The two services have separate names and passwords, neither of them a Linux or Microsoft account:
   `grdctl --system rdp set-credentials` for Remote Login, `grdctl rdp set-credentials` (as the user)
   for Desktop Sharing. The deck asks for each name once per PC and fills it in through mstsc's
