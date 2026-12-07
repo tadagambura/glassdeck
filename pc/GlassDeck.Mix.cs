@@ -804,6 +804,102 @@ public class GlassDeckMixStatus
     public long MicGaps, HeadGaps;              // times a device's queue ran dry
 }
 
+// "PC audio": one level for every app except GlassDeck, so the soundboard
+// stays as loud as it was. It scales each app's own volume in Windows.
+// Windows remembers those volumes for apps that are closed, so this remembers
+// which level each app was scaled by, also across restarts.
+public static class GlassDeckPcLevel
+{
+    const float Least = 0.01f;      // never 0: the way back up would be lost
+    static readonly object gate = new object();
+    static readonly AutoResetEvent wake = new AutoResetEvent(false);
+    static readonly Dictionary<string, float> applied = new Dictionary<string, float>();
+    static readonly string self = System.Diagnostics.Process.GetCurrentProcess().ProcessName.ToLowerInvariant();
+    static float level = 1;
+    static bool changed;
+    static Thread thread;
+
+    // What an app's volume becomes when the level it was scaled by changes.
+    public static float Rescale(float volume, float from, float to)
+    {
+        return Math.Max(0, Math.Min(1, volume * Math.Max(Least, to) / Math.Max(Least, from)));
+    }
+
+    // "discord=0.4;spotify=0.4": what Changed() gave last time.
+    public static void Restore(string saved)
+    {
+        lock (gate)
+        {
+            applied.Clear();
+            foreach (string part in (saved ?? "").Split(';'))
+            {
+                int eq = part.LastIndexOf('=');
+                float f;
+                if (eq > 0 && float.TryParse(part.Substring(eq + 1), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out f) && f > 0 && f <= 1)
+                    applied[part.Substring(0, eq)] = f;
+            }
+        }
+    }
+
+    // The new text to save, or null when nothing changed since the last call.
+    public static string Changed()
+    {
+        lock (gate)
+        {
+            if (!changed) return null;
+            changed = false;
+            List<string> parts = new List<string>();
+            foreach (KeyValuePair<string, float> a in applied)
+                if (a.Value != 1) parts.Add(a.Key + "=" + a.Value.ToString("0.####", System.Globalization.CultureInfo.InvariantCulture));
+            return string.Join(";", parts.ToArray());
+        }
+    }
+
+    public static void Set(float to)
+    {
+        lock (gate)
+        {
+            level = Math.Max(Least, Math.Min(1, to));
+            if (thread == null && (level != 1 || applied.Count > 0))
+            {
+                thread = new Thread(Run);
+                thread.IsBackground = true;
+                thread.Name = "GlassDeck PC audio";
+                thread.SetApartmentState(ApartmentState.MTA);
+                thread.Start();
+            }
+        }
+        wake.Set();
+    }
+
+    // Apps come and go, so look again every two seconds.
+    static void Run()
+    {
+        while (true)
+        {
+            try
+            {
+                Dictionary<string, float> before;
+                float to;
+                lock (gate) { before = new Dictionary<string, float>(applied); to = level; }
+                HashSet<string> done = new HashSet<string>();
+                GlassDeckAudio.EachSession(delegate (string key, string name, GlassDeckAudio.ISimpleAudioVolume vol, bool active)
+                {
+                    float from, v;
+                    if (key == self) return;
+                    if (!before.TryGetValue(key, out from)) from = 1;
+                    if (from == to || vol.GetMasterVolume(out v) < 0) return;
+                    Guid none = Guid.Empty;
+                    if (vol.SetMasterVolume(Rescale(v, from, to), ref none) >= 0) done.Add(key);
+                });
+                if (done.Count > 0) lock (gate) { foreach (string k in done) applied[k] = to; changed = true; }
+            }
+            catch { }   // no output device right now
+            wake.WaitOne(2000);
+        }
+    }
+}
+
 public class GlassDeckPlaying { public string Key; public long Position, Length; public bool Paused; }
 
 // What GlassDeck.Mix.ps1 talks to.
