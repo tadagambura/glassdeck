@@ -143,7 +143,7 @@ function monScreens(data) {
 
 function deckMonitorsPage(sec) {
   let data = null, screens = [], dirty = false, busy = false, err = '';
-  let open = null, apps = [], appsErr = '', pick = null, wins = [], winTimer = null, trialTimer = null;
+  let open = null, apps = [], appsErr = '', pick = null, wins = [], winTimer = null, trialTimer = null, follow = 0;
   // A window or label is pressed, or a window's menu is open: redrawing then
   // would pull the DOM out from under the finger, so it waits (redraw).
   let held = false, pendingDraw = false, noSnap = false;
@@ -166,11 +166,12 @@ function deckMonitorsPage(sec) {
       screens = monScreens(data);
       dirty = false;
       err = '';
-      // a trial this page isn't asking about (another deck's, or the answer got
-      // lost): show how it ends
-      clearTimeout(trialTimer);
-      if (data.pending && !busy) trialTimer = setTimeout(() => { if (!busy && !dirty) load(); }, 2000);
+      follow = data.pending ? 15 : 0;
     } catch (e) { err = e.message; }
+    // a trial this page isn't asking about (another deck's, or the answer got
+    // lost): show how it ends, also if a read fails on the way
+    clearTimeout(trialTimer);
+    if (follow > 0 && !busy) { follow -= 1; trialTimer = setTimeout(() => { if (!busy && !dirty) load(); }, 2000); }
     redraw();
   }
 
@@ -652,6 +653,9 @@ function deckMonitorsPage(sec) {
     });
   }
 
+  /** `p`, or an error after `ms`: a vanished PC can take minutes to fail. */
+  const within = (ms, p) => Promise.race([p, new Promise((_, no) => { setTimeout(() => no(new GdError({ kind: 'timeout', message: 'The PC doesn\'t answer.' })), ms); })]);
+
   async function applyLayout() {
     const edit = MonLayout.normalise(screens.filter((s) => !s.virtual));
     await tryLayout('display.arrange', MonLayout.params(edit));
@@ -668,7 +672,13 @@ function deckMonitorsPage(sec) {
       r = await deckCall(method, params);
     } catch (e) {
       toast(deckErrText(e), true);
-      lost = e.kind !== 'rpc'; // no answer: the PC may have changed it, and goes back by itself
+      // no answer, or GNOME froze: the layout may change yet, and then goes
+      // back by itself. Refused outright: the change stays here to edit
+      lost = e.kind !== 'rpc';
+      if (e.code === GD.CODES.backend) {
+        try { lost = (await within(10000, deckCall('display.monitors'))).pending; } catch (x) { lost = true; }
+      }
+      if (lost) { dirty = false; follow = 15; }
     }
     if (r) await keepSheet(r.revert_after_s || 15, before);
     busy = false;
@@ -696,14 +706,14 @@ function deckMonitorsPage(sec) {
         clearInterval(t);
         buttons(false); why.hidden = true; count.textContent = 'Going back…';
         let now = null, e = null;
-        for (let i = 0; i < 24; i++) {
-          try { now = await deckCall('display.monitors'); e = null; if (!now.pending) break; } catch (x) { e = x; now = null; }
+        for (const end = Date.now() + 12000; Date.now() < end;) {
+          try { now = await within(end - Date.now(), deckCall('display.monitors')); e = null; if (!now.pending) break; } catch (x) { e = x; now = null; }
           await new Promise((r) => setTimeout(r, 500));
         }
         if (!now) bad('Can\'t tell if the layout went back', `${deckErrText(e)} The PC goes back by itself unless something stops it.`);
         else if (MonLayout.same(now, before)) close('Layout not kept: back to how it was.');
         else if (maybeKept) close('Layout kept.'); // only the answer to Keep got lost
-        else bad('The layout didn\'t change back', 'The PC couldn\'t put the old one back. Change it here, or in Settings on the PC.');
+        else bad('The layout didn\'t change back', now.pending ? 'GNOME isn\'t answering. The PC keeps trying.' : 'The PC couldn\'t put the old one back. Change it here, or in Settings on the PC.');
       };
       const settle = async (keep) => {
         if (sending || over) return;

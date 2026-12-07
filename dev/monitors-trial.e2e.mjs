@@ -149,3 +149,29 @@ test('the answer to Apply gets lost: the page shows the PC going back', { skip }
   assert.equal(await second(c.p), c.y);
   await ended(c);
 });
+
+test('a PC that vanished doesn\'t hold the deck up', { skip }, async () => {
+  const c = await changed(2);
+  await apply(c.p);
+  await c.p.evaluate(() => GD_MOCK.on('display.monitors', () => new Promise(() => {}))); // never answers
+  const t = Date.now();
+  await c.p.getByText('Can\'t tell if the layout went back').waitFor({ timeout: 20000 });
+  assert.ok(Date.now() - t < 17000);
+  await c.p.click('[data-ok]');
+  assert.equal(await c.p.locator('#sheet').isVisible(), false);
+  await ended(c);
+});
+
+test('GNOME froze during the switch: the page follows the trial, also past a failed read', { skip }, async () => {
+  const c = await changed(6);
+  await fail(c.p, 'display.arrange', 'The layout didn\'t change back. GNOME didn\'t answer.', { after: true });
+  await c.p.evaluate(() => { const real = GD_MOCK.method('display.monitors'); let n = 0; GD_MOCK.on('display.monitors', (a) => { n += 1; if (n === 3) throw Object.assign(new Error('Busy'), { kind: 'rpc', code: -32010 }); return real(a); }); });
+  await c.p.click('[data-apply]');
+  await c.p.getByText('GNOME didn\'t answer.').waitFor();
+  const shown = () => c.p.evaluate(() => document.querySelector('.mon-box[data-b="1"]').offsetTop - document.querySelector('.mon-box[data-b="0"]').offsetTop);
+  await c.p.waitForTimeout(3500);
+  const trial = await shown();
+  await c.p.waitForTimeout(6000);
+  assert.ok(await shown() < trial, 'back up where it was');
+  await ended(c);
+});

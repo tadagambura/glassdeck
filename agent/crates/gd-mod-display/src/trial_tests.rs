@@ -35,7 +35,9 @@ impl World {
     }
 }
 
-struct FakeMutter(Arc<Mutex<World>>);
+/// One call at a time, in order, like the real one: while it's busy with one,
+/// the next ones wait.
+struct FakeMutter(Arc<Mutex<World>>, tokio::sync::Mutex<()>);
 
 impl FakeMutter {
     async fn busy(&self, call: &str) {
@@ -57,6 +59,7 @@ type WireLogical = (i32, i32, f64, u32, bool, Vec<(String, String, HashMap<Strin
 #[zbus::interface(name = "org.gnome.Mutter.DisplayConfig")]
 impl FakeMutter {
     async fn get_current_state(&self) -> layout::State {
+        let _turn = self.1.lock().await;
         self.busy("state").await;
         let w = self.0.lock().unwrap();
         let id = |c: &str| {
@@ -87,6 +90,7 @@ impl FakeMutter {
         logical: Vec<WireLogical>,
         _props: HashMap<String, OwnedVariant>,
     ) -> zbus::fdo::Result<()> {
+        let _turn = self.1.lock().await;
         self.busy("apply").await;
         let mut w = self.0.lock().unwrap();
         if w.refuse > 0 || serial != w.serial {
@@ -162,7 +166,7 @@ async fn pc() -> Option<Pc> {
     let w = Arc::new(Mutex::new(world));
     let mutter = zbus::connection::Builder::address(addr.trim())
         .name("org.gnome.Mutter.DisplayConfig")
-        .serve_at("/org/gnome/Mutter/DisplayConfig", FakeMutter(w.clone()))
+        .serve_at("/org/gnome/Mutter/DisplayConfig", FakeMutter(w.clone(), Default::default()))
         .build()
         .await
         .unwrap();
@@ -384,4 +388,42 @@ async fn no_trial_while_an_extra_display_is_starting() {
     pc.m.displays.lock().unwrap().insert("x".into(), Arc::new(entry)); // GNOME doesn't list it yet
     assert!(pc.refused("arrange", flat_params()).await.contains("Close Extra Display"));
     assert_eq!(pc.screens(), desk());
+}
+
+/// GNOME freezes, and does what it was told once it wakes up.
+#[tokio::test]
+async fn gnome_freezes_during_the_switch() {
+    let Some(pc) = pc().await else { return };
+    pc.hold("apply");
+    assert!(pc.refused("arrange", flat_params()).await.contains("didn't answer"));
+    assert_eq!(pc.screens(), desk());
+    pc.w.lock().unwrap().hold = None;
+    assert!(pc.becomes(flat()).await, "the late order");
+    time_runs_out().await;
+    assert!(pc.becomes(desk()).await, "nobody kept it");
+}
+
+#[tokio::test]
+async fn gnome_is_frozen_when_the_time_runs_out() {
+    let Some(pc) = pc().await else { return };
+    pc.try_flat().await;
+    pc.hold("state");
+    time_runs_out().await;
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    assert_eq!(pc.screens(), flat());
+    pc.w.lock().unwrap().hold = None;
+    assert!(pc.becomes(desk()).await, "as soon as it answers");
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(pc.call("monitors", json!({})).await.unwrap()["pending"], false);
+}
+
+#[tokio::test]
+async fn gnome_is_frozen_before_the_switch() {
+    let Some(pc) = pc().await else { return };
+    pc.hold("state");
+    assert!(pc.refused("arrange", flat_params()).await.contains("didn't answer"));
+    pc.w.lock().unwrap().hold = None;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(pc.w.lock().unwrap().applied.is_empty(), "a switch the deck gave up on doesn't happen later");
+    pc.try_flat().await; // and the next one works
 }

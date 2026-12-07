@@ -4,7 +4,7 @@
 //! not stay. So a change that has begun runs to its end in a task of its own
 //! (the router drops a call when its deck disconnects), the countdown only
 //! stops once GNOME has really kept or undone the layout, and going back is
-//! tried more than once.
+//! tried more than once: until GNOME answers, if it's frozen.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -53,27 +53,37 @@ async fn apply(dc: &DisplayConfig, l: &[ApplyLogical], persistent: bool) -> Resu
     tokio::time::timeout(ANSWER, dc.apply(l, persistent)).await.unwrap_or_else(|_| Err("GNOME didn't answer.".into()))
 }
 
+/// Why the old layout isn't back.
+struct Stuck {
+    /// GNOME didn't answer at all, so it may still do what it was told.
+    frozen: bool,
+    text: String,
+}
+
 /// Puts `prev` back, trying again for a while if GNOME refuses (its monitors
 /// may have changed between the question and the order).
-async fn go_back(dc: &DisplayConfig, prev: &[ApplyLogical]) -> Result<(), String> {
-    let mut why = "GNOME didn't answer.".to_string();
+async fn go_back(dc: &DisplayConfig, prev: &[ApplyLogical]) -> Result<(), Stuck> {
+    let mut refused = None; // what GNOME last said; None while it owes an answer
     let tries = async {
         loop {
-            match dc.state().await {
+            refused = None;
+            refused = match dc.state().await {
                 Ok(st) if layout::same_layout(&st, prev) => return,
                 Ok(_) => match dc.apply(prev, false).await {
                     Ok(()) => return,
-                    Err(e) => why = e,
+                    Err(e) => Some(e),
                 },
-                Err(e) => why = e.to_string(),
-            }
+                Err(e) => Some(e.to_string()),
+            };
             tokio::time::sleep(RETRY).await;
         }
     };
     let r = tokio::time::timeout(GO_BACK_FOR, tries).await;
     r.map_err(|_| {
+        let frozen = refused.is_none();
+        let why = refused.unwrap_or_else(|| "GNOME didn't answer.".into());
         tracing::warn!(%why, "couldn't put the monitor layout back");
-        format!("The layout didn't change back. {why}")
+        Stuck { frozen, text: format!("The layout didn't change back. {why}") }
     })
 }
 
@@ -111,7 +121,10 @@ impl Trials {
             if slot.pending.is_some() {
                 return Err(RpcError::invalid_params("/", "Keep or undo the last layout change first."));
             }
-            let st = dc.state().await.map_err(|e| RpcError::backend(e.to_string()))?;
+            let st = tokio::time::timeout(ANSWER, dc.state())
+                .await
+                .map_err(|_| RpcError::backend("GNOME didn't answer."))?
+                .map_err(|e| RpcError::backend(e.to_string()))?;
             // these layouts leave virtual monitors out, so going back couldn't
             // bring one back, and closing it later would undo what was kept
             if extra() || layout::has_virtual(&st) {
@@ -120,18 +133,20 @@ impl Trials {
             let req = want(&st).map_err(|e| RpcError::invalid_params("/logical", e))?;
             let new = layout::validate(&st, &req).map_err(|e| RpcError::invalid_params("/logical", e))?;
             let prev = layout::current_layout(&st);
+            let mut result = Ok(());
             if let Err(e) = apply(&dc, &new, false).await {
-                // refused: nothing changed. No answer: it may have
-                return Err(RpcError::backend(match go_back(&dc, &prev).await {
-                    Ok(()) => e,
-                    Err(stuck) => format!("{e} {stuck}"),
-                }));
+                // refused: nothing changed. No answer: it may have, or may
+                // still once GNOME wakes up, so the countdown has to run
+                match go_back(&dc, &prev).await {
+                    Ok(()) => return Err(RpcError::backend(e)),
+                    Err(stuck) => result = Err(RpcError::backend(stuck.text)),
+                }
             }
             let done = CancellationToken::new();
             tracing::info!(%device, "monitor layout changed for a trial");
             slot.pending = Some(Pending { dc: Arc::new(dc), device, prev, new, done: done.clone() });
             tokio::spawn(countdown(shared, done));
-            Ok(())
+            result
         })
         .await
     }
@@ -151,7 +166,8 @@ impl Trials {
                     ));
                 }
             };
-            let r = if keep { apply(&p.dc, &p.new, true).await } else { go_back(&p.dc, &p.prev).await };
+            let r =
+                if keep { apply(&p.dc, &p.new, true).await } else { go_back(&p.dc, &p.prev).await.map_err(|s| s.text) };
             r.map_err(RpcError::backend)?;
             p.done.cancel();
             slot.pending = None;
@@ -180,13 +196,22 @@ async fn countdown(shared: Arc<Mutex<Slot>>, done: CancellationToken) {
         () = done.cancelled() => return,
         () = tokio::time::sleep(layout::REVERT_AFTER) => {}
     }
-    let mut slot = shared.lock().await;
-    if done.is_cancelled() {
-        return; // settled while this waited; what's pending now is another trial
-    }
-    if let Some(p) = slot.pending.take()
-        && go_back(&p.dc, &p.prev).await.is_ok()
-    {
-        tracing::info!("monitor layout not kept: reverted");
+    loop {
+        let mut slot = shared.lock().await;
+        if done.is_cancelled() {
+            return; // settled while this waited; what's pending now is another trial
+        }
+        let Some(p) = &slot.pending else { return };
+        match go_back(&p.dc, &p.prev).await {
+            Ok(()) => tracing::info!("monitor layout not kept: reverted"),
+            Err(Stuck { frozen: true, .. }) => {
+                drop(slot); // Keep and Undo get their turn
+                tokio::time::sleep(RETRY).await;
+                continue;
+            }
+            Err(_) => {} // it really won't have it, e.g. a monitor is gone
+        }
+        slot.pending = None;
+        return;
     }
 }
