@@ -273,8 +273,7 @@ class DeckTrackpad {
     if (this.touches.size) return;
     if (this.gesture === 'drag') {
       this.held = 0;
-      this.pointer(0);
-      if (quick) { this.pointer(1); this.pointer(0); } // a double tap: second click
+      this.pointer(0); // after a quick touch, this ends a double tap's second click
       this.lastTap = -1e9;
     } else if (this.gesture === 'move' && quick) {
       this.pointer(1); this.pointer(0);

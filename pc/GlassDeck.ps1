@@ -21,7 +21,7 @@ $Version = '0.2.0'
 
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
 Add-Type -Path (Join-Path $PSScriptRoot 'GlassDeck.Native.cs') -ReferencedAssemblies System.Drawing -IgnoreWarnings
-Add-Type -Path (Join-Path $PSScriptRoot 'GlassDeck.Audio.cs') -IgnoreWarnings
+Add-Type -Path (Join-Path $PSScriptRoot 'GlassDeck.Audio.cs'), (Join-Path $PSScriptRoot 'GlassDeck.Mix.cs') -IgnoreWarnings
 Add-Type -Path (Join-Path $PSScriptRoot 'GlassDeck.Rgb.cs') -IgnoreWarnings
 Add-Type -Path (Join-Path $PSScriptRoot 'GlassDeck.Display.cs'), (Join-Path $PSScriptRoot 'GlassDeck.DisplayInput.cs') -ReferencedAssemblies System.Runtime.Serialization, System.Xml -IgnoreWarnings
 Add-Type -AssemblyName Microsoft.VisualBasic
@@ -693,18 +693,20 @@ function Update-Sounds {
 }
 
 function Stop-Sound([string]$file) {
+    [GlassDeckMix]::Stop($file)
     $p = $script:Playing[$file]
     if (-not $p) { return }
     try { [GlassDeckAudio]::Mci("close $($p.alias)") | Out-Null } catch { }
     $script:Playing.Remove($file)
 }
 
-function Stop-AllSounds { foreach ($f in @($script:Playing.Keys)) { Stop-Sound $f } }
+function Stop-AllSounds { [GlassDeckMix]::StopAll(); foreach ($f in @($script:Playing.Keys)) { Stop-Sound $f } }
 
 # Tap a pad: play it; tap it again while it plays: stop it.
 function Start-Sound([string]$file) {
     $it = Find-SoundItem $file
-    if ($script:Playing.ContainsKey($file)) { Stop-Sound $file; return '' }
+    if ($script:Playing.ContainsKey($file) -or (Test-MixPlaying $file)) { Stop-Sound $file; return '' }
+    if ([GlassDeckMix]::Ready) { Start-MixSound $it; return '' }
     $script:AliasN++
     $alias = "gdsound$($script:AliasN)"
     $path = Join-Path (Get-SoundFolder) $it.file
@@ -726,6 +728,7 @@ function Start-Sound([string]$file) {
 
 function Get-SoundsPlaying {
     Update-Sounds
+    Get-MixPlaying
     @($script:Playing.Keys | ForEach-Object {
         $p = $script:Playing[$_]
         $pos = 0; try { [void][int]::TryParse([GlassDeckAudio]::Mci("status $($p.alias) position"), [ref]$pos) } catch { }
@@ -814,6 +817,7 @@ function Invoke-Sound($b) {
                 if ([string]$b.color -notmatch '^(#[0-9A-Fa-f]{6})?$') { throw 'Bad colour.' }
                 $it.color = [string]$b.color
             }
+            [GlassDeckMix]::Gain($it.file, [float]($it.volume / 100))
             Save-Config; return 'Saved'
         }
         'move' {
@@ -832,6 +836,7 @@ function Invoke-Sound($b) {
         }
         'volume' {
             (Get-SoundConfig).volume = [int][math]::Max(0, [math]::Min(100, [double]$b.value)); Save-Config
+            Update-Mix
             return ''
         }
         'folder' {
@@ -842,6 +847,9 @@ function Invoke-Sound($b) {
     }
     throw 'Unknown sound action.'
 }
+
+# voice chat: mic + soundboard into a virtual microphone
+. (Join-Path $PSScriptRoot 'GlassDeck.Mix.ps1')
 
 # ------------------------------------------------------------------ mixer
 function Get-Mixer {
@@ -1461,6 +1469,12 @@ function Invoke-Request($ctx) {
             $msg = Invoke-Mixer $b
             Send-Json $ctx 200 @{ ok = $true; message = $msg; mixer = (Get-Mixer) }; return
         }
+        '^GET /mix$' { Send-Json $ctx 200 (Get-Mix); return }
+        '^POST /mix$' {
+            $b = Read-Body $ctx
+            $msg = Invoke-Mix $b
+            Send-Json $ctx 200 @{ ok = $true; message = $msg; mix = (Get-Mix) }; return
+        }
         '^GET /display$'  { Send-Json $ctx 200 (Get-Display); return }
         '^POST /display$' { Send-Json $ctx 200 (Invoke-Display (Read-Body $ctx)); return }
         '^PUT /tile$' {
@@ -1485,6 +1499,8 @@ if ($SelfTest) {
     Write-Output "SELFTEST OK: $(@(Get-InstalledApps).Count) apps, $(@(Get-Monitors).Count) display(s)"
     return
 }
+
+try { Update-Mix } catch { Write-Warning "Voice chat sound: $($_.Exception.Message)" }
 
 $port = [int]$script:Config.port
 $listener = New-Object System.Net.HttpListener
@@ -1525,5 +1541,6 @@ try {
     Stop-HeatGuard
     Reset-Cooling
     Stop-AllSounds
+    [GlassDeckMix]::Shutdown()
     Stop-Display
 }
