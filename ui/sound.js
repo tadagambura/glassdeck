@@ -12,6 +12,10 @@ const SND_ICON = {
   headset: '<svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 0 0-9 9v6a3 3 0 0 0 3 3h3v-8H5v-1a7 7 0 0 1 14 0v1h-4v8h3a3 3 0 0 0 3-3v-6a9 9 0 0 0-9-9Z"/></svg>',
   pc: '<svg viewBox="0 0 24 24"><path d="M3 4h18a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1h-7v2h3v2H7v-2h3v-2H3a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1Zm1 2v9h16V6H4Z"/></svg>',
   plus: '<svg viewBox="0 0 24 24"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2Z"/></svg>',
+  pause: '<svg viewBox="0 0 24 24"><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>',
+  play: '<svg viewBox="0 0 24 24"><path d="M7 4v16l13-8L7 4Z"/></svg>',
+  replay: '<svg viewBox="0 0 24 24"><path d="M12 5V1L7 6l5 5V7a6 6 0 1 1-6 6H4a8 8 0 1 0 8-8Z"/></svg>',
+  more: '<svg viewBox="0 0 24 24"><path d="M6 10a2 2 0 1 0 0 4 2 2 0 0 0 0-4Zm6 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4Zm6 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4Z"/></svg>',
   stop: '<svg viewBox="0 0 24 24"><path d="M6 6h12v12H6z"/></svg>',
   folder: '<svg viewBox="0 0 24 24"><path d="M10 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-8l-2-2Z"/></svg>',
   globe: '<svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm6.9 6h-3a15.7 15.7 0 0 0-1.3-3.6A8 8 0 0 1 18.9 8ZM12 4c.8 1.2 1.5 2.5 1.9 4h-3.8c.4-1.4 1.1-2.8 1.9-4ZM4.3 14a8.2 8.2 0 0 1 0-4h3.4a16.5 16.5 0 0 0 0 4H4.3Zm.8 2h3c.3 1.3.8 2.5 1.3 3.6A8 8 0 0 1 5.1 16Zm3-8h-3a8 8 0 0 1 4.3-3.6C7.9 5.5 7.4 6.7 8.1 8ZM12 20c-.8-1.2-1.5-2.5-1.9-4h3.8c-.4 1.4-1.1 2.8-1.9 4Zm2.3-6H9.7a14.7 14.7 0 0 1 0-4h4.6a14.7 14.7 0 0 1 0 4Zm.3 5.6c.5-1.1 1-2.3 1.3-3.6h3a8 8 0 0 1-4.3 3.6Zm1.8-5.6a16.5 16.5 0 0 0 0-4h3.4a8.2 8.2 0 0 1 0 4h-3.4Z"/></svg>',
@@ -27,7 +31,7 @@ const SOUND_SITES = [
 const PAD_COLORS = ['', '#5865f2', '#23a55a', '#ffb689', '#ff6b6b', '#c77dff', '#3ec6e0', '#f5d547'];
 const SOUND_MAX = 8 * 1024 * 1024;
 
-const SND = { list: null, mixer: null, mix: null, noMix: 0, held: {}, sent: {}, timer: 0, tick: 0 };
+const SND = { list: null, mixer: null, mix: null, noMix: 0, cat: '', files: null, holding: false, held: {}, sent: {}, timer: 0, tick: 0 };
 
 function soundPage() { return document.querySelector('.page[data-kind="sound"]'); }
 function soundVisible() { const p = pagesOf()[S.page]; return !!p && p.kind === 'sound' && S.online; }
@@ -51,6 +55,7 @@ function buildSound(sec) {
           <button class="chip" type="button" data-stopall>${SND_ICON.stop}<span>Stop</span></button>
         </div>
       </div>
+      <div class="cats" hidden></div>
       <div class="pads"><div class="hint">Loading…</div></div>
     </div>`;
   sec.querySelectorAll('.snd').forEach((p) => p.classList.add('glass', 'card'));
@@ -303,11 +308,19 @@ function drawPads() {
   const bv = sec.querySelector('[data-bvol]');
   if (!isHeld('board')) { bv.value = L.volume; bv.style.setProperty('--v', L.volume + '%'); }
   const box = sec.querySelector('.pads');
-  const sig = JSON.stringify(L.items);
+  // a sound that just arrived must be seen, whatever category is open
+  const files = L.items.map((i) => i.file);
+  if (SND.files && files.some((f) => !SND.files.includes(f))) SND.cat = '';
+  SND.files = files;
+  if (!(L.categories || []).includes(SND.cat)) SND.cat = '';
+  drawCats(sec, L);
+  const sig = JSON.stringify([SND.cat, L.items]);
   if (box.dataset.sig === sig) return;
+  // a pad under a finger stays until the finger is gone
+  if (SND.holding) return;
   box.dataset.sig = sig;
   box.innerHTML = '';
-  L.items.forEach((it, i) => box.appendChild(makePad(it, i)));
+  L.items.filter((it) => !SND.cat || it.cat === SND.cat).forEach((it) => box.appendChild(makePad(it)));
   const add = document.createElement('button');
   add.type = 'button';
   add.className = 'pad add';
@@ -318,27 +331,150 @@ function drawPads() {
   markPlaying();
 }
 
-function makePad(it, i) {
+// PCs with an older GlassDeck send no categories, and can't pause either.
+const padExtras = () => !!(SND.list && SND.list.categories);
+
+function drawCats(sec, L) {
+  const box = sec.querySelector('.cats');
+  box.hidden = !L.categories;
+  if (!L.categories) return;
+  const sig = JSON.stringify([SND.cat, L.categories]);
+  if (box.dataset.sig === sig) return;
+  box.dataset.sig = sig;
+  box.innerHTML = '';
+  const add = (label, on, tap, title) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = on ? 'on' : '';
+    b.textContent = label;
+    if (title) b.setAttribute('aria-label', title);
+    attachPress(b, { scale: false, tap });
+    box.appendChild(b);
+  };
+  ['', ...L.categories].forEach((c) => add(c || 'All', c === SND.cat, () => { SND.cat = c; drawPads(); }));
+  add('Edit', false, categoriesSheet, 'Edit categories');
+}
+
+function categoriesSheet() {
+  const sh = openSheet(`<h2>Categories</h2><p class="sub">Put a sound in one with Edit on its pad.</p><div data-list></div>
+    <div class="row cat-row"><input type="text" maxlength="20" placeholder="New category" data-new aria-label="New category"><button class="btn" data-add>Add</button></div>`);
+  const draw = () => {
+    const box = sh.querySelector('[data-list]');
+    box.innerHTML = SND.list.categories.map((c, i) => `<div class="row cat-row"><input type="text" maxlength="20" value="${esc(c)}" data-i="${i}" aria-label="Name of ${esc(c)}"><button class="btn ghost" data-del="${i}">Remove</button></div>`).join('');
+    box.querySelectorAll('[data-i]').forEach((el) => el.addEventListener('change', async () => {
+      const name = SND.list.categories[+el.dataset.i];
+      if (el.value.trim() && el.value.trim() !== name) await soundOp({ op: 'category', name, to: el.value.trim() }, true);
+      draw();
+    }));
+    box.querySelectorAll('[data-del]').forEach((el) => el.addEventListener('click', async () => {
+      await soundOp({ op: 'category', name: SND.list.categories[+el.dataset.del], to: '' }, true); draw();
+    }));
+  };
+  const add = async () => {
+    const el = sh.querySelector('[data-new]');
+    if (el.value.trim() && await soundOp({ op: 'category', name: '', to: el.value.trim() }, true)) el.value = '';
+    draw();
+  };
+  sh.querySelector('[data-add]').addEventListener('click', add);
+  sh.querySelector('[data-new]').addEventListener('keydown', (e) => { if (e.key === 'Enter') add(); });
+  draw();
+}
+
+// Plays while the finger is down. The PC also hears "still holding" twice a
+// second, so a lost connection can't leave the sound running.
+function holdPad(el, it) {
+  let down = null;
+  const up = async () => {
+    if (!down) return;
+    const { started, beat } = down;
+    down = null; SND.holding = false;
+    clearInterval(beat);
+    el.classList.remove('pressed');
+    await started;      // the stop must not overtake the start
+    await soundOp({ op: 'stop', file: it.file }, true);
+    setPadPlaying(el, null);
+  };
+  el.addEventListener('pointerdown', (e) => {
+    if (e.button > 0 || down || e.target.closest('.pad-more')) return;
+    e.stopPropagation();
+    el.setPointerCapture(e.pointerId);
+    SND.holding = true;
+    el.classList.add('pressed');
+    haptic(8);
+    setPadPlaying(el, { pos: 0, len: 0 });
+    down = { started: soundOp({ op: 'start', file: it.file, hold: true }, true),
+      beat: setInterval(() => { api('/sound', { method: 'POST', body: { op: 'holding', file: it.file } }).catch(() => {}); }, 500) };
+  });
+  ['pointerup', 'pointercancel', 'lostpointercapture'].forEach((n) => el.addEventListener(n, up));
+  el.addEventListener('contextmenu', (e) => e.preventDefault());
+}
+
+// A small button on a pad. The pad is a button itself, so this one is added
+// by script and keeps its presses to itself.
+function padButton(cls, icon, label, tap) {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.className = cls;
+  b.innerHTML = icon;
+  b.setAttribute('aria-label', label);
+  b.addEventListener('pointerdown', (e) => e.stopPropagation());
+  b.addEventListener('pointerup', (e) => e.stopPropagation());
+  b.addEventListener('click', (e) => { e.stopPropagation(); haptic(8); tap(b); });
+  return b;
+}
+
+function pausePad(el, it) {
+  const pause = !el.classList.contains('paused');
+  const p = ((S.state && S.state.playing) || []).find((x) => x.file === it.file);
+  if (p) p.paused = pause;
+  el.classList.toggle('paused', pause);
+  return soundOp({ op: pause ? 'pause' : 'resume', file: it.file }, true);
+}
+
+function makePad(it) {
   const el = document.createElement('button');
   el.type = 'button';
   el.className = 'pad';
   el.dataset.file = it.file;
   if (it.color) el.style.setProperty('--pad', it.color);
   el.innerHTML = `<b>${esc(it.name)}</b><span class="meta"><i class="glyph"></i>${it.volume < 100 ? `${it.volume}%` : ''}</span><i class="bar"></i>`;
+  const hold = padExtras() && it.hold;
+  if (padExtras() && !hold) {
+    const ctl = document.createElement('span');
+    ctl.className = 'pad-ctl';
+    const pp = padButton('pp', SND_ICON.pause + SND_ICON.play, `Pause or resume ${it.name}`, () => pausePad(el, it));
+    ctl.append(pp, padButton('', SND_ICON.replay, `Replay ${it.name}`, () => { setPadPlaying(el, null); setPadPlaying(el, { pos: 0, len: 0 }); soundOp({ op: 'start', file: it.file }, true); }));
+    el.appendChild(ctl);
+  }
+  if (hold) {
+    el.classList.add('hold');
+    el.querySelector('.meta').insertAdjacentText('beforeend', it.volume < 100 ? ' · Hold' : 'Hold');
+    el.appendChild(padButton('pad-more', SND_ICON.more, `Options for ${it.name}`, () => padMenu(el, it)));
+    holdPad(el, it);
+    return el;
+  }
   attachPress(el, {
     tap: () => {
       const on = !el.classList.contains('playing');
       setPadPlaying(el, on ? { pos: 0, len: 0 } : null);
       soundOp({ op: 'play', file: it.file }, true);
     },
-    long: () => padMenu(el, it, i),
+    long: () => padMenu(el, it),
   });
   return el;
 }
 
 function setPadPlaying(el, p) {
   const bar = el.querySelector('.bar');
-  if (!p) { el.classList.remove('playing'); bar.style.transition = 'none'; bar.style.width = '0'; delete el.dataset.until; return; }
+  if (!p) { el.classList.remove('playing', 'paused'); bar.style.transition = 'none'; bar.style.width = '0'; delete el.dataset.until; return; }
+  if (p.paused) {
+    el.classList.add('playing', 'paused');
+    el.dataset.until = 0;
+    bar.style.transition = 'none';
+    bar.style.width = p.len ? `${Math.min(100, (p.pos / p.len) * 100)}%` : '0';
+    return;
+  }
+  el.classList.remove('paused');
   const until = p.len ? Date.now() + (p.len - p.pos) : 0;
   if (el.classList.contains('playing') && Math.abs((+el.dataset.until || 0) - until) < 400) return;
   el.classList.add('playing');
@@ -358,6 +494,8 @@ function markPlaying() {
   const now = new Map(((S.state && S.state.playing) || []).map((p) => [p.file, p]));
   sec.querySelectorAll('.pad[data-file]').forEach((el) => {
     const p = now.get(el.dataset.file);
+    // just paused or resumed here: the last state poll may be older than that
+    if (p && el.classList.contains('playing') && !!p.paused !== el.classList.contains('paused') && isHeld('pad:' + el.dataset.file)) return;
     if (p) setPadPlaying(el, p);
     else if (el.classList.contains('playing') && Date.now() - (SND.held['pad:' + el.dataset.file] || 0) > 1500) setPadPlaying(el, null);
   });
@@ -378,12 +516,16 @@ async function soundOp(body, quiet = false) {
   }
 }
 
-function padMenu(el, it, i) {
-  const n = SND.list.items.length;
+function padMenu(el, it) {
+  // earlier and later count within the category that is open
+  const shown = SND.list.items.filter((x) => !SND.cat || x.cat === SND.cat);
+  const i = shown.findIndex((x) => x.file === it.file);
+  const n = shown.length;
+  const to = (k) => SND.list.items.findIndex((x) => x.file === shown[k].file);
   openMenu(el, `<div><b>${esc(it.name)}</b><small>${esc(it.file)}</small></div>`, [
     { label: 'Edit…', icon: 'rename', action: () => editPadSheet(it) },
-    { label: 'Move earlier', disabled: i === 0, action: () => soundOp({ op: 'move', file: it.file, index: i - 1 }, true) },
-    { label: 'Move later', disabled: i >= n - 1, action: () => soundOp({ op: 'move', file: it.file, index: i + 1 }, true) },
+    { label: 'Move earlier', disabled: i === 0, action: () => soundOp({ op: 'move', file: it.file, index: to(i - 1) }, true) },
+    { label: 'Move later', disabled: i >= n - 1, action: () => soundOp({ op: 'move', file: it.file, index: to(i + 1) }, true) },
     '-',
     { label: 'Delete', icon: 'trash', danger: true, action: async () => {
       if (await confirmSheet(`Delete ${it.name}?`, 'It goes to the Recycle Bin on the PC, so you can get it back from there.', 'Delete', true)) soundOp({ op: 'delete', file: it.file });
@@ -392,11 +534,14 @@ function padMenu(el, it, i) {
 }
 
 function editPadSheet(it) {
-  let color = it.color || '';
+  let color = it.color || '', cat = it.cat || '';
+  const more = padExtras();
   const sh = openSheet(`<h2>Edit sound</h2><p class="sub">${esc(it.file)}</p>
     <input type="text" maxlength="32" value="${esc(it.name)}" data-name aria-label="Name">
     <div class="row pad-vol"><span>Volume</span><input type="range" min="0" max="100" value="${it.volume}" data-vol><b data-volv>${it.volume}%</b></div>
     <div class="row swatches">${PAD_COLORS.map((c) => `<button type="button" class="sw${c === color ? ' on' : ''}" data-c="${c}" style="--c:${c || 'transparent'}" aria-label="${c || 'No colour'}"></button>`).join('')}</div>
+    ${more ? `<div class="chips pad-cats">${['', ...SND.list.categories].map((c) => `<button type="button" data-cat="${esc(c)}" class="${c === cat ? 'on' : ''}">${esc(c || 'No category')}</button>`).join('')}</div>
+    <label class="switch"><span>Play only while I hold the pad</span><input type="checkbox" data-hold${it.hold ? ' checked' : ''}></label>` : ''}
     <div class="row"><button class="btn" data-save>Save</button><button class="btn ghost" data-try>Play</button><button class="btn ghost" data-close>Cancel</button></div>`);
   sh.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', closeSheet));
   const vol = sh.querySelector('[data-vol]');
@@ -405,9 +550,12 @@ function editPadSheet(it) {
   sh.querySelectorAll('.sw').forEach((b) => b.addEventListener('click', () => {
     color = b.dataset.c; sh.querySelectorAll('.sw').forEach((o) => o.classList.toggle('on', o === b));
   }));
+  sh.querySelectorAll('[data-cat]').forEach((b) => b.addEventListener('click', () => {
+    cat = b.dataset.cat; sh.querySelectorAll('[data-cat]').forEach((o) => o.classList.toggle('on', o === b));
+  }));
   sh.querySelector('[data-try]').addEventListener('click', () => soundOp({ op: 'play', file: it.file }, true));
   sh.querySelector('[data-save]').addEventListener('click', async () => {
-    const r = await soundOp({ op: 'update', file: it.file, name: sh.querySelector('[data-name]').value.trim(), volume: +vol.value, color }, true);
+    const r = await soundOp({ op: 'update', file: it.file, name: sh.querySelector('[data-name]').value.trim(), volume: +vol.value, color, ...(more ? { cat, hold: sh.querySelector('[data-hold]').checked } : {}) }, true);
     if (r) { closeSheet(); toast('Saved'); }
   });
 }
