@@ -34,7 +34,7 @@ public class InputWindow : Form
     {
         switch (m.Msg)
         {
-            case 0x201: log.WriteLine("left down"); break;
+            case 0x201: case 0x203: log.WriteLine("left down"); break;   // 0x203: the second press of a double click
             case 0x202: log.WriteLine("left up"); break;
             case 0x204: log.WriteLine("right down"); break;
             case 0x205: log.WriteLine("right up"); return;
