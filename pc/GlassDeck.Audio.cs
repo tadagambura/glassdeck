@@ -207,6 +207,14 @@ public static class GlassDeckAudio
         return (T)o;
     }
 
+    // For GlassDeck.Mix.cs: one interface of the device with this id.
+    internal static T Open<T>(string id) where T : class
+    {
+        IMMDevice d;
+        Check(Enumerator().GetDevice(id, out d), "GetDevice");
+        return Activate<T>(d);
+    }
+
     // ------------------------------------------------------------- devices
     public static List<GlassDeckAudioDevice> Devices(int flow)
     {
