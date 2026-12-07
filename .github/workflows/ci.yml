@@ -31,7 +31,7 @@ jobs:
           # Explorer runs a .cmd from a ZIP by copying just that file to Temp
           $tmp = Join-Path $env:RUNNER_TEMP 'fromzip'
           New-Item -ItemType Directory -Force $tmp | Out-Null
-          foreach ($f in 'install.cmd', 'start.cmd') {
+          foreach ($f in 'install.cmd', 'start.cmd', 'lights-report.cmd') {
             Copy-Item "pc\$f" $tmp
             $out = (cmd /c "echo.| `"$tmp\$f`"" 2>&1) -join "`n"
             if ($out -notmatch 'still inside the ZIP' -or $out -match 'does not exist') { throw "$f from a ZIP said: $out" }
@@ -320,6 +320,58 @@ jobs:
 
           Stop-Job $job, $lhm
           Write-Host 'Cooling checks passed'
+
+      - name: Lighting report against a fake OpenRGB
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File dev/lights.test.ps1
+
+      - name: Lighting report through the server, against the real OpenRGB 1.1
+        run: |
+          # The release install.ps1 installs, with two of its own simulated devices.
+          # There is no real light on this machine: this checks the protocol only.
+          $ProgressPreference = 'SilentlyContinue'
+          $dir = "$env:RUNNER_TEMP\openrgb"; $conf = "$env:RUNNER_TEMP\openrgb-config"
+          New-Item -ItemType Directory -Force $dir, $conf | Out-Null
+          Invoke-WebRequest 'https://github.com/CalcProgrammer1/OpenRGB/releases/download/release_1.1/OpenRGB_1.1_Windows_64_8e16de2.zip' -OutFile "$dir.zip" -UseBasicParsing
+          if ((Get-FileHash "$dir.zip" -Algorithm SHA256).Hash -ne '63291726c6fc84eb479ef2ee752e97e1187f6ce9c49fd27eee40ded588a8172a') { throw 'The OpenRGB download is not the pinned one' }
+          Expand-Archive "$dir.zip" $dir -Force
+          [IO.File]::WriteAllText("$conf\OpenRGB.json", '{"DebugDevices":{"devices":[{"type":"motherboard","resizable":true},{"type":"keyboard","keyboard":true}]}}')
+          $exe = (Get-ChildItem $dir -Recurse -Filter OpenRGB.exe | Select-Object -First 1).FullName
+          $orgb = Start-Process $exe "--noautoconnect --config `"$conf`" --server --server-host 127.0.0.1" -WorkingDirectory (Split-Path $exe) -PassThru
+          $job = Start-Job { powershell -NoProfile -ExecutionPolicy Bypass -File "$using:PWD\pc\GlassDeck.ps1" }
+          try {
+            $ok = $false
+            for ($i = 0; $i -lt 40 -and -not $ok; $i++) {
+              Start-Sleep -Milliseconds 500
+              try { $null = Invoke-RestMethod http://localhost:8787/hello; $ok = $true } catch { }
+            }
+            if (-not $ok) { Receive-Job $job; throw 'Server did not start' }
+            try { Invoke-RestMethod http://localhost:8787/lights/report; throw '/lights/report answered without the PIN' }
+            catch { if ($_.Exception.Response.StatusCode.value__ -ne 401) { throw } }
+            $h = @{ 'X-Deck-Pin' = (Get-Content pc\config.json -Raw | ConvertFrom-Json).pin }
+            # OpenRGB opens its port before it has looked for devices
+            $board = $null
+            for ($i = 0; $i -lt 60 -and -not $board; $i++) {
+              $r = Invoke-RestMethod http://localhost:8787/lights/report -Headers $h
+              $board = @($r.report.devices) | Where-Object { $_.type -eq 'motherboard' } | Select-Object -First 1
+              if (-not $board) { Start-Sleep 1 }
+            }
+            Write-Host ($r | ConvertTo-Json -Depth 8 -Compress)
+            if (-not $board) { throw "The simulated board never showed up (OpenRGB exited: $($orgb.HasExited))" }
+            if ($r.report.openrgb.protocol -ne 6) { throw 'Expected protocol 6 from OpenRGB 1.1' }
+            $z = @($board.zones) | Where-Object { $_.name -eq 'Resizable Zone' }
+            if (-not $z.resizable -or $z.leds -ne 0 -or $z.max -ne 100) { throw 'The resizable zone was read wrong' }
+            if (@($r.report.findings | ForEach-Object { $_.code }) -notcontains 'headers-zero') { throw 'A 0-LED header was not reported' }
+            if (-not $r.report.chipsRead) { throw 'OpenRGB did not give its USB list' }
+            $kb = @($r.report.devices) | Where-Object { $_.type -eq 'keyboard' }
+            if (-not $kb -or $kb.leds -lt 50) { throw 'The simulated keyboard was read wrong' }
+
+            # the double-click report, run the way its .cmd runs it
+            powershell -NoProfile -ExecutionPolicy Bypass -File pc\lights-report.ps1 -Out "$env:RUNNER_TEMP\lights.txt"
+            if ((Get-Content "$env:RUNNER_TEMP\lights.txt" -Raw) -notmatch 'Resizable Zone: 0 LEDs') { throw 'The text report is missing the header' }
+          } finally {
+            Stop-Job $job
+            Stop-Process -Id $orgb.Id -Force -ErrorAction SilentlyContinue
+          }
 
   web:
     name: Tablet UI and layout
