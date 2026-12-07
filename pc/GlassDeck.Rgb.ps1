@@ -145,3 +145,143 @@ function Format-LightsReport($r) {
     "  running: $(if (@($r.others).Count) { $r.others -join ', ' } else { 'none recognised' })"
     "  GIGABYTE Control Center installed: $($r.controlCenter)"
 }
+
+# ------------------------------------------------- headers: names and LED counts
+# config.json, controls.lights.headers: one entry per header someone set up here.
+#   leds     what GlassDeck last set, used again if OpenRGB comes back with 0
+#   checked  the count was set on the tablet, not just found in OpenRGB
+#   empty    nothing is plugged in, so 0 is right
+#   before   the size to go back to; only there while a header is being counted
+function Get-LightsConfig {
+    $c = $script:Config.controls
+    if (-not $c.PSObject.Properties['lights']) { $c | Add-Member -NotePropertyName lights -NotePropertyValue ([pscustomobject]@{}) }
+    if (-not $c.lights.PSObject.Properties['headers']) { $c.lights | Add-Member -NotePropertyName headers -NotePropertyValue @() }
+    $c.lights
+}
+
+# The saved entry for a header, or $null. Reads only: it never adds to config.json.
+function Find-SavedHeader([string]$device, [string]$zone) {
+    $c = $script:Config.controls
+    if (-not $c.PSObject.Properties['lights']) { return $null }
+    @($c.lights.headers) | Where-Object { $_ -and $_.device -eq $device -and $_.zone -eq $zone } | Select-Object -First 1
+}
+
+function Set-SavedHeader([string]$device, [string]$zone, [hashtable]$values) {
+    $h = Find-SavedHeader $device $zone
+    if (-not $h) {
+        $k = Get-LightsConfig
+        $h = [pscustomobject]@{ device = $device; zone = $zone; name = ''; leds = 0; checked = $false; empty = $false }
+        $k.headers = @(@($k.headers) | Where-Object { $_ }) + $h
+    }
+    foreach ($v in $values.Keys) { $h | Add-Member -Force -NotePropertyName $v -NotePropertyValue $values[$v] }
+    $h
+}
+
+# Every header whose LED count can be set, from the last scan.
+function Get-LightHeaders {
+    $scan = [GlassDeckRgb]::Last
+    if (-not $scan) { return }
+    foreach ($d in $scan.Devices) {
+        foreach ($z in $d.Zones) {
+            if (-not $z.Resizable) { continue }
+            $h = Find-SavedHeader $d.Name $z.Name
+            $before = if ($h -and $h.PSObject.Properties['before']) { [int]$h.before } else { $z.Leds }
+            [ordered]@{
+                device = $d.Name; type = $d.TypeName; zone = $z.Name; name = $(if ($h) { [string]$h.name } else { '' })
+                leds = $before; max = $z.LedsMax; checked = [bool]($h -and $h.checked); empty = [bool]($h -and $h.empty -and $before -eq 0)
+            }
+        }
+    }
+}
+
+# GET /lights. ?fresh=1 looks again first: ask again while busy is true.
+function Get-Lights([bool]$fresh) {
+    if ($fresh -or -not [GlassDeckRgb]::Last) { [GlassDeckRgb]::StartScan($script:RgbPort) }
+    $busy = [GlassDeckLights]::Busy -or [GlassDeckRgb]::Scanning
+    $scan = [GlassDeckRgb]::Last
+    [ordered]@{
+        ready = [bool]$scan; ok = [bool]($scan -and [string]$scan.Fault -eq 'None'); busy = $busy
+        error = [GlassDeckLights]::Error; room = [GlassDeckLights]::MarkerRoom; headers = @(Get-LightHeaders)
+    }
+}
+
+# The part of /state the Lighting card needs. $null until OpenRGB has answered.
+function Get-LightsState {
+    $scan = [GlassDeckRgb]::Last
+    if (-not $scan -or [string]$scan.Fault -ne 'None') { return $null }
+    $h = @(Get-LightHeaders)
+    [ordered]@{
+        headers   = $h.Count
+        dark      = @($h | Where-Object { $_.leds -eq 0 -and -not $_.empty }).Count
+        unchecked = @($h | Where-Object { $_.leds -gt 0 -and -not $_.checked }).Count
+    }
+}
+
+# POST /lights. Only queues the change: GET /lights says when it's done.
+function Invoke-Lights($b) {
+    $op = [string]$b.op
+    if ($op -eq 'cancel') { [GlassDeckLights]::CancelMarker($script:RgbPort); return '' }
+    $device = [string]$b.device; $zone = [string]$b.zone
+    $h = @(Get-LightHeaders) | Where-Object { $_.device -eq $device -and $_.zone -eq $zone } | Select-Object -First 1
+    if (-not $h) { throw "OpenRGB can't see that header right now." }
+    $name = ([string]$b.name).Trim()
+    if ($name.Length -gt 24) { $name = $name.Substring(0, 24) }
+    switch ($op) {
+        'find' {
+            $at = [int]$b.at
+            if ($at -lt 1 -or $at -gt [math]::Min([GlassDeckLights]::MarkerRoom, $h.max)) { throw "The marker can't go there." }
+            $saved = Find-SavedHeader $device $zone
+            if (-not $saved -or -not $saved.PSObject.Properties['before']) { [void](Set-SavedHeader $device $zone @{ before = $h.leds }); Save-Config }
+            [GlassDeckLights]::ShowMarker($script:RgbPort, $device, $zone, $at)
+            return ''
+        }
+        'set' {
+            $leds = [int]$b.leds
+            if ($leds -lt 1 -or $leds -gt $h.max) { throw "Pick a number from 1 to $($h.max)." }
+            $s = Set-SavedHeader $device $zone @{ name = $name; leds = $leds; checked = $true; empty = $false }
+            $s.PSObject.Properties.Remove('before'); Save-Config
+            $hex = if ($script:RgbColor) { $script:RgbColor } else { 'FFFFFF' }
+            $n = [Convert]::ToUInt32($hex, 16)
+            $bgr = [uint32]((($n -band 0xFF) * 65536) + ($n -band 0xFF00) + [math]::Floor($n / 65536))
+            [GlassDeckLights]::SetSize($script:RgbPort, $device, $zone, $leds, $bgr)
+            return "$(if ($name) { $name } else { $zone }): $leds LEDs"
+        }
+        'empty' {
+            # a label only: it never takes LEDs away from a header that has them
+            if ($h.leds -gt 0) { throw "$zone already has $($h.leds) LEDs set." }
+            [void](Set-SavedHeader $device $zone @{ name = $name; leds = 0; checked = $false; empty = $true }); Save-Config
+            [GlassDeckLights]::CancelMarker($script:RgbPort)
+            return "${zone}: nothing plugged in"
+        }
+        default { throw 'Unknown lighting action.' }
+    }
+}
+
+$script:LightsSeen = $null
+$script:LightsRepairs = 0       # gives up after a few, so it never argues with OpenRGB for ever
+
+# Called between requests. Keeps the scan fresh and puts a header's size back if
+# OpenRGB lost it, or if the PC went off while the header was being counted.
+function Update-Lights {
+    $last = [GlassDeckRgb]::Last
+    $good = $last -and [string]$last.Fault -eq 'None' -and $last.Devices.Count
+    if (-not $last -or ([datetime]::UtcNow - $last.At).TotalSeconds -gt $(if ($good) { 300 } else { 15 })) { [GlassDeckRgb]::StartScan($script:RgbPort) }
+    if (-not $good -or $last.Detecting -or $last.At -eq $script:LightsSeen) { return }
+    if ([GlassDeckLights]::Busy -or [GlassDeckLights]::Counting) { return }
+    $script:LightsSeen = $last.At
+    foreach ($d in $last.Devices) {
+        foreach ($z in $d.Zones) {
+            $h = if ($z.Resizable) { Find-SavedHeader $d.Name $z.Name }
+            if (-not $h) { continue }
+            $want = $null
+            if ($h.PSObject.Properties['before']) {
+                if ($z.Leds -eq [int]$h.before) { $h.PSObject.Properties.Remove('before'); Save-Config }
+                else { $want = [int]$h.before }
+            } elseif ($z.Leds -eq 0 -and [int]$h.leds -gt 0) { $want = [int]$h.leds }
+            if ($null -ne $want -and $script:LightsRepairs -lt 5) {
+                $script:LightsRepairs++
+                [GlassDeckLights]::SetSize($script:RgbPort, $d.Name, $z.Name, $want, 0xFFFFFF)
+            }
+        }
+    }
+}
