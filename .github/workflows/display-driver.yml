@@ -58,6 +58,7 @@ jobs:
           $log = "$env:RUNNER_TEMP\server.log"
           $cmd = "$env:RUNNER_TEMP\server.cmd"
           Set-Content $cmd "@cd /d `"$PWD`"`r`n@whoami /groups | findstr /c:`"Mandatory Label`" /c:`"S-1-5-32-544`" > `"$log`"`r`n@powershell -NoProfile -ExecutionPolicy Bypass -File pc\GlassDeck.ps1 >> `"$log`" 2>&1" -Encoding Ascii
+          netsh http add urlacl url="http://+:8787/" sddl="D:(A;;GX;;;WD)" | Out-Null   # as install.ps1 does
           runas /trustlevel:0x20000 "cmd /c $cmd"
           $ok = $false
           for ($i = 0; $i -lt 80 -and -not $ok; $i++) { Start-Sleep -Milliseconds 500; try { $null = Invoke-RestMethod http://localhost:8787/hello; $ok = $true } catch { } }
