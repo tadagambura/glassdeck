@@ -41,8 +41,9 @@ async fn main() {
         hostname: "check".into(),
         desktop: DesktopFacts { kind: "gnome".into(), version: None, server: "wayland".into() },
     };
-    let mut host = Host::without_buses(facts, Value::Null);
-    host.session_bus = Some(bus.clone());
+    let host = Host::without_buses(facts, Value::Null);
+    #[cfg(unix)] // elsewhere it only has to compile
+    let host = Host { session_bus: Some(bus.clone()), ..host };
     let m = gd_mod_display::module();
     m.probe(&host).await;
     let catch = Arc::new(Catch::default());
