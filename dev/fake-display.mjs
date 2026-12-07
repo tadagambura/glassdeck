@@ -220,6 +220,9 @@ export function fakeDisplay(opts = {}) {
       if (b && b.op === 'stop') { remove('Extra Display was stopped.'); return { ok: true }; }
       throw new Error('Unknown display action.');
     },
+    /** Cuts the connection without a word, as bad Wi-Fi does. */
+    cut() { if (client) { client.end(null); expectBack(); } },
+    end: (why) => remove(why),
     listen: () => new Promise((res, rej) => { server.once('error', rej); server.listen(port, () => res(server.address().port)); }),
     close() { remove('closing'); clearTimeout(gone); server.close(); },
   };
