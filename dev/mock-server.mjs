@@ -17,6 +17,12 @@ const config = JSON.parse(fs.readFileSync(path.join(root, 'pc/config.default.jso
 const running = new Set(['spotify', 'discord', 'steam', 'chrome']);
 let fanProfile = 'auto';
 let rgb = '64D2FF';
+// LIGHTS=unchecked: sizes typed into OpenRGB; LIGHTS=old: a PC server without /lights
+const LIGHTS = process.env.LIGHTS || 'dark';
+const lightHeaders = ['D_LED1', 'D_LED2'].map((zone, i) => ({ device: 'B550M GAMING X WIFI6', type: 'motherboard', zone, name: '', leds: LIGHTS === 'unchecked' ? [2, 7][i] : 0, max: 1024, checked: false, empty: false }));
+let lightsBusyUntil = 0;
+const lights = () => ({ ready: true, ok: true, busy: Date.now() < lightsBusyUntil, error: '', room: 256, headers: lightHeaders });
+const lightsState = () => ({ headers: lightHeaders.length, dark: lightHeaders.filter((h) => !h.leds && !h.empty).length, unchecked: lightHeaders.filter((h) => h.leds && !h.checked).length });
 const t0 = Date.now();
 
 const wave = (base, amp, period) => base + amp * Math.sin((Date.now() - t0) / period);
@@ -206,7 +212,7 @@ http.createServer(async (req, res) => {
     const key = `${req.method} ${p}`;
     if (key === 'GET /layout') return send(res, 200, layout());
     if (key === 'GET /pair') return send(res, 200, PAIR);
-    if (key === 'GET /state') return send(res, 200, { playing: nowPlaying(), running: [...running], sensors: sensors(), fanProfile, cooling: cooling(), rgb });
+    if (key === 'GET /state') return send(res, 200, { playing: nowPlaying(), running: [...running], sensors: sensors(), fanProfile, cooling: cooling(), rgb, ...(LIGHTS === 'old' ? {} : { lights: lightsState() }) });
     if (key === 'GET /sounds') return send(res, 200, soundList());
     if (key === 'POST /sound') {
       const b = await body(req);
@@ -233,6 +239,17 @@ http.createServer(async (req, res) => {
       console.log('upload', name, n, 'bytes');
       sounds.items.push({ file: `${name}.mp3`, name, color: '', volume: 100, kb: Math.round(n / 1024), len: 2500 });
       return send(res, 200, { ok: true, message: `Added ${name}`, file: `${name}.mp3`, sounds: soundList() });
+    }
+    if (key === 'GET /lights' && LIGHTS !== 'old') return send(res, 200, lights());
+    if (key === 'POST /lights' && LIGHTS !== 'old') {
+      const b = await body(req);
+      console.log('lights', b.op, b.zone || '', b.at || b.leds || '', b.name || '');
+      const h = lightHeaders.find((x) => x.device === b.device && x.zone === b.zone);
+      if (b.op !== 'cancel' && !h) return send(res, 400, { error: "OpenRGB can't see that header right now." });
+      if (b.op === 'set') Object.assign(h, { leds: b.leds, name: b.name || '', checked: true, empty: false });
+      if (b.op === 'empty') Object.assign(h, { leds: 0, name: b.name || '', checked: false, empty: true });
+      if (b.op !== 'find') lightsBusyUntil = Date.now() + 600;
+      return send(res, 200, { ok: true, message: b.op === 'set' ? `${b.name || b.zone}: ${b.leds} LEDs` : b.op === 'empty' ? `${b.zone}: nothing plugged in` : '', lights: lights() });
     }
     if (key === 'GET /mixer') return send(res, 200, { ok: true, ...mixer, apps: mixer.apps.map((a) => ({ ...a, active: a.active && Math.random() > 0.1 })) });
     if (key === 'POST /mixer') {

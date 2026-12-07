@@ -324,7 +324,7 @@ jobs:
       - name: Lighting report against a fake OpenRGB
         run: powershell -NoProfile -ExecutionPolicy Bypass -File dev/lights.test.ps1
 
-      - name: Lighting report through the server, against the real OpenRGB 1.1
+      - name: Lighting through the server, against the real OpenRGB 1.1
         run: |
           # The release install.ps1 installs, with two of its own simulated devices.
           # There is no real light on this machine: this checks the protocol only.
@@ -336,7 +336,8 @@ jobs:
           Expand-Archive "$dir.zip" $dir -Force
           [IO.File]::WriteAllText("$conf\OpenRGB.json", '{"DebugDevices":{"devices":[{"type":"motherboard","resizable":true},{"type":"keyboard","keyboard":true}]}}')
           $exe = (Get-ChildItem $dir -Recurse -Filter OpenRGB.exe | Select-Object -First 1).FullName
-          $orgb = Start-Process $exe "--noautoconnect --config `"$conf`" --server --server-host 127.0.0.1" -WorkingDirectory (Split-Path $exe) -PassThru
+          function Start-OpenRgb { Start-Process $exe "--noautoconnect --config `"$conf`" --server --server-host 127.0.0.1" -WorkingDirectory (Split-Path $exe) -PassThru }
+          $orgb = Start-OpenRgb
           $job = Start-Job { powershell -NoProfile -ExecutionPolicy Bypass -File "$using:PWD\pc\GlassDeck.ps1" }
           try {
             $ok = $false
@@ -368,6 +369,41 @@ jobs:
             # the double-click report, run the way its .cmd runs it
             powershell -NoProfile -ExecutionPolicy Bypass -File pc\lights-report.ps1 -Out "$env:RUNNER_TEMP\lights.txt"
             if ((Get-Content "$env:RUNNER_TEMP\lights.txt" -Raw) -notmatch 'Resizable Zone: 0 LEDs') { throw 'The text report is missing the header' }
+
+            # set the header up: count by eye, change your mind, then set a size
+            function Send-Lights($b) {
+              $b.device = $board.name; $b.zone = 'Resizable Zone'
+              $null = Invoke-RestMethod http://localhost:8787/lights -Method Post -Headers $h -Body ($b | ConvertTo-Json) -ContentType 'application/json'
+              for ($i = 0; $i -lt 60; $i++) { $l = Invoke-RestMethod http://localhost:8787/lights -Headers $h; if (-not $l.busy) { break }; Start-Sleep -Milliseconds 250 }
+              if ($l.busy -or $l.error) { throw "$($b.op): busy $($l.busy), error '$($l.error)'" }
+              @($l.headers) | Where-Object { $_.device -eq $board.name }
+            }
+            $null = Send-Lights @{ op = 'find'; at = 12 }
+            $x = Send-Lights @{ op = 'cancel' }
+            if ($x.leds -ne 0) { throw "Cancelled counting left $($x.leds) LEDs" }
+            $null = Send-Lights @{ op = 'find'; at = 42 }
+            $x = Send-Lights @{ op = 'set'; leds = 42; name = 'Case fans' }
+            Write-Host "after set: $($x | ConvertTo-Json -Compress)"
+            if ($x.leds -ne 42 -or $x.name -ne 'Case fans' -or -not $x.checked) { throw 'The size did not stick' }
+            $st = Invoke-RestMethod http://localhost:8787/state -Headers $h
+            if ($st.lights.dark -ne 0) { throw 'The card would still say a header is dark' }
+
+            # does OpenRGB remember the size by itself? GlassDeck is off for this
+            Stop-Job $job
+            Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.CommandLine -match 'GlassDeck\.ps1' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+            try { $null = Invoke-RestMethod http://localhost:8787/hello -TimeoutSec 3; $up = $true } catch { $up = $false }
+            if ($up) { throw 'GlassDeck is still running, so this would prove nothing' }
+            Stop-Process -Id $orgb.Id -Force; $orgb.WaitForExit()
+            $orgb = Start-OpenRgb
+            $txt = ''
+            for ($i = 0; $i -lt 20 -and $txt -notmatch 'Resizable Zone'; $i++) {
+              Start-Sleep 2
+              powershell -NoProfile -ExecutionPolicy Bypass -File pc\lights-report.ps1 -Out "$env:RUNNER_TEMP\lights.txt" | Out-Null
+              $txt = Get-Content "$env:RUNNER_TEMP\lights.txt" -Raw
+            }
+            $line = [regex]::Match($txt, '- Resizable Zone.*').Value.Trim()
+            Write-Host "after an OpenRGB restart: $line"
+            if ($line -notmatch ': 42 LEDs') { throw 'OpenRGB forgot the size when it restarted' }
           } finally {
             Stop-Job $job
             Stop-Process -Id $orgb.Id -Force -ErrorAction SilentlyContinue

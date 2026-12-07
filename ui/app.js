@@ -439,7 +439,8 @@ function buildDashboard(sec, page) {
   if (!modes.length) aio.querySelector('.seg').hidden = true;
   add(aio, null, T.aio);
 
-  const rgb = dcard('rgb', 'ctl', `<div class="c-head"><b class="c-title">${esc(T.rgb.name)}</b></div>
+  const rgb = dcard('rgb', 'ctl', `<div class="c-row"><div class="c-head"><b class="c-title">${esc(T.rgb.name)}</b><span class="c-sub" data-sub></span></div>
+      <button class="pill-btn" data-headers type="button" hidden>Headers${SVG.chevron}</button></div>
     <div class="rgbbox">
       <div class="wheel" aria-label="Colour wheel"><i class="thumb"></i></div>
       <div class="rgbside">
@@ -448,6 +449,7 @@ function buildDashboard(sec, page) {
       </div>
     </div>`, null, 'dots');
   buildWheel(rgb);
+  attachPress(rgb.querySelector('[data-headers]'), { scale: false, tap: lightsSheet });
   add(rgb, null, T.rgb);
 
   const snd = dcard('snd', 'ctl', `<div class="c-head"><b class="c-title">${esc(T.snd.name)}</b><span class="c-sub">Media keys on the PC</span></div>
@@ -735,6 +737,7 @@ function updateDash(st, sens) {
   const aio = dash('aio');
   if (aio) updateAioTile(aio, st.cooling);
   const rgb = dash('rgb');
+  if (rgb) updateLightsCard(rgb, st);
   if (rgb && st.rgb && !rgb.dataset.busy && document.activeElement !== rgb.querySelector('.hexin')) {
     const hex = cleanHex(st.rgb);
     if (hex && hex !== '000000' && hex !== rgb.dataset.hex) showRgb(rgb, hex);
