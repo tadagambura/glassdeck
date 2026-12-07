@@ -171,3 +171,30 @@ for the PC. Remote Desktop is for reaching a PC at home from anywhere:
   `grdctl --system rdp set-credentials` for Remote Login, `grdctl rdp set-credentials` (as the user)
   for Desktop Sharing. The deck asks for each name once per PC and fills it in through mstsc's
   `UsernameHint` registry value for that address. It never handles the password.
+
+## 11. Extra Display on Tao's tablet (2026-12-07)
+
+The same idea for the Windows PC (`pc/`) and the Android app: the tablet is one more Windows monitor. It uses the message
+formats of section 2, but plain HTTP and TCP instead of protocol v1:
+
+- `GET /display` → `{supported, reason, driver, running, width, height}`. `POST /display {op: "start", width, height, fps}` →
+  `{port, token, width, height, relative_pointer?}`; `{op: "stop"}`. With the PIN, as every request. The token works once, for 30 s.
+- TCP port 8789. The tablet sends `{"token": "…"}\n`. After that, both ways: a u32 big-endian length, then the message.
+  The PC sends types 1, 2, 3 and 5; the pointer is in the picture, so there is no type 4.
+- The tablet sends `stats` every 2 s and the PC a frame at least every 2 s. After 10 s of silence each side treats the other as gone.
+- After a drop the tablet sends `start` again. With the same size the PC keeps the monitor, so windows stay where they were.
+
+On the tablet:
+
+| File | |
+|---|---|
+| `ui/extra.js` | "Use tablet as a screen" on the Displays page. Hidden if the PC has no `GET /display` |
+| `DisplayActivity.java` | Full screen: picture, touch, the bar with Trackpad, Keyboard and Stop. Leaving the app ends the display |
+| `DisplayDecoder.java` | MediaCodec straight onto a SurfaceView, always the newest frame |
+| `DisplayLink.java`, `Trackpad.java`, `DisplayKeys.java`, `Wire.java` | Connection, gestures, keys and bytes. No Android in them; `android/test.sh` tests them |
+
+To try it without Windows, run `node dev/mock-server.mjs`: `dev/fake-display.mjs` then plays the PC, and can drop out or refuse.
+`adb logcat -s GlassDeckDisplay` shows the decoder's name, frame rate and delay every 10 s.
+
+**Tested** on an Android 10 emulator at 2560×1600 against the pretend PC. **Not tested yet:** the MatePad's own decoder
+and its delay, real Wi-Fi, two-finger gestures on a real touchscreen, and the real Windows side.
