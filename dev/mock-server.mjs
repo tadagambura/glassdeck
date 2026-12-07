@@ -8,6 +8,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { fromEnv } from './fake-display.mjs';
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const PIN = '123456';
@@ -159,6 +160,10 @@ const mixer = {
     .map(([key, name, volume, active]) => ({ key, name, volume, muted: false, active })),
 };
 
+// Extra Display: the picture itself comes from dev/fake-display.mjs on port 8789
+const display = process.env.DISPLAY_OLD ? null : fromEnv();
+if (display) display.listen().catch((e) => console.log('no Extra Display:', e.message));
+
 function send(res, status, obj, type = 'application/json') {
   res.writeHead(status, { 'Content-Type': type, 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store' });
   res.end(type === 'application/json' ? JSON.stringify(obj) : obj);
@@ -275,6 +280,8 @@ http.createServer(async (req, res) => {
       place(w, m, b.zone, b.fx, b.fy);
       return send(res, 200, { ok: true, message: '' });
     }
+    if (display && key === 'GET /display') return send(res, 200, display.status());
+    if (display && key === 'POST /display') return send(res, 200, display.post(await body(req)));
     if (key === 'GET /apps') return send(res, 200, apps);
     if (key === 'GET /icon') return send(res, 404, { error: 'No icon.' });
     if (key === 'POST /action') {
