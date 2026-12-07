@@ -60,8 +60,8 @@ always removes it.
 
 To remove Extra Display for good:
 
-  Run uninstall.ps1 in GlassDeck's pc folder. That removes all of GlassDeck;
-  install.cmd puts the rest back if you answer No to Extra Display.
+  Run install.cmd in GlassDeck's pc folder and answer no to Extra Display.
+  The rest of GlassDeck stays.
 
 To remove only the driver, also when Windows doesn't start normally:
 
