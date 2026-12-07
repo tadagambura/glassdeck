@@ -110,15 +110,17 @@ Capability `display.monitors` (same module). On GNOME, Wayland or X11, it reads 
 | `display.keep` | `display.configure`, benign | Applies the same layout again with method 2 (persistent, so GNOME remembers it) |
 | `display.revert` | `display.configure`, benign | Puts the old layout back now |
 | `display.profiles` | `monitor.read`, read | The saved layouts: name, `current` (it's on now), `missing` (names of monitors it needs that aren't connected) |
-| `display.save_profile` | `display.configure`, benign | Saves the real screens as they are now under a name, replacing one of the same name. Up to 20 |
+| `display.save_profile` | `display.configure`, benign | Saves the real screens as they are now under a name, replacing one of the same name. Up to 20. Not during a trial |
 | `display.apply_profile` | `display.configure`, consequential | Switches to a saved layout, as the same trial as `arrange` |
 | `display.delete_profile` | `display.configure`, benign | Deletes a saved layout |
 
-A trial reverts by itself after **15 s** unless `keep` arrives, whatever happens to the deck, just like GNOME's own "Keep changes?". If the agent stops during a trial, it goes back first. Only one trial at a time; only the deck that started it can settle it. `display.configure` isn't a default scope. The owner grants it on the PC: `glassdeck devices grant "<deck>" display.configure`.
+A trial reverts by itself after **15 s** unless `keep` arrives, whatever happens to the deck, just like GNOME's own "Keep changes?". A change that has begun runs to its end even if the deck drops out (`trial.rs`). If GNOME refuses `keep` or `revert`, the trial and its countdown go on. Going back is retried for 4 s if GNOME refuses, and for as long as it takes if GNOME is frozen. It also happens when the agent stops: stopping then waits up to 5 s instead of the usual 0.3 s. Only one trial at a time; only the deck that started it can settle it. `display.configure` isn't a default scope. The owner grants it on the PC: `glassdeck devices grant "<deck>" display.configure`.
 
 The deck's **Displays › Monitors** tab draws the real arrangement to scale. Each screen has its name in its top-right corner: tap it for the settings, drag it to move the screen. Windows dropped on **Minimise** or **Close** (bottom left) do just that. Rotated screens are turned, and Extra Display screens are dashed and fixed. A dragged screen snaps against the nearest side of another without overlapping. Each monitor has resolution (with refresh rate), scale, rotation and main-screen controls. Apply asks first, then shows **Keep these settings?** with the countdown and Keep / Undo. Without the scope, the page shows the exact grant command and stays read-only.
 
-No trial starts while a virtual monitor (Extra Display, remote desktop) is on, and Extra Display doesn't start during a trial. These layouts leave virtual monitors out, and GNOME refuses a layout that doesn't start at 0,0 ("Logical monitors positions are offset", checked in a headless GNOME). With an Extra Display on the left, going back would fail.
+No trial starts while a virtual monitor (Extra Display, remote desktop) is on or starting, and Extra Display doesn't start during a trial. These layouts leave virtual monitors out, and GNOME refuses a layout that doesn't start at 0,0 ("Logical monitors positions are offset", checked in a headless GNOME). With an Extra Display on the left, going back would fail.
+
+When the countdown ends, the deck reads the layout before it says anything. It says so if the old one didn't come back, or if the PC doesn't answer.
 
 **Saved layouts** are in `~/.local/share/glassdeck/display-profiles.json` on the PC, so every deck sees the same ones. Each monitor is remembered by make, model and serial number: on another port it's found again, and a different monitor on the old port isn't mistaken for it. If one isn't connected, the switch is refused and names it. A damaged file is reported, never written over. On the deck they're behind **Layouts**, beside the apps on the Monitors tab. The button only shows if the PC has these methods and the deck may change monitors.
 
@@ -151,11 +153,20 @@ for the PC. Mobile Display is for reaching a PC at home from anywhere:
 - The page asks every paired PC (`gd_refresh`), so the N95 is found even if the deck
   hadn't talked to it yet.
 - **Connect** (**Power on and connect** when the PC is off) wakes it if needed, waits up
-  to two minutes for its agent to answer, then opens the system's RDP client (`mstsc /v:<host>` on the
-  Windows deck) at the PC's host name, through the `deck_remote_desktop` command.
-  On the i7 this is GNOME Remote Desktop in system mode (port 3389), which has two
-  sign-ins. The Windows prompt wants the remote desktop name and password
-  (`grdctl --system rdp set-credentials`), not a Linux or Microsoft account. The PC's
-  login screen then wants Tada's own login.
-- The deck asks for the remote desktop name once per PC and fills it in through mstsc's
+  to two minutes for its agent to answer, then opens the system's RDP client (`mstsc /v:<address>` on
+  the Windows deck) through the `deck_remote_desktop` command. GNOME has two RDP services, and the
+  agent's `power.session` says which one to use:
+  - **Logged in at the PC:** Desktop Sharing, the desktop that's already running. Its port is the next
+    free one after Remote Login's (3390 on the i7), so the agent reads it from the service.
+    GNOME Shell stops all desktop sharing while the screen is locked (`allowScreencast` in its
+    `sessionMode.js`), so the deck says the PC is locked instead of connecting. It doesn't unlock it.
+  - **Nobody logged in:** Remote Login (system mode, port 3389), the login screen. With a session
+    already running it can only offer to stop that session, so the deck doesn't use it then.
+  - An agent without `power.session` gets the login screen, as before. If the question fails any
+    other way, the deck shows the error and opens nothing.
+  - Both services listen on every interface. The PC's own firewall has to limit them to the LAN and
+    Tailscale; on the i7 it was off on 2026-12-06, which leaves the router and the RDP passwords.
+- The two services have separate names and passwords, neither of them a Linux or Microsoft account:
+  `grdctl --system rdp set-credentials` for Remote Login, `grdctl rdp set-credentials` (as the user)
+  for Desktop Sharing. The deck asks for each name once per PC and fills it in through mstsc's
   `UsernameHint` registry value for that address. It never handles the password.

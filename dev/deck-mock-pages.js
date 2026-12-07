@@ -258,6 +258,9 @@
   M.on('power.reboot', M.confirm(scheduled('reboot')));
   M.on('power.shutdown', M.confirm(scheduled('shutdown')));
   M.on('power.cancel', () => ({ cancelled: true }));
+  // GD_MOCK.session = { ... } to try Mobile Display locked, unshared or logged out
+  M.session = { logged_in: true, locked: false, share_port: 3390 };
+  M.on('power.session', () => M.session);
   M.on('system.info', () => ({ hostname: 'i7', os: { name: 'Ubuntu', version: '26.04', kernel: '7.0.0' }, desktop: { name: 'GNOME', session: 'wayland' },
     cpu: { model: '13th Gen Intel(R) Core(TM) i7-13700KF', cores: 16, threads: 24 }, gpus: [], memory_total_bytes: 34359738368, boot_time: '2026-12-01T09:00:00Z' }));
 })();

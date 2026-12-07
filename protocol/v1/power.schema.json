@@ -1,5 +1,5 @@
 {
-  "title": "power: logind (lock: power.lock, Benign; the rest: power.shutdown, Destructive)",
+  "title": "power: logind (lock: power.lock, Benign; session: monitor.read, Read; the rest: power.shutdown, Destructive)",
   "$comment": "A gd-core SchemaStore bundle; see gen_modules.py.",
   "$defs": {
     "LockParams": {
@@ -100,6 +100,45 @@
       },
       "required": [
         "cancelled"
+      ],
+      "additionalProperties": false
+    },
+    "SessionParams": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:power:SessionParams",
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false,
+      "description": "No parameters."
+    },
+    "SessionResult": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:power:SessionResult",
+      "type": "object",
+      "properties": {
+        "logged_in": {
+          "type": "boolean",
+          "description": "The user has a desktop session open at the PC itself. One opened over remote login doesn't count."
+        },
+        "locked": {
+          "type": "boolean",
+          "description": "That session's screen is locked. GNOME refuses desktop sharing until it's unlocked."
+        },
+        "share_port": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1,
+          "maximum": 65535,
+          "description": "The RDP port that shares that running desktop; null when sharing is off."
+        }
+      },
+      "required": [
+        "locked",
+        "logged_in",
+        "share_port"
       ],
       "additionalProperties": false
     }
