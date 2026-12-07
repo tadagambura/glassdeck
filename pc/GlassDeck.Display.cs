@@ -213,6 +213,16 @@ public sealed class GlassDeckMonitor
     [DllImport("dxgi.dll")]
     static extern int CreateDXGIFactory1(ref Guid iid, out IDXGIFactory1 f);
 
+    /// The monitor with this name as it is now, or null when it isn't there.
+    public static GlassDeckMonitor At(string device)
+    {
+        GlassDeckScreens.DEVMODE d;
+        if (!GlassDeckScreens.Current(device, out d)) return null;
+        var m = new GlassDeckMonitor { Device = device, X = d.X, Y = d.Y, Width = d.Width, Height = d.Height };
+        m.FindOutput();
+        return m;
+    }
+
     /// Finds the monitor's place in DXGI's lists, which is how ddagrab names it.
     public void FindOutput()
     {
@@ -287,9 +297,12 @@ public sealed class GlassDeckStream
     bool stopped;
 
     internal readonly string Ffmpeg;
-    internal readonly string[] Pipelines;
+    internal readonly ManualResetEvent Ready = new ManualResetEvent(false);   // there is a monitor to show
     internal volatile int Pipeline;       // the one that worked last
-    internal readonly GlassDeckInput Input;
+    internal readonly GlassDeckInput Input = new GlassDeckInput();
+    readonly GlassDeckVirtualMonitor screen;
+    readonly int fps;
+    GlassDeckMonitor target;
 
     public int Width { get; private set; }
     public int Height { get; private set; }
@@ -297,15 +310,66 @@ public sealed class GlassDeckStream
     /// Why it ended, or what the encoder said last. For the server's own log.
     public string LastError { get; internal set; }
 
-    public GlassDeckStream(string ffmpeg, GlassDeckMonitor m, int fps, int port)
+    /// Streams a monitor that is already there.
+    public GlassDeckStream(string ffmpeg, GlassDeckMonitor m, int rate, int port) : this(ffmpeg, rate, port)
     {
-        Ffmpeg = ffmpeg; Pipelines = m.Pipelines(fps); Width = m.Width; Height = m.Height;
-        Input = new GlassDeckInput(m.X, m.Y, m.Width, m.Height);
+        SetTarget(m);
+        Begin();
+    }
+
+    /// Adds a virtual monitor and streams that. Returns at once: the tablet can
+    /// connect while Windows is still adding the monitor.
+    public GlassDeckStream(string ffmpeg, int width, int height, int rate, int port) : this(ffmpeg, rate, port)
+    {
+        Width = width; Height = height;
+        screen = new GlassDeckVirtualMonitor();
+        screen.Lost = delegate () { Stop("The extra display was removed on the PC."); };
+        Begin();
+        Spawn(delegate ()
+        {
+            try { SetTarget(screen.Start(width, height, rate)); }
+            catch (OperationCanceledException) { }
+            catch (Exception e) { Stop(e is InvalidOperationException ? e.Message : "The PC couldn't add the extra display."); LastError = e.ToString(); }
+        }, "GlassDeck display monitor");
+    }
+
+    GlassDeckStream(string ffmpeg, int rate, int port)
+    {
+        Ffmpeg = ffmpeg; fps = rate;
         listener = new TcpListener(IPAddress.Any, port);
         listener.ExclusiveAddressUse = true;
         listener.Start(4);
         Port = ((IPEndPoint)listener.LocalEndpoint).Port;
         goneAt = Now + TokenSeconds * 1000;
+    }
+
+    void SetTarget(GlassDeckMonitor m)
+    {
+        if (m == null) throw new InvalidOperationException("The monitor isn't there.");
+        lock (gate) { target = m; Width = m.Width; Height = m.Height; }
+        Input.SetArea(m.X, m.Y, m.Width, m.Height);
+        Ready.Set();
+    }
+
+    internal string[] Pipelines() { lock (gate) return target.Pipelines(fps); }
+
+    // Tao can move the display, or change its size, in Windows' settings
+    void Follow()
+    {
+        GlassDeckMonitor old, now;
+        lock (gate) old = target;
+        GlassDeckScreens.DEVMODE d;
+        if (old == null || !GlassDeckScreens.Current(old.Device, out d)) return;
+        if (d.X == old.X && d.Y == old.Y && d.Width == old.Width && d.Height == old.Height) return;
+        if ((now = GlassDeckMonitor.At(old.Device)) == null) return;
+        SetTarget(now);
+        GlassDeckViewer v;
+        lock (gate) v = viewer;
+        if (v != null) v.MonitorChanged();
+    }
+
+    void Begin()
+    {
         Spawn(AcceptLoop, "GlassDeck display accept");
         Spawn(WatchLoop, "GlassDeck display watch");
     }
@@ -430,9 +494,10 @@ public sealed class GlassDeckStream
 
     void WatchLoop()
     {
-        while (Running)
+        for (int turn = 1; Running; turn++)
         {
             Thread.Sleep(100);
+            if (turn % 10 == 0) Follow();
             GlassDeckViewer v;
             bool gone;
             lock (gate) { v = viewer; gone = v == null && Now >= goneAt; }
@@ -465,6 +530,7 @@ public sealed class GlassDeckStream
         }
         try { listener.Stop(); } catch (Exception) { }
         if (v != null) v.Close(reason);
+        if (screen != null) Spawn(screen.Stop, "GlassDeck display removal");
     }
 }
 
@@ -484,7 +550,7 @@ sealed class GlassDeckViewer
     readonly Queue<byte[]> frames = new Queue<byte[]>();
     Process encoder;
     bool closed, restart, needKey = true, live;   // live = this encoder has sent a frame
-    string codec;
+    string config;                                // the last config message
     GlassDeckFrame lastKey;
     long heard, lastFrame, lastSent, encoderAt, tierAt;
     int tier = 2, bad, good;
@@ -581,6 +647,12 @@ sealed class GlassDeckViewer
         Kill(encoder);
     }
 
+    internal void MonitorChanged()
+    {
+        // an old picture of another size is no use while the new one comes
+        lock (gate) { lastKey = null; if (encoder != null) Restart(); }
+    }
+
     static void Kill(Process p)
     {
         if (p != null) try { p.Kill(); } catch (Exception) { }
@@ -640,11 +712,8 @@ sealed class GlassDeckViewer
             live = true;
             if (f.Key)
             {
-                if (newCodec != codec)
-                {
-                    codec = newCodec;
-                    control.Enqueue(Json(1, string.Format("{{\"codec\":\"{0}\",\"width\":{1},\"height\":{2}}}", codec, owner.Width, owner.Height)));
-                }
+                string c = string.Format("{{\"codec\":\"{0}\",\"width\":{1},\"height\":{2}}}", newCodec, owner.Width, owner.Height);
+                if (c != config) { config = c; control.Enqueue(Json(1, c)); }
                 lastKey = f;
                 needKey = false;
                 frames.Clear();           // whatever still waits is older than this
@@ -707,7 +776,7 @@ sealed class GlassDeckViewer
         GlassDeckStream.Spawn(delegate () { Thread.Sleep(1500); tcp.Close(); }, "GlassDeck display close");
     }
 
-    Process Start(int pipeline)
+    Process Start(int pipeline, string[] pipelines)
     {
         lock (gate)
         {
@@ -715,7 +784,7 @@ sealed class GlassDeckViewer
             live = false;
             if (closed) return null;
             int kbps = Tiers[tier];
-            var i = new ProcessStartInfo(owner.Ffmpeg, owner.Pipelines[pipeline]
+            var i = new ProcessStartInfo(owner.Ffmpeg, pipelines[pipeline % pipelines.Length]
                 .Replace("{rate}", kbps.ToString()).Replace("{max}", (kbps * 3 / 2).ToString()).Replace("{buf}", Math.Max(kbps / 4, 500).ToString()));
             i.UseShellExecute = false;
             i.CreateNoWindow = true;
@@ -733,20 +802,24 @@ sealed class GlassDeckViewer
 
     void EncodeLoop()
     {
+        while (!owner.Ready.WaitOne(200)) lock (gate) if (closed) return;
+        bool shown = false;
+        lock (gate) lastFrame = owner.Now;
         int pipeline = owner.Pipeline, failed = 0;
         while (true)
         {
             bool any = false;
             Process p = null;
+            var pipelines = owner.Pipelines();
             try
             {
-                p = Start(pipeline);
+                p = Start(pipeline, pipelines);
                 if (p == null) return;
                 var flv = new GlassDeckFlv(p.StandardOutput.BaseStream);
                 GlassDeckFrame f;
                 while ((f = flv.Next()) != null)
                 {
-                    any = true;
+                    any = shown = true;
                     owner.Pipeline = pipeline;
                     Push(f, flv.Codec);
                 }
@@ -765,15 +838,15 @@ sealed class GlassDeckViewer
             lock (gate) if (closed) return;
             if (wanted) continue;
             // No picture for a minute (20 s if there never was one): give up.
-            if (owner.Now - lastFrame > (lastKey == null ? 20000 : 60000))
+            if (owner.Now - lastFrame > (shown ? 60000 : 20000))
             {
                 owner.Stop("The PC couldn't capture its screen.");
                 return;
             }
             if (any) { failed = 0; Thread.Sleep(200); continue; }
             // this way of capturing doesn't work here: try the next one
-            pipeline = (pipeline + 1) % owner.Pipelines.Length;
-            if (++failed % owner.Pipelines.Length == 0) Thread.Sleep(1000);
+            pipeline = (pipeline + 1) % pipelines.Length;
+            if (++failed % pipelines.Length == 0) Thread.Sleep(1000);
         }
     }
 }
