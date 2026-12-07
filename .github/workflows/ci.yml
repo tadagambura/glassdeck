@@ -395,6 +395,52 @@ jobs:
             Stop-Process -Id $orgb.Id -Force -ErrorAction SilentlyContinue
           }
 
+  pc-display:
+    name: PC server, Extra Display stream (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@v4
+      - name: Get ffmpeg (fixed version)
+        run: |
+          $ProgressPreference = 'SilentlyContinue'
+          $zip = "$env:RUNNER_TEMP\ffmpeg.zip"
+          Invoke-WebRequest 'https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip' -OutFile $zip -UseBasicParsing
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne 'b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd') { throw 'ffmpeg is not the expected file' }
+          Expand-Archive $zip "$env:RUNNER_TEMP\ffmpeg"
+          New-Item -ItemType Directory -Force tools\ffmpeg | Out-Null
+          Copy-Item (Get-ChildItem "$env:RUNNER_TEMP\ffmpeg" -Recurse -Filter ffmpeg.exe)[0].FullName tools\ffmpeg
+      - name: Stream the main monitor to a pretend tablet
+        # no NVENC, Direct3D or virtual monitor here: this is gdigrab and x264
+        run: |
+          $env:GLASSDECK_DISPLAY_TEST = '1'
+          $p = Start-Process powershell -PassThru -WindowStyle Hidden -RedirectStandardOutput out.log -RedirectStandardError err.log -ArgumentList '-NoProfile -ExecutionPolicy Bypass -File pc\GlassDeck.ps1'
+          $ok = $false
+          for ($i = 0; $i -lt 60 -and -not $ok; $i++) {
+            Start-Sleep -Milliseconds 500
+            try { $null = Invoke-RestMethod http://localhost:8787/hello; $ok = $true } catch { }
+          }
+          if (-not $ok) { Get-Content out.log, err.log; throw 'Server did not start' }
+          $pin = (Get-Content pc\config.json -Raw | ConvertFrom-Json).pin
+          node dev/display-pc-check.mjs $pin tools\ffmpeg\ffmpeg.exe
+          $code = $LASTEXITCODE
+          $log = "$env:RUNNER_TEMP\input.log"
+          $w = Start-Process powershell -PassThru -WindowStyle Hidden -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File dev\input-window.ps1 -Log `"$log`""
+          node dev/display-input-check.mjs $pin $log
+          if ($LASTEXITCODE) { $code = 1; Get-Content $log -Tail 60 }
+          Stop-Process -Id $w.Id -Force -ErrorAction SilentlyContinue
+          if ($p.HasExited) { Write-Host 'The server died'; $code = 1 }
+          Start-Sleep 2
+          $left = @(Get-Process ffmpeg -ErrorAction SilentlyContinue).Count
+          Write-Host "encoders left running: $left"
+          if ($left) { $code = 1 }
+          Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+          Get-Content out.log, err.log
+          exit $code
+
   web:
     name: Tablet UI and layout
     runs-on: ubuntu-latest

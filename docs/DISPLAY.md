@@ -172,6 +172,23 @@ for the PC. Remote Desktop is for reaching a PC at home from anywhere:
   for Desktop Sharing. The deck asks for each name once per PC and fills it in through mstsc's
   `UsernameHint` registry value for that address. It never handles the password.
 
+## 11. Extra Display from the Windows PC server (pc/)
+
+Tao's PC runs the PowerShell server, not the agent, so the same idea has its own small protocol. The messages are the ones in section 2; only the way they travel differs. Code: `pc/GlassDeck.Display.cs` and `pc/GlassDeck.Display.ps1`.
+
+- **HTTP, with the PIN:** `GET /display` → `{supported, reason, driver, running, width, height}`. `POST /display {op: "start", width, height, fps}` → `{port, token, width, height}`. `POST /display {op: "stop"}`. The token is random, works once and lasts 30 s.
+- **Stream:** TCP port 8789. The tablet sends `{"token":"…"}` and a newline. From then on each message, both ways, is a big-endian u32 length and then that many bytes. PC → tablet: the type byte and payload of section 2 (config, key, delta, bye). Tablet → PC: the JSON of section 2, at most 4096 bytes.
+- A wrong, used or expired token is closed without an answer. Every other ending sends `bye`.
+- **Starting again with the same size and rate** keeps the display and gives a new token; the new connection replaces the old one. Another size starts over.
+- **The tablet has to be heard every 10 s** (it sends `stats` every 2 s). A silent one is dropped and the display ends. After a connection drops, the display waits 10 s for the tablet to come back.
+- **Capture and encoding:** ffmpeg, the first of these that works: Desktop Duplication with NVENC, Desktop Duplication with x264, GDI capture with x264 (at most 30 fps). The pointer is in the picture, so there are no `cursor` messages. ffmpeg writes FLV, which gives each frame's length, so a frame goes out when it's complete.
+- ffmpeg can't make a key frame on request or change its bitrate, so both restart it. Every connection has its own encoder, which is why each one starts with a key frame. Bitrate tiers and rules are those of `abr.rs`.
+- If capturing stops for a moment (Windows asks for permission, the resolution changes), the last key frame is repeated every 1.5 s until it works again, for up to a minute.
+- **Input** (`pc/GlassDeck.DisplayInput.cs`): `pointer`, `move`, `wheel` and `key` through SendInput, `touch` through Windows' touch injection with up to 10 fingers. If Windows refuses touch, the first finger is the mouse. `move` starts from where the pointer is, so it crosses onto the other monitors. Keys go as scan codes, so the PC's keyboard layout applies. Everything held is released when the connection ends, or after 5 s of silence. Windows ignores all of it over windows that run as administrator.
+- Like the rest of this server, the stream isn't encrypted: it's for the home network, and the installer's firewall rule has to keep it there.
+
+**Tested in CI only**, with GDI capture and x264 on a normal monitor (`dev/display-pc-check.mjs`, `dev/display-input-check.mjs`). Desktop Duplication, NVENC and the virtual monitor haven't run on real hardware yet.
+
 ## 12. Extra Display on Tao's tablet (the Android app)
 
 The tablet's side of the Windows PC server's Extra Display: `GET` and `POST /display`, then the stream on port 8789. After a
