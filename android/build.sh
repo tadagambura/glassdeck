@@ -1,7 +1,18 @@
 #!/usr/bin/env bash
 # Builds android/build/GlassDeck.apk with just the Android SDK and a JDK.
 #   ANDROID_HOME=~/Android/Sdk ./android/build.sh
+#   ./android/build.sh --test
+# --test builds GlassDeck-test.apk instead: "GlassDeck Test", an app of its own
+# with its own storage, so it can sit beside the real one without touching its
+# pairing. Remove it with: adb uninstall io.github.tadagambura.glassdeck.test
 set -euo pipefail
+
+apk=GlassDeck label=GlassDeck rename=()
+case "${1:-}" in
+  '') ;;
+  --test) apk=GlassDeck-test label="GlassDeck Test" rename=(--rename-manifest-package io.github.tadagambura.glassdeck.test) ;;
+  *) echo "Unknown option: $1" >&2; exit 2 ;;
+esac
 
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(dirname "$here")"
@@ -23,8 +34,10 @@ echo "build-tools $(basename "$bt"), android-$target, v$version_name ($version_c
 # the UI ships inside the app
 cp -r "$repo/ui/." "$out/assets/"
 
+sed "s/android:label=\"GlassDeck\"/android:label=\"$label\"/" "$here/AndroidManifest.xml" > "$out/AndroidManifest.xml"
+grep -q "android:label=\"$label\"" "$out/AndroidManifest.xml"
 "$bt/aapt2" compile --dir "$here/res" -o "$out/res.zip"
-"$bt/aapt2" link -I "$jar" --manifest "$here/AndroidManifest.xml" -o "$out/base.apk" \
+"$bt/aapt2" link -I "$jar" --manifest "$out/AndroidManifest.xml" -o "$out/base.apk" ${rename[@]+"${rename[@]}"} \
   --java "$out/gen" -A "$out/assets" "$out/res.zip" \
   --min-sdk-version 29 --target-sdk-version "$target" \
   --version-code "$version_code" --version-name "$version_name"
@@ -45,6 +58,6 @@ if [ ! -f "$ks" ]; then
   keytool -genkeypair -keystore "$ks" -storepass "$pass" -keypass "$pass" -alias glassdeck \
     -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=GlassDeck" >/dev/null 2>&1
 fi
-"$bt/apksigner" sign --ks "$ks" --ks-pass "pass:$pass" --ks-key-alias glassdeck --out "$out/GlassDeck.apk" "$out/aligned.apk"
-"$bt/apksigner" verify "$out/GlassDeck.apk"
-echo "built $out/GlassDeck.apk ($(du -h "$out/GlassDeck.apk" | cut -f1))"
+"$bt/apksigner" sign --ks "$ks" --ks-pass "pass:$pass" --ks-key-alias glassdeck --out "$out/$apk.apk" "$out/aligned.apk"
+"$bt/apksigner" verify "$out/$apk.apk"
+echo "built $out/$apk.apk ($(du -h "$out/$apk.apk" | cut -f1))"

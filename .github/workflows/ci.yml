@@ -396,6 +396,8 @@ jobs:
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" > /dev/null
       - name: Extra Display's connection, gestures and keys (on the JVM)
         run: ./android/test.sh
+      - name: Build the separate test app (build.sh --test)
+        run: ./android/build.sh --test
       - name: Build APK
         run: ./android/build.sh
       - uses: actions/upload-artifact@v4
