@@ -1,0 +1,25 @@
+name: probe
+on: { push: { branches: [tao-display-probe] } }
+permissions: { contents: read }
+jobs:
+  probe:
+    runs-on: windows-latest
+    defaults: { run: { shell: powershell } }
+    steps:
+      - run: |
+          $ProgressPreference = 'SilentlyContinue'; $ErrorActionPreference = 'Continue'
+          Invoke-WebRequest "https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip" -OutFile f.zip -UseBasicParsing
+          Expand-Archive f.zip ff; $ff = (Get-ChildItem ff -Recurse -Filter ffmpeg.exe)[0].FullName
+          "size: $((Get-Item $ff).Length)"; whoami; "session $((Get-Process -Id $PID).SessionId)"; [Environment]::OSVersion.VersionString
+          Get-CimInstance Win32_VideoController | Format-List Name, DriverVersion, CurrentHorizontalResolution, CurrentVerticalResolution
+          & $ff -hide_banner -filters 2>&1 | Select-String 'ddagrab|gfxcapture|hwdownload'
+          & $ff -hide_banner -encoders 2>&1 | Select-String 'h264'
+          & $ff -hide_banner -h filter=ddagrab 2>&1 | Out-String
+          '--- ddagrab'
+          & $ff -hide_banner -loglevel verbose -f lavfi -i 'ddagrab=output_idx=0:framerate=30:draw_mouse=1,hwdownload,format=bgra' -t 2 -c:v libx264 -preset ultrafast -tune zerolatency -f flv -flvflags no_duration_filesize -y dda.flv 2>&1 | Select-Object -Last 30 | Out-String
+          '--- gdigrab'
+          & $ff -hide_banner -f gdigrab -framerate 30 -draw_mouse 1 -i desktop -t 2 -c:v libx264 -preset ultrafast -tune zerolatency -pix_fmt yuv420p -f flv -flvflags no_duration_filesize -y gdi.flv 2>&1 | Select-Object -Last 14 | Out-String
+          Get-ChildItem *.flv | Format-Table Name, Length
+          Add-Type -TypeDefinition 'using System.Runtime.InteropServices; public static class T { [DllImport("user32.dll", SetLastError=true)] public static extern bool InitializeTouchInjection(uint n, uint m); [DllImport("user32.dll")] public static extern int GetSystemMetrics(int i); }'
+          "touch injection: $([T]::InitializeTouchInjection(10, 3)) err $([Runtime.InteropServices.Marshal]::GetLastWin32Error()); screen $([T]::GetSystemMetrics(0))x$([T]::GetSystemMetrics(1))"
+          exit 0
