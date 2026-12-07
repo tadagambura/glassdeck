@@ -10,12 +10,17 @@ function Get-DisplayFfmpeg {
     if (Test-Path -LiteralPath $exe) { $exe } else { $null }
 }
 
-# CI has no virtual monitor: GLASSDECK_DISPLAY_TEST=1 streams the main one.
+# install.display.ps1 puts the helper there once the driver is in.
+function Test-DisplayDriver { Test-Path -LiteralPath (Join-Path $env:ProgramFiles 'GlassDeck Display\GlassDeckDisplay.exe') }
+
+# For CI without the driver: GLASSDECK_DISPLAY_TEST=1 streams the main monitor.
 function Test-DisplayTestMode { $env:GLASSDECK_DISPLAY_TEST -eq '1' }
 
 # Why Extra Display can't run on this PC, or nothing when it can.
 function Get-DisplayProblem {
-    if (-not (Get-DisplayFfmpeg) -or -not (Test-DisplayTestMode)) { 'Extra Display is not set up on this PC yet.' }
+    if (-not (Get-DisplayFfmpeg) -or -not ((Test-DisplayDriver) -or (Test-DisplayTestMode))) {
+        'Extra Display is not set up on this PC yet. Run install.cmd on the PC and answer yes to Extra Display.'
+    }
 }
 
 function Get-Display {
@@ -25,7 +30,7 @@ function Get-Display {
     [ordered]@{
         supported = -not $problem
         reason    = $(if ($problem) { $problem } else { '' })
-        driver    = $false
+        driver    = Test-DisplayDriver
         running   = $on
         width     = $(if ($on) { $s.Width } else { 0 })
         height    = $(if ($on) { $s.Height } else { 0 })
@@ -55,13 +60,13 @@ function Invoke-Display($b) {
             # the same size again is a reconnect: keep the monitor and its windows
             if (-not ($script:DisplayStream -and $script:DisplayStream.Running -and $script:DisplayAsked -eq $asked)) {
                 Stop-Display 'The display is starting again.'
-                $screen = [System.Windows.Forms.Screen]::PrimaryScreen
-                $m = New-Object GlassDeckMonitor
-                $m.Device = $screen.DeviceName
-                $m.X = $screen.Bounds.X; $m.Y = $screen.Bounds.Y
-                $m.Width = $screen.Bounds.Width; $m.Height = $screen.Bounds.Height
-                $m.FindOutput()
-                $script:DisplayStream = New-Object GlassDeckStream((Get-DisplayFfmpeg), $m, $fps, $DisplayPort)
+                $script:DisplayStream = if (Test-DisplayTestMode) {
+                    $m = [GlassDeckMonitor]::At([System.Windows.Forms.Screen]::PrimaryScreen.DeviceName)
+                    New-Object GlassDeckStream((Get-DisplayFfmpeg), $m, $fps, $DisplayPort)
+                } else {
+                    # answers at once; the monitor takes a few seconds on its own thread
+                    New-Object GlassDeckStream((Get-DisplayFfmpeg), ($w -band -bnot 1), ($h -band -bnot 1), $fps, $DisplayPort)
+                }
                 $script:DisplayAsked = $asked
             }
             $s = $script:DisplayStream
