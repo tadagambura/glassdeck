@@ -22,9 +22,11 @@ $Version = '0.2.0'
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
 Add-Type -Path (Join-Path $PSScriptRoot 'GlassDeck.Native.cs') -ReferencedAssemblies System.Drawing -IgnoreWarnings
 Add-Type -Path (Join-Path $PSScriptRoot 'GlassDeck.Audio.cs') -IgnoreWarnings
+Add-Type -Path (Join-Path $PSScriptRoot 'GlassDeck.Rgb.cs') -IgnoreWarnings
 Add-Type -Path (Join-Path $PSScriptRoot 'GlassDeck.Display.cs'), (Join-Path $PSScriptRoot 'GlassDeck.DisplayInput.cs') -ReferencedAssemblies System.Runtime.Serialization, System.Xml -IgnoreWarnings
 Add-Type -AssemblyName Microsoft.VisualBasic
 [GlassDeckNative]::MakeDpiAware()
+. (Join-Path $PSScriptRoot 'GlassDeck.Rgb.ps1')
 
 # ------------------------------------------------------------------ config
 function New-Pin {
@@ -1452,6 +1454,7 @@ function Invoke-Request($ctx) {
             $file = Save-SoundBytes $bytes ([string](Get-QueryValue $req 'name'))
             Send-Json $ctx 200 @{ ok = $true; message = "Added $([IO.Path]::GetFileNameWithoutExtension($file))"; file = $file; sounds = (Get-SoundList) }; return
         }
+        '^GET /lights/report$' { Send-Json $ctx 200 (Get-LightsReport); return }
         '^GET /mixer$' { Send-Json $ctx 200 (Get-Mixer); return }
         '^POST /mixer$' {
             $b = Read-Body $ctx

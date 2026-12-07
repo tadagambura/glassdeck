@@ -1,0 +1,147 @@
+# Lighting, the part the server and lights-report.ps1 share. GlassDeck.Rgb.cs
+# talks to OpenRGB; this turns what it found into a report.
+# Dot-sourced. Plain ASCII: PowerShell 5.1 reads this file as ANSI.
+
+$script:RgbPort = 6742
+# USB chips GIGABYTE boards drive their headers with, and the ones OpenRGB 1.1 knows
+$script:BoardChipVendors = @(0x048D, 0x0414)
+$script:BoardChipsKnown = @('048D:8297', '048D:8950', '048D:5702', '048D:5711', '0414:A100')
+
+function Get-OpenRgbExe {
+    $exe = $null
+    if ($script:Config) { $exe = [string]$script:Config.controls.rgb.exe }
+    if (-not $exe) { $exe = Join-Path $env:ProgramFiles 'OpenRGB\OpenRGB.exe' }
+    $exe
+}
+
+function Get-RgbModeName($modes, [int]$index) {
+    if ($index -ge 0 -and $index -lt $modes.Count) { $modes[$index].Name } else { $null }
+}
+
+# What the scan means, worst first. It says what was seen, and only calls
+# something the cause when OpenRGB itself can't light a header because of it.
+function Get-LightsFindings($scan, [bool]$installed, [bool]$controlCenter) {
+    $out = New-Object System.Collections.ArrayList
+    function Add-Finding([string]$level, [string]$code, [string]$text) { [void]$out.Add([ordered]@{ level = $level; code = $code; text = $text }) }
+
+    if ([string]$scan.Fault -ne 'None') {
+        if ([string]$scan.Fault -eq 'Refused') {
+            if ($scan.OpenRgbRunning) { Add-Finding 'problem' 'openrgb-no-server' "OpenRGB is running, but its SDK server isn't answering on port $($scan.Port). Close OpenRGB and run install.cmd again: it starts OpenRGB with the server on." }
+            elseif ($installed) { Add-Finding 'problem' 'openrgb-stopped' "OpenRGB is installed but isn't running, so nothing can change the lights." }
+            else { Add-Finding 'problem' 'openrgb-missing' "OpenRGB isn't installed. Run install.cmd." }
+        } else { Add-Finding 'problem' 'openrgb-fault' $scan.Error }
+    } else {
+        if ($scan.Detecting) { Add-Finding 'info' 'detecting' 'OpenRGB is still looking for devices. Run this again in a minute.' }
+        $boards = @($scan.Devices | Where-Object { $_.TypeName -eq 'motherboard' })
+        if (-not $scan.Devices.Count) { Add-Finding 'problem' 'no-devices' 'OpenRGB is running but has found nothing it can light.' }
+        if (-not $boards.Count) {
+            $chips = @(Get-BoardChips $scan | Where-Object { $_.lighting })
+            if ($null -eq $scan.Chips) { Add-Finding 'problem' 'board-missing' "OpenRGB hasn't found the motherboard, so it can't reach its fan and strip headers. This version can't say whether the board's lighting chip is there." }
+            elseif (-not $chips.Count) { Add-Finding 'problem' 'board-chip-missing' "OpenRGB hasn't found the motherboard, and no GIGABYTE lighting chip shows up on USB. Nothing can reach the fan and strip headers until it does." }
+            elseif (@($chips | Where-Object { $_.known }).Count) { Add-Finding 'problem' 'board-chip-unused' "The board's lighting chip ($($chips[0].id)) is there, but OpenRGB didn't take it. Its detector may be switched off in OpenRGB, or another program may be holding the chip." }
+            else { Add-Finding 'problem' 'board-chip-unknown' "The board's lighting chip ($($chips[0].id)) is there, but it isn't one OpenRGB 1.1 is known to support." }
+        }
+        foreach ($b in $boards) {
+            $headers = @($b.Zones | Where-Object { $_.Resizable })
+            $empty = @($headers | Where-Object { $_.Leds -eq 0 })
+            $set = @($headers | Where-Object { $_.Leds -gt 0 })
+            $names = ($empty | ForEach-Object { $_.Name }) -join ', '
+            if ($empty.Count -and -not $set.Count) { Add-Finding 'problem' 'headers-zero' "Every addressable header on the board is set to 0 LEDs ($names). OpenRGB sends nothing to a header with 0 LEDs, so fans or a cooler plugged in there can't change." }
+            elseif ($empty.Count) { Add-Finding 'warning' 'header-zero' "Set to 0 LEDs: $names. That's right for an empty header, but anything plugged in there can't change." }
+            if ($set.Count) { Add-Finding 'info' 'headers-set' "Headers with LEDs set: $(($set | ForEach-Object { "$($_.Name) ($($_.Leds))" }) -join ', '). If something there still doesn't change, OpenRGB is sending to it, so look at the LED count, the cable, a fan hub with its own controller, or another lighting program." }
+        }
+    }
+    if ($scan.OtherPrograms.Count) { Add-Finding 'warning' 'other-programs' "Running now and able to change the same lights: $($scan.OtherPrograms -join ', ')." }
+    elseif ($controlCenter) { Add-Finding 'info' 'control-center' "GIGABYTE Control Center is installed. None of its programs were recognised as running." }
+    $rank = @{ problem = 0; warning = 1; info = 2 }
+    # a plain loop: Sort-Object in 5.1 doesn't keep the order of equals
+    foreach ($level in 0..2) { foreach ($f in $out) { if ($rank[$f.level] -eq $level) { $f } } }
+}
+
+# The GIGABYTE lighting chips among the USB devices. Only the FF89/CC interface
+# takes lighting commands; other interfaces of the same chip don't count.
+function Get-BoardChips($scan) {
+    foreach ($c in $scan.Chips) {
+        if ($c -and $script:BoardChipVendors -contains $c.VendorId) {
+            $id = '{0:X4}:{1:X4}' -f $c.VendorId, $c.ProductId
+            [ordered]@{ id = $id; product = $c.Product; lighting = ($c.UsagePage -eq 0xFF89 -and $c.Usage -eq 0xCC); known = ($script:BoardChipsKnown -contains $id) }
+        }
+    }
+}
+
+function ConvertTo-LightsReport($scan) {
+    $installed = Test-Path (Get-OpenRgbExe)
+    $controlCenter = [bool]@(@($env:ProgramFiles, ${env:ProgramFiles(x86)}) | Where-Object { $_ -and (Test-Path (Join-Path $_ 'GIGABYTE\Control Center')) }).Count
+    [ordered]@{
+        at       = $scan.At.ToString('yyyy-MM-ddTHH:mm:ssZ')
+        openrgb  = [ordered]@{
+            ok = ([string]$scan.Fault -eq 'None'); error = $scan.Error; installed = $installed; running = $scan.OpenRgbRunning
+            name = $scan.ServerName; protocol = $scan.Protocol; detecting = $scan.Detecting
+        }
+        findings = @(Get-LightsFindings $scan $installed $controlCenter)
+        devices  = @($scan.Devices | ForEach-Object {
+            $d = $_
+            [ordered]@{
+                id = $d.Id; type = $d.TypeName; name = $d.Name; label = $d.DisplayName; vendor = $d.Vendor; description = $d.Description
+                version = $d.Version; leds = $d.Leds; mode = (Get-RgbModeName $d.Modes $d.ActiveMode); modes = @($d.Modes | ForEach-Object { $_.Name })
+                zones = @($d.Zones | ForEach-Object {
+                    [ordered]@{
+                        index = $_.Index; name = $_.Name; label = $_.DisplayName; leds = $_.Leds; min = $_.LedsMin; max = $_.LedsMax
+                        resizable = $_.Resizable; mode = (Get-RgbModeName $_.Modes $_.ActiveMode); modes = @($_.Modes | ForEach-Object { $_.Name })
+                    }
+                })
+            }
+        })
+        chipsRead = ($null -ne $scan.Chips)
+        chips    = @(Get-BoardChips $scan)
+        others   = @($scan.OtherPrograms)
+        controlCenter = $controlCenter
+    }
+}
+
+# GET /lights/report. Answers at once with the last scan; asks for a new one
+# when that is older than 5 s. Ask again while scanning is true.
+function Get-LightsReport {
+    $last = [GlassDeckRgb]::Last
+    if (-not $last -or ([datetime]::UtcNow - $last.At).TotalSeconds -gt 5) { [GlassDeckRgb]::StartScan($script:RgbPort) }
+    $scanning = [GlassDeckRgb]::Scanning
+    $last = [GlassDeckRgb]::Last
+    [ordered]@{ scanning = $scanning; report = $(if ($last) { ConvertTo-LightsReport $last } else { $null }) }
+}
+
+# The same report as text, for a person to read or send on.
+function Format-LightsReport($r) {
+    "GlassDeck lighting report, $($r.at)"
+    'This only looked. No light was changed.'
+    ''
+    'WHAT IT FOUND'
+    if (-not @($r.findings).Count) { '  Nothing to report.' }
+    foreach ($f in $r.findings) { "  [$($f.level)] $($f.text)" }
+    ''
+    'OPENRGB'
+    "  installed: $($r.openrgb.installed)   running: $($r.openrgb.running)   answering: $($r.openrgb.ok)"
+    if ($r.openrgb.name) { "  $($r.openrgb.name), protocol $($r.openrgb.protocol)" }
+    if ($r.openrgb.error) { "  $($r.openrgb.error)" }
+    ''
+    "DEVICES ($(@($r.devices).Count))"
+    foreach ($d in $r.devices) {
+        "  $($d.name) [$($d.type)], $($d.leds) LEDs, mode: $($d.mode)"
+        if ($d.description -or $d.version) { "    $($d.description) $($d.version)" }
+        "    modes: $($d.modes -join ', ')"
+        foreach ($z in $d.zones) {
+            $size = if ($z.resizable) { "$($z.leds) LEDs (can be set from $($z.min) to $($z.max))" } else { "$($z.leds) LEDs" }
+            $label = if ($z.label) { " '$($z.label)'" } else { '' }
+            $own = if ($z.mode) { ", own mode: $($z.mode)" } else { '' }
+            "    - $($z.name)${label}: $size$own"
+        }
+    }
+    ''
+    'BOARD LIGHTING CHIPS ON USB'
+    if (-not $r.chipsRead) { "  Couldn't be read." }
+    elseif (-not @($r.chips).Count) { '  None.' }
+    foreach ($c in $r.chips) { "  $($c.id) $($c.product)$(if ($c.lighting) { ' (takes lighting commands)' })" }
+    ''
+    'OTHER LIGHTING PROGRAMS'
+    "  running: $(if (@($r.others).Count) { $r.others -join ', ' } else { 'none recognised' })"
+    "  GIGABYTE Control Center installed: $($r.controlCenter)"
+}
