@@ -188,6 +188,7 @@ jobs:
             function S($id, $text, $value) { @{ SensorId = $id; Text = $text; Value = $value; Children = @() } }
             $bios = @{ '/lpc/it8689e/0/control/0' = 45; '/lpc/it8689e/0/control/1' = 40; '/lpc/it8689e/0/control/4' = 72 }
             $pct = $bios.Clone()
+            $cpu = 70   # GET /cpu?value=.. heats the processor up
             $l = New-Object System.Net.HttpListener
             $l.Prefixes.Add('http://+:8085/')
             $l.Start()
@@ -201,9 +202,12 @@ jobs:
               } elseif ($c.Request.Url.AbsolutePath -eq '/gcc') {
                 $pct[$q['id']] = [int]$q['value']
                 $out = [Text.Encoding]::UTF8.GetBytes('{}')
+              } elseif ($c.Request.Url.AbsolutePath -eq '/cpu') {
+                $cpu = [int]$q['value']
+                $out = [Text.Encoding]::UTF8.GetBytes('{}')
               } else {
                 $tree = @{ Text = 'Sensor'; Children = @(
-                  @{ Text = 'CPU'; Children = @((S '/amdcpu/0/temperature/2' 'Core (Tctl/Tdie)' '70.0 °C'), (S '/amdcpu/0/load/0' 'CPU Total' '20.0 %')) },
+                  @{ Text = 'CPU'; Children = @((S '/amdcpu/0/temperature/2' 'Core (Tctl/Tdie)' "$cpu.0 °C"), (S '/amdcpu/0/load/0' 'CPU Total' '20.0 %')) },
                   @{ Text = 'GPU'; Children = @((S '/gpu-nvidia/0/temperature/0' 'GPU Core' '55.0 °C'), (S '/gpu-nvidia/0/control/0' 'GPU Fan' '40.0 %')) },
                   @{ Text = 'Board'; Children = @(
                     (S '/lpc/it8689e/0/fan/0' 'CPU Fan' '1100 RPM'), (S '/lpc/it8689e/0/control/0' 'CPU Fan' "$($pct['/lpc/it8689e/0/control/0']).0 %"),
@@ -280,6 +284,39 @@ jobs:
           catch { if ($_.Exception.Response.StatusCode.value__ -ne 400) { throw } }
           try { Send-Control 'fan' 'warp'; throw 'Unknown fan mode accepted' }
           catch { if ($_.Exception.Response.StatusCode.value__ -ne 400) { throw } }
+
+          # a request that hangs must not hold up the 85 °C rule
+          Write-Host (Send-Control 'fan' 'quiet')
+          Start-Sleep 3
+          $hang = New-Object Net.Sockets.TcpListener ([Net.IPAddress]::Loopback), 9099   # takes the call, never answers
+          $hang.Start()
+          $slow = Start-Job -ArgumentList $h { param($h)
+            $b = @{ op = 'import'; url = 'http://127.0.0.1:9099/x.mp3' } | ConvertTo-Json
+            try { Invoke-RestMethod http://localhost:8787/sound -Method Post -Headers $h -Body $b -ContentType 'application/json' } catch { }
+          }
+          for ($i = 0; $i -lt 60 -and -not $hang.Pending(); $i++) { Start-Sleep -Milliseconds 250 }
+          if (-not $hang.Pending()) { throw 'The slow request never started' }
+          Remove-Item $log -ErrorAction SilentlyContinue
+          $null = Invoke-RestMethod 'http://127.0.0.1:8085/cpu?value=90'
+          Start-Sleep 8
+          $s = Sets; Write-Host "hot, during a slow request: $($s -join ', ') (request: $($slow.State))"
+          if ($slow.State -ne 'Running') { throw 'The slow request ended early, so this proved nothing' }
+          foreach ($n in 0, 1) { if ($s -notcontains "/lpc/it8689e/0/control/$n=100") { throw "Header $n waited for the slow request at 90 °C" } }
+          if ($s -match 'control/4') { throw 'The heat guard touched the pump' }
+
+          # cooler again: the curves take over from 100 % and nobody thinks it was Control Center
+          $null = Invoke-RestMethod 'http://127.0.0.1:8085/cpu?value=60'
+          $null = Wait-Job $slow -Timeout 40
+          $hang.Stop()
+          Start-Sleep 8
+          $st = Invoke-RestMethod http://localhost:8787/state -Headers $h
+          $s = Sets; Write-Host "cooler: mode $($st.cooling.fanMode); sent: $($s -join ', ')"
+          if ($st.cooling.fanMode -ne 'quiet') { throw 'Took its own heat guard for another program' }
+          if (-not ($s -match 'control/1=(9[0-6]|8\d|7\d)$')) { throw 'The fans did not settle down again' }
+          Remove-Item $log -ErrorAction SilentlyContinue
+          Write-Host (Send-Control 'fan' 'auto')
+          Start-Sleep 1
+          foreach ($n in 0, 1) { if ((Sets) -notcontains "/lpc/it8689e/0/control/$n=null") { throw "Header $n was not handed back after the heat guard" } }
 
           Stop-Job $job, $lhm
           Write-Host 'Cooling checks passed'
