@@ -9,7 +9,7 @@ public static class GlassDeckMixTests
 {
     static List<string> log;
 
-    static void That(bool ok, string what) { if (!ok) throw new Exception("FAILED: " + what); }
+    static void That(bool ok, string what) { if (!ok) throw new Exception("FAILED: " + what + "\nPassed before that:\n" + string.Join("\n", log.ToArray())); }
     static void Say(string s) { log.Add(s); }
 
     class Tone : IGlassDeckSource
