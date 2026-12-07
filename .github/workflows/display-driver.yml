@@ -1,58 +1,88 @@
-# Checks the virtual display driver that Extra Display uses: the download is the
-# file we pinned, and Windows accepts its signature. It never installs it.
-name: Display driver signature
+# Extra Display with the real virtual display driver, on GitHub's throwaway
+# Windows machine. Its own workflow, so it can't hold up other work.
+name: Extra Display driver
 
 on:
   push:
-    paths: ['.github/workflows/display-driver.yml']
+    branches-ignore: [main]
+    paths:
+      - '.github/workflows/display-driver.yml'
+      - 'pc/install.display.ps1'
+      - 'pc/GlassDeck.Display*'
+      - 'pc/GlassDeck.VirtualMonitor.cs'
+      - 'dev/display-driver-check.mjs'
+      - 'dev/display-tablet.mjs'
+      - 'dev/screens.ps1'
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  signature:
-    name: Signature (no install)
+  driver:
+    name: Install, use and remove the virtual monitor
     runs-on: windows-latest
+    timeout-minutes: 20
     defaults:
       run:
         shell: powershell
     steps:
-      - name: Download, hash and verify
+      - uses: actions/checkout@v4
+      - name: Trust the driver's signer on this machine
+        # Nobody is here to answer Windows' question about the publisher. Only
+        # this job does this: the installer never adds the certificate.
         run: |
-          $ErrorActionPreference = 'Stop'
-          $ProgressPreference = 'SilentlyContinue'
-          $base = 'https://github.com/VirtualDrivers/Virtual-Display-Driver/releases/download'
-          $files = @(
-            @{ v = '25.7.23'; url = "$base/25.7.23/VirtualDisplayDriver-x86.Driver.Only.zip"; sha = 'e24210692b442b39af763536330ce78b423f19342b7a7792c26de3944e418b3a' }
-            @{ v = '26.12.3'; url = "$base/26.12.3/VirtualDisplayDriver-x64.Driver.Only.zip"; sha = '9238068c6288e05445381e7bfb111d71e1a554d44f5f9293d5156d181c83c066' }
-          )
-          $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName | Select-Object -Last 1 -ExpandProperty FullName
-          if (-not $signtool) { throw 'signtool.exe was not found' }
-          $bad = @()
-          foreach ($f in $files) {
-            Write-Host "=== $($f.v)"
-            $zip = Join-Path $env:RUNNER_TEMP "$($f.v).zip"; $dir = Join-Path $env:RUNNER_TEMP $f.v
-            Invoke-WebRequest $f.url -OutFile $zip -UseBasicParsing
-            $sha = (Get-FileHash $zip -Algorithm SHA256).Hash
-            if ($sha -ne $f.sha) { throw "$($f.v): SHA-256 is $sha" }
-            Expand-Archive $zip $dir -Force
-            $cat = (Get-ChildItem $dir -Recurse -Filter *.cat)[0].FullName
-            foreach ($x in Get-ChildItem $dir -Recurse -Include *.cat, *.dll) {
-              $s = Get-AuthenticodeSignature $x.FullName
-              Write-Host "$($x.Name): $($s.Status) | $($s.SignerCertificate.Subject) | timestamp: $($s.TimeStamperCertificate.Subject)"
-              if ($s.Status -ne 'Valid') { $bad += "$($f.v) $($x.Name): $($s.StatusMessage)" }
-            }
-            $ErrorActionPreference = 'Continue'
-            foreach ($x in Get-ChildItem $dir -Recurse -Include *.inf, *.dll) {
-              # /pa = the policy for PnP driver packages; /c = the file must be in this catalogue
-              & $signtool verify /pa /c $cat $x.FullName 2>&1 | Out-Host
-              if ($LASTEXITCODE) { $bad += "$($f.v) $($x.Name): not valid in its catalogue" }
-            }
-            # For information: /kp is the kernel-mode policy, which a user-mode driver doesn't need
-            & $signtool verify /kp /c $cat (Get-ChildItem $dir -Recurse -Filter *.dll)[0].FullName 2>&1 | Out-Host
-            $ErrorActionPreference = 'Stop'
+          . .\pc\install.display.ps1
+          $zip = "$env:RUNNER_TEMP\driver.zip"
+          Get-DisplayFile 'driver' $zip
+          Expand-Archive $zip "$env:RUNNER_TEMP\driver"
+          $sig = Get-AuthenticodeSignature (Get-ChildItem "$env:RUNNER_TEMP\driver" -Recurse -Filter *.cat)[0].FullName
+          Write-Host "$($sig.Status): $($sig.SignerCertificate.Subject)"
+          $store = New-Object Security.Cryptography.X509Certificates.X509Store 'TrustedPublisher', 'LocalMachine'
+          $store.Open('ReadWrite'); $store.Add($sig.SignerCertificate); $store.Close()
+      - name: The installer's step
+        run: |
+          . .\pc\install.display.ps1
+          $notes = @(Install-GlassDeckDisplay -Agreed)
+          Write-Host "notes: $($notes -join ' | ')"
+          if ($notes -match "Couldn't") { Get-Content C:\Windows\INF\setupapi.dev.log -Tail 60; throw 'Not installed' }
+          Write-Host "driver: $(Get-DisplayDriverInf)"
+          icacls $DisplayDir
+          (New-Object -ComObject Schedule.Service | ForEach-Object { $_.Connect(); $_.GetFolder('\').GetTask($DisplayName).GetSecurityDescriptor(7) })
+          if ((bcdedit /enum '{current}' | Out-String) -match 'testsigning\s+Yes') { throw 'This machine is in test mode, so the signature proves nothing' }
+      - name: Use it, from a server without admin rights
+        run: |
+          $log = "$env:RUNNER_TEMP\server.log"
+          $cmd = "$env:RUNNER_TEMP\server.cmd"
+          Set-Content $cmd "@cd /d `"$PWD`"`r`n@whoami /groups | findstr /c:`"Mandatory Label`" /c:`"S-1-5-32-544`" > `"$log`"`r`n@powershell -NoProfile -ExecutionPolicy Bypass -File pc\GlassDeck.ps1 >> `"$log`" 2>&1" -Encoding Ascii
+          runas /trustlevel:0x20000 "cmd /c $cmd"
+          $ok = $false
+          for ($i = 0; $i -lt 80 -and -not $ok; $i++) { Start-Sleep -Milliseconds 500; try { $null = Invoke-RestMethod http://localhost:8787/hello; $ok = $true } catch { } }
+          Get-Content $log
+          if (-not $ok) { throw 'Server did not start' }
+          $server = (Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.CommandLine -match 'GlassDeck\.ps1' }).ProcessId
+          $pin = (Get-Content pc\config.json -Raw | ConvertFrom-Json).pin
+          node dev/display-driver-check.mjs $pin $server
+          $code = $LASTEXITCODE
+          if ($code) {
+            Get-PnpDevice -Class Display, Monitor | Format-Table Status, Problem, FriendlyName, InstanceId -AutoSize | Out-String -Width 200
+            Get-ScheduledTaskInfo 'GlassDeck Display' | Out-String
+            Get-Content $log
+            Get-Content C:\Windows\INF\setupapi.dev.log -Tail 60
           }
-          if ($bad) { throw ($bad -join '; ') }
+          exit $code
+      - name: Remove it
+        if: always()
+        run: |
+          . .\pc\install.display.ps1
+          Remove-GlassDeckDisplay
+          $left = @()
+          if (@(Get-DisplayDriverInf).Count) { $left += 'driver' }
+          if (Get-ScheduledTask $DisplayName -ErrorAction SilentlyContinue) { $left += 'task' }
+          if (Get-NetFirewallRule -DisplayName $DisplayName -ErrorAction SilentlyContinue) { $left += 'firewall rule' }
+          if (Test-Path $DisplayDir) { $left += 'folder' }
+          if (Test-Path $DisplayKey) { $left += 'registry key' }
+          if (Get-PnpDevice -InstanceId 'SWD\GLASSDECK\*' -ErrorAction SilentlyContinue) { $left += 'device' }
+          if ($left) { throw "Left behind: $($left -join ', ')" }
+          Write-Host 'Nothing left behind'
           $global:LASTEXITCODE = 0
-          exit 0
