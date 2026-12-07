@@ -53,6 +53,8 @@ jobs:
             Write-Host "::warning::This machine is in test mode, so this run doesn't show that a normal PC accepts the driver's signature"
           }
           $global:LASTEXITCODE = 0
+      - name: Probe SwDeviceCreate (temporary)
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File dev/swdevice-probe.ps1
       - name: Use it, from a server without admin rights
         run: |
           $log = "$env:RUNNER_TEMP\server.log"
