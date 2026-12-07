@@ -1,5 +1,6 @@
 //! A layout nobody kept always goes back: the module's own calls against a
-//! fake Mutter on a private bus. Nothing here can reach the real one.
+//! fake Mutter on a private bus. Nothing here can reach the real one. Saved
+//! layouts use the same fake PC (profile_tests.rs).
 #![allow(clippy::unwrap_used)]
 
 use std::collections::HashMap;
@@ -8,18 +9,18 @@ use zbus::OwnedVariant;
 
 use super::*;
 
-const A: &str = "1920x1080@60.000";
+pub(super) const A: &str = "1920x1080@60.000";
 
 /// x, y, transform, primary, connector
-type Screen = (i32, i32, u32, bool, String);
+pub(super) type Screen = (i32, i32, u32, bool, String);
 
-struct World {
+pub(super) struct World {
     serial: u32,
     /// connector, product, serial number
     plugged: Vec<(String, String, String)>,
     screens: Vec<Screen>,
     /// the method of each change: 1 temporary, 2 persistent
-    applied: Vec<u32>,
+    pub(super) applied: Vec<u32>,
     /// how many of the next changes GNOME refuses
     refuse: u32,
     /// GNOME doesn't answer this call for now ("state" or "apply")
@@ -29,7 +30,7 @@ struct World {
 }
 
 impl World {
-    fn plug(&mut self, list: &[(&str, &str, &str)]) {
+    pub(super) fn plug(&mut self, list: &[(&str, &str, &str)]) {
         self.serial += 1;
         self.plugged = list.iter().map(|m| (m.0.into(), m.1.into(), m.2.into())).collect();
     }
@@ -115,10 +116,11 @@ impl FakeMutter {
     }
 }
 
-struct Pc {
-    m: DisplayModule,
-    w: Arc<Mutex<World>>,
+pub(super) struct Pc {
+    pub(super) m: DisplayModule,
+    pub(super) w: Arc<Mutex<World>>,
     schemas: gd_core::SchemaStore,
+    dir: std::path::PathBuf,
     daemon: std::process::Child,
     _mutter: zbus::Connection,
 }
@@ -127,16 +129,17 @@ impl Drop for Pc {
     fn drop(&mut self) {
         let _ = self.daemon.kill();
         let _ = self.daemon.wait();
+        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 
 /// How the PC starts: the main screen, and an upright one on its right.
-fn desk() -> Vec<Screen> {
+pub(super) fn desk() -> Vec<Screen> {
     vec![(0, 394, 0, true, "DP-1".into()), (1920, 0, 1, false, "HDMI-1".into())]
 }
 
 /// What the tests change it to: both flat.
-fn flat() -> Vec<Screen> {
+pub(super) fn flat() -> Vec<Screen> {
     vec![(0, 0, 0, true, "DP-1".into()), (1920, 0, 0, false, "HDMI-1".into())]
 }
 
@@ -145,10 +148,10 @@ fn flat_params() -> Value {
     json!({ "logical": [one(0, true, "DP-1"), one(1920, false, "HDMI-1")] })
 }
 
-const BOTH: &[(&str, &str, &str)] = &[("DP-1", "Wide", "1"), ("HDMI-1", "Tall", "2")];
+pub(super) const BOTH: &[(&str, &str, &str)] = &[("DP-1", "Wide", "1"), ("HDMI-1", "Tall", "2")];
 
 /// A PC arranged like `desk()`, or `None` without dbus-daemon.
-async fn pc() -> Option<Pc> {
+pub(super) async fn pc() -> Option<Pc> {
     use std::io::BufRead;
     let Ok(mut daemon) = std::process::Command::new("dbus-daemon")
         .args(["--session", "--nofork", "--print-address=1"])
@@ -171,28 +174,29 @@ async fn pc() -> Option<Pc> {
         .await
         .unwrap();
     let client = zbus::connection::Builder::address(addr.trim()).build().await.unwrap();
-    let m = DisplayModule::default();
+    let dir = std::env::temp_dir().join(format!("gd-layouts-{}", hex::encode(rand::random::<[u8; 8]>())));
+    let m = DisplayModule { profiles_path: Some(dir.join("glassdeck/layouts.json")), ..Default::default() };
     m.state.lock().unwrap().bus = Some(client);
     let mut schemas = gd_core::SchemaStore::new();
     schemas.add_bundle(&serde_json::from_str(SCHEMAS).unwrap()).unwrap();
-    Some(Pc { m, w, schemas, daemon, _mutter: mutter })
+    Some(Pc { m, w, schemas, dir, daemon, _mutter: mutter })
 }
 
 impl Pc {
     /// A call as the router makes it: params and result checked by the schemas.
-    async fn call(&self, method: &str, params: Value) -> Result<Value, RpcError> {
+    pub(super) async fn call(&self, method: &str, params: Value) -> Result<Value, RpcError> {
         let spec = METHODS.iter().find(|s| s.name == method).unwrap();
         self.schemas.check(spec.params_schema, &params).unwrap();
         let r = self.m.call(&CallCtx::for_test(), method, params).await?;
         self.schemas.check(spec.result_schema, &r).unwrap();
         Ok(r)
     }
-    async fn refused(&self, method: &str, params: Value) -> String {
+    pub(super) async fn refused(&self, method: &str, params: Value) -> String {
         self.call(method, params).await.unwrap_err().message
     }
     /// The deck drops out while GNOME is busy with `on`: the router then drops
     /// the call where it is. GNOME answers a moment later.
-    async fn dropped(&self, method: &str, params: Value, on: &'static str) {
+    pub(super) async fn dropped(&self, method: &str, params: Value, on: &'static str) {
         self.hold(on);
         tokio::select! {
             r = self.call(method, params) => panic!("finished first: {r:?}"),
@@ -214,18 +218,18 @@ impl Pc {
     fn refuse(&self, n: u32) {
         self.w.lock().unwrap().refuse = n;
     }
-    fn screens(&self) -> Vec<Screen> {
+    pub(super) fn screens(&self) -> Vec<Screen> {
         let mut s = self.w.lock().unwrap().screens.clone();
         s.sort_by(|a, b| a.4.cmp(&b.4));
         s
     }
-    fn set(&self, screens: Vec<Screen>) {
+    pub(super) fn set(&self, screens: Vec<Screen>) {
         let mut w = self.w.lock().unwrap();
         w.serial += 1;
         w.screens = screens;
     }
     /// Up to 3 s for the screens to be as in `want`.
-    async fn becomes(&self, want: Vec<Screen>) -> bool {
+    pub(super) async fn becomes(&self, want: Vec<Screen>) -> bool {
         for _ in 0..150 {
             if self.screens() == want {
                 return true;
@@ -241,7 +245,7 @@ impl Pc {
 }
 
 /// Lets the trial's 15 s go by at once.
-async fn time_runs_out() {
+pub(super) async fn time_runs_out() {
     tokio::time::sleep(Duration::from_millis(20)).await; // its timer is set
     tokio::time::pause();
     tokio::time::advance(layout::REVERT_AFTER + Duration::from_millis(10)).await;

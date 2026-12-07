@@ -49,6 +49,8 @@
   // &oldpc=1: an agent from before snapping windows (move_window only)
   caps.find((c) => c.id === 'apps.windows').operations = q.get('oldpc') ? ['windows', 'move_window']
     : ['windows', 'move_window', 'arrange_window', 'window_action', 'close_window'];
+  // &oldpc=1: no saved layouts either
+  caps.find((c) => c.id === 'display.monitors').operations = ['monitors', 'arrange', 'keep', 'revert'].concat(q.get('oldpc') ? [] : ['profiles', 'save_profile', 'apply_profile', 'delete_profile']);
   const MOCK_METHODS = [
     ['apps.windows', 'apps.windows', 'read'], ['apps.move_window', 'apps.windows', 'benign'],
     ['apps.arrange_window', 'apps.windows', 'benign'], ['apps.window_action', 'apps.windows', 'benign'], ['apps.close_window', 'apps.windows', 'consequential'],
@@ -100,11 +102,15 @@
     tl: [0, 0, 0.5, 0.5], tr: [0.5, 0, 0.5, 0.5], bl: [0, 0.5, 0.5, 0.5], br: [0.5, 0.5, 0.5, 0.5] };
   const gone = () => { throw Object.assign(new Error('That window or screen isn\'t there any more.'), { kind: 'rpc', code: -32011 }); };
   const raise = (w) => { MOCK_WINS.forEach((x) => { x.focused = false; }); w.focused = true; w.minimized = false; MOCK_WINS.splice(MOCK_WINS.indexOf(w), 1); MOCK_WINS.push(w); };
-  // the monitors' layout and its trial: back after 15 s (&trial=) unless kept
+  // the monitors' layout, its trial (back after 15 s, or &trial=, unless kept) and the saved ones
   const logical = (...s) => s.map(([connector, mode, x, y, transform, primary]) => ({ x, y, scale: 1, transform, primary, monitors: [{ connector, mode }] }));
   const DP = ['DP-1', '2560x1440@60'], HDMI = ['HDMI-1', '1920x1080@60'];
   const trialS = Number(q.get('trial')) || 15;
   let layout = logical([...DP, 0, 0, 0, true], [...HDMI, 2560, 180, 0, false]), trial = null;
+  let saved = [{ name: 'Desk', logical: layout, missing: [] }, { name: 'Portrait', logical: logical([...DP, 0, 240, 0, true], [...HDMI, 2560, 0, 1, false]), missing: [] },
+    { name: 'Sofa', logical: [], missing: ['Samsung TV'] }];
+  const isNamed = (p) => (x) => x.name.toLowerCase() === p.name.trim().toLowerCase();
+  const profiles = () => ({ profiles: saved.map((x) => ({ name: x.name, current: JSON.stringify(x.logical) === JSON.stringify(layout), missing: x.missing })) });
   const rpcFail = (message, code) => { throw Object.assign(new Error(message), { kind: 'rpc', code }); };
   const tryLayout = (next) => {
     if (trial) rpcFail('Keep or undo the last layout change first.', -32602);
@@ -124,6 +130,14 @@
     ['display.arrange', (p) => tryLayout(p.logical)],
     ['display.keep', () => settle(true)],
     ['display.revert', () => settle(false)],
+    ['display.profiles', profiles],
+    ['display.save_profile', (p) => {
+      const i = saved.findIndex(isNamed(p)), one = { name: p.name.trim(), logical: layout, missing: [] };
+      if (i < 0) saved.push(one); else saved[i] = one;
+      return profiles();
+    }],
+    ['display.apply_profile', (p) => tryLayout((saved.find(isNamed(p)) || rpcFail('There\'s no saved layout by that name.', -32011)).logical)],
+    ['display.delete_profile', (p) => { saved = saved.filter((x) => !isNamed(p)(x)); return profiles(); }],
     ['power.lock', () => ({})],
     ['display.start', (p) => ({ id: 'v1', stream: { path: '/v1/stream/mock-' + Date.now(), expires_s: 60 }, width: p.width, height: p.height, codec: 'avc1.42E01F' })],
     ['display.stop', () => ({})],

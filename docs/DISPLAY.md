@@ -109,6 +109,10 @@ Capability `display.monitors` (same module). On GNOME, Wayland or X11, it reads 
 | `display.arrange` | **`display.configure`**, consequential | A whole new layout of the real monitors, checked against what the PC has (modes, scales, one main screen, no Extra Display monitors), then `ApplyMonitorsConfig` method 1 (**temporary**) |
 | `display.keep` | `display.configure`, benign | Applies the same layout again with method 2 (persistent, so GNOME remembers it) |
 | `display.revert` | `display.configure`, benign | Puts the old layout back now |
+| `display.profiles` | `monitor.read`, read | The saved layouts: name, `current` (it's on now), `missing` (names of monitors it needs that aren't connected) |
+| `display.save_profile` | `display.configure`, benign | Saves the real screens as they are now under a name, replacing one of the same name. Up to 20. Not during a trial |
+| `display.apply_profile` | `display.configure`, consequential | Switches to a saved layout, as the same trial as `arrange` |
+| `display.delete_profile` | `display.configure`, benign | Deletes a saved layout |
 
 A trial reverts by itself after **15 s** unless `keep` arrives, whatever happens to the deck, just like GNOME's own "Keep changes?". A change that has begun runs to its end even if the deck drops out (`trial.rs`). If GNOME refuses `keep` or `revert`, the trial and its countdown go on. Going back is retried for 4 s if GNOME refuses, and for as long as it takes if GNOME is frozen. It also happens when the agent stops: stopping then waits up to 5 s instead of the usual 0.3 s. Only one trial at a time; only the deck that started it can settle it. `display.configure` isn't a default scope. The owner grants it on the PC: `glassdeck devices grant "<deck>" display.configure`.
 
@@ -117,6 +121,8 @@ The deck's **Displays › Monitors** tab draws the real arrangement to scale. Ea
 No trial starts while a virtual monitor (Extra Display, remote desktop) is on or starting, and Extra Display doesn't start during a trial. These layouts leave virtual monitors out, and GNOME refuses a layout that doesn't start at 0,0 ("Logical monitors positions are offset", checked in a headless GNOME). With an Extra Display on the left, going back would fail.
 
 When the countdown ends, the deck reads the layout before it says anything. It says so if the old one didn't come back, or if the PC doesn't answer.
+
+**Saved layouts** are in `~/.local/share/glassdeck/display-profiles.json` on the PC, so every deck sees the same ones. Each monitor is remembered by make, model and serial number: on another port it's found again, and a different monitor on the old port isn't mistaken for it. If one isn't connected, the switch is refused and names it. A damaged file is reported, never written over. On the deck they're behind **Layouts**, beside the apps on the Monitors tab. The button only shows if the PC has these methods and the deck may change monitors.
 
 Read live from the i7 (2026-12-04): DP-1 Lenovo 24" main, at 1920×1080@60. It also offers 99.93 Hz. HDMI-1 RTK 27" turned 90° on its right. Changing the layout hasn't been tried on the real PC yet; that waits for Tada.
 

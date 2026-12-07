@@ -508,6 +508,63 @@
           "maximum": 100
         }
       }
+    },
+    "ProfileName": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:display:ProfileName",
+      "type": "object",
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        }
+      }
+    },
+    "ProfilesResult": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:glassdeck:v1:display:ProfilesResult",
+      "type": "object",
+      "required": [
+        "profiles"
+      ],
+      "additionalProperties": false,
+      "description": "Saved monitor layouts, kept on the PC.",
+      "properties": {
+        "profiles": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "type": "object",
+            "required": [
+              "name",
+              "current",
+              "missing"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "current": {
+                "type": "boolean",
+                "description": "The monitors are arranged like this now."
+              },
+              "missing": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Names of the monitors it needs that aren't connected. It can't be applied until they are."
+              }
+            }
+          }
+        }
+      }
     }
   }
 }

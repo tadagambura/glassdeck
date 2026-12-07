@@ -3,6 +3,8 @@
    old layout back after revert_after_s unless this deck says Keep
    (display.keep), like GNOME's own "Keep changes?". Arranging needs the
    display.configure scope, which the owner grants on the PC.
+   Layouts (beside the apps) saves the arrangement by name on the PC and
+   switches to a saved one, with the same trial.
 
    MonLayout holds the geometry and no DOM, so dev/monitors.test.mjs can
    test it. */
@@ -155,6 +157,7 @@ function deckMonitorsPage(sec) {
   const canSnap = () => winOps().includes('arrange_window') && !noSnap;
   const scopes = () => ((DECK.hello && DECK.hello.device && DECK.hello.device.scopes) || []);
   const canArrange = () => data && data.can_change && scopes().includes('display.configure');
+  const canSaveLayouts = () => canArrange() && ((deckCap('display.monitors') || {}).operations || []).includes('apply_profile');
   const monOf = (s) => data.monitors.find((m) => m.connector === s.connector);
   const modeOf = (s) => monOf(s).modes.find((m) => m.id === s.mode);
   const resize = (s) => Object.assign(s, MonLayout.size(modeOf(s), s.scale, s.transform, data.layout_mode));
@@ -183,7 +186,8 @@ function deckMonitorsPage(sec) {
     }
     sec.innerHTML = `
       <div class="card deck-card deck-wide mon-card-main">
-        <div class="mon-apps" data-noswipe>${apps.length ? apps.map((x, i) => `<button class="btn mon-app${pick === x.id ? ' on' : ''}" type="button" data-a="${i}">${appIcon(x.id, x.name)}${esc(x.name)}${x.running ? ' <i class="mon-dot" title="running"></i>' : ''}</button>`).join('') : `<span class="c-sub">${esc(appsErr || 'Reading your apps…')}</span>`}</div>
+        <div class="mon-bar"><div class="mon-apps" data-noswipe>${apps.length ? apps.map((x, i) => `<button class="btn mon-app${pick === x.id ? ' on' : ''}" type="button" data-a="${i}">${appIcon(x.id, x.name)}${esc(x.name)}${x.running ? ' <i class="mon-dot" title="running"></i>' : ''}</button>`).join('') : `<span class="c-sub">${esc(appsErr || 'Reading your apps…')}</span>`}</div>
+        ${canSaveLayouts() ? `<button class="btn mon-layouts" type="button" data-layouts ${busy ? 'disabled' : ''}>${SVG.monitor}Layouts</button>` : ''}</div>
         <div class="mon-main" data-main><div class="mon-stage" data-stage data-noswipe></div>
         ${wins.length ? `<div class="mon-foot">${dropsHtml()}<div class="mon-tray" data-tray data-noswipe><span class="mon-tray-l">Minimised</span></div></div>` : ''}</div>
         ${err ? `<p class="deck-err">${esc(err)}</p>` : ''}
@@ -195,6 +199,8 @@ function deckMonitorsPage(sec) {
       </div>`;
     drawStage();
     sec.querySelectorAll('[data-a]').forEach((b) => wireApp(b, apps[+b.dataset.a]));
+    const layouts = sec.querySelector('[data-layouts]');
+    if (layouts) layouts.addEventListener('click', layoutsMenu);
     const apply = sec.querySelector('[data-apply]');
     if (apply) apply.addEventListener('click', applyLayout);
     const reset = sec.querySelector('[data-reset]');
@@ -661,7 +667,60 @@ function deckMonitorsPage(sec) {
     await tryLayout('display.arrange', MonLayout.params(edit));
   }
 
-  /** Changes the layout for a trial (display.arrange) and sees it through:
+  /** The saved layouts (the one that's on is ticked), Save and Delete. */
+  async function layoutsMenu() {
+    let list;
+    try { list = (await deckCall('display.profiles')).profiles; } catch (e) { toast(deckErrText(e), true); return; }
+    const b = sec.querySelector('[data-layouts]');
+    if (!b || busy || held) return; // the page or the moment has gone
+    openMenu(b, '', [
+      ...list.map((p) => (p.missing.length ? { label: `${p.name} (${p.missing.join(', ')} not connected)`, disabled: true }
+        : { label: p.name, icon: p.current ? 'check' : '', action: () => switchLayout(p) })),
+      list.length ? '-' : null,
+      { label: 'Save this layout', action: () => (dirty ? toast('Apply or reset your change first.', true) : saveLayoutSheet(list)) },
+      list.length ? { label: 'Delete a layout', sub: () => list.map((p) => ({ label: p.name, icon: 'trash', danger: true, action: () => deleteLayout(p) })) } : null,
+    ]);
+  }
+
+  async function switchLayout(p) {
+    if (p.current) { await load(); return; } // it's on: only drops a change that wasn't applied
+    await tryLayout('display.apply_profile', { name: p.name });
+  }
+
+  function saveLayoutSheet(list) {
+    const s = openSheet(`<h2>Save this layout</h2>
+      <input type="text" maxlength="40" autocomplete="off" aria-label="Name" placeholder="Name" data-name>
+      <div class="row"><button class="btn" type="button" data-save disabled>Save</button><button class="btn ghost" type="button" data-no>Cancel</button></div>`);
+    const input = s.querySelector('[data-name]'), ok = s.querySelector('[data-save]');
+    let sending = false;
+    input.addEventListener('input', () => {
+      const name = input.value.trim().toLowerCase();
+      ok.disabled = !name;
+      ok.textContent = list.some((p) => p.name.toLowerCase() === name) ? 'Replace' : 'Save';
+    });
+    const save = async () => {
+      const name = input.value.trim();
+      if (!name || sending) return;
+      sending = true;
+      try {
+        await deckCall('display.save_profile', { name });
+        if (input.isConnected) closeSheet();
+        toast(`Saved “${name}”`);
+      } catch (e) { toast(deckErrText(e), true); }
+      sending = false;
+    };
+    ok.addEventListener('click', save);
+    s.querySelector('[data-no]').addEventListener('click', closeSheet);
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') save(); });
+    setTimeout(() => input.focus(), 250);
+  }
+
+  async function deleteLayout(p) {
+    if (!(await confirmSheet(`Delete “${p.name}”?`, 'The monitors stay as they are.', 'Delete', true))) return;
+    try { await deckCall('display.delete_profile', { name: p.name }); toast(`Deleted “${p.name}”`); } catch (e) { toast(deckErrText(e), true); }
+  }
+
+  /** Changes the layout for a trial (display.arrange or apply_profile) and sees it through:
       kept, undone or gone back by itself. */
   async function tryLayout(method, params) {
     if (busy) return;
@@ -680,7 +739,10 @@ function deckMonitorsPage(sec) {
       }
       if (lost) { dirty = false; follow = 15; }
     }
-    if (r) await keepSheet(r.revert_after_s || 15, before);
+    if (r) {
+      load(); // the map shows what's on trial
+      await keepSheet(r.revert_after_s || 15, before);
+    }
     busy = false;
     if (r || lost) await load(); else redraw();
   }

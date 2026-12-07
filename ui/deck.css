@@ -198,3 +198,7 @@
 .mon-label { cursor: grab; touch-action: none; }
 .mon-box.drag { opacity: .85; }
 .mon-card-main .mon-apps { padding-top: 0; }
+.mon-bar { display: flex; align-items: flex-start; gap: 8px; }
+.mon-bar .mon-apps { flex: 1; min-width: 0; }
+.mon-layouts { flex: none; display: inline-flex; align-items: center; gap: 8px; padding: 0 16px; background: none; color: inherit; border: 1px solid var(--line); box-shadow: none; }
+.mon-layouts svg { width: 20px; height: 20px; fill: currentColor; opacity: .8; }
