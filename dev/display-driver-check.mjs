@@ -2,6 +2,9 @@
 // the monitor comes and goes, and the real one is left alone.
 //   node dev/display-driver-check.mjs <pin> <server's process id>
 import { spawnSync } from 'node:child_process';
+import { writeFileSync, readFileSync, mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { Tablet, api, ok, sleep } from './display-tablet.mjs';
 
 const [pin, serverPid] = process.argv.slice(2);
@@ -19,6 +22,22 @@ const gone = async (what, real) => {
   console.log(`   gone within ${((Date.now() - t0) / 1000).toFixed(1)} s`);
   await sleep(2500);
   ok(screens().real === real, `${what} removes the monitor, and the real one is as it was`);
+};
+const dir = mkdtempSync(join(tmpdir(), 'gd-'));
+// what the tablet shows now, in grey, 1280x800
+const picture = t => {
+  const f = t.frames(), from = f.findLastIndex(m => m.type === 2);
+  const a = join(dir, 'a.h264'), b = join(dir, 'a.gray');
+  writeFileSync(a, Buffer.concat(f.slice(from).map(m => m.body.subarray(8))));
+  const r = spawnSync('tools\\ffmpeg\\ffmpeg.exe', ['-v', 'error', '-y', '-i', a, '-fps_mode', 'passthrough', '-f', 'rawvideo', '-pix_fmt', 'gray', b], { encoding: 'utf8' });
+  if (r.status) throw new Error(`FAILED: decoding: ${r.stderr}`);
+  return readFileSync(b).subarray(-1280 * 800);
+};
+// how many pixels differ clearly in the 32x32 right and below of x, y (where an arrow is)
+const changed = (p, q, x, y) => {
+  let n = 0;
+  for (let j = y; j < y + 32; j++) for (let i = x; i < x + 32; i++) if (Math.abs(p[j * 1280 + i] - q[j * 1280 + i]) > 40) n++;
+  return n;
 };
 const size = { width: 1280, height: 800, fps: 30 };
 const open = async () => {
@@ -53,6 +72,13 @@ try {
   t.send({ t: 'pointer', x: 0.5, y: 0.5, buttons: 0 }); await sleep(300);
   let c = cursor();
   ok(Math.abs(c[0] - vx - 640) <= 1 && Math.abs(c[1] - vy - 400) <= 1, `the pointer is in its middle (${c})`);
+  await sleep(700);
+  const here = picture(t);
+  t.send({ t: 'pointer', x: 0.25, y: 0.25, buttons: 0 }); await sleep(1000);
+  const away = picture(t);
+  const there = changed(here, away, 640, 400), still = changed(here, away, 900, 600);
+  ok(there > 30 && still === 0, `the pointer is in the picture (${there} pixels change where it was, ${still} elsewhere)`);
+  t.send({ t: 'pointer', x: 0.5, y: 0.5, buttons: 0 }); await sleep(300);
   for (let i = 0; i < 40; i++) { t.send({ t: 'move', dx: -0.02, dy: -0.002, buttons: 0 }); await sleep(10); }
   await sleep(300); c = cursor();
   ok(c[0] < vx, `relative moves cross onto the real monitor (${c})`);
