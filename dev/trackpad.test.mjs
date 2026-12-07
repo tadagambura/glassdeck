@@ -56,6 +56,21 @@ test('tap then hold drags, and lets go when the finger lifts', () => {
   assert.equal(clicks(sent).at(-1), 0);
 });
 
+test('a double tap is exactly two clicks', () => {
+  for (const relative of [false, true]) {
+    const { p, sent } = pad({ relative });
+    p.down(1, 10, 10, 0); p.up(1, 80);
+    p.down(1, 10, 10, 200); p.up(1, 280);
+    assert.deepEqual(sent.map((m) => m.buttons), [1, 0, 1, 0]);
+    // and the next tap is a click of its own, not a drag
+    sent.length = 0;
+    p.down(1, 10, 10, 400);
+    assert.equal(sent.length, 0);
+    p.up(1, 480);
+    assert.deepEqual(sent.map((m) => m.buttons), [1, 0]);
+  }
+});
+
 test('two fingers scroll, and a two-finger tap right-clicks', () => {
   const { p, sent } = pad();
   p.down(1, 100, 300, 0); p.down(2, 200, 300, 5);
