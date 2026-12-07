@@ -76,6 +76,7 @@ To keep the address from changing at all, reserve one for the PC in the router (
 - **Pump:** Quiet 60 %, Standard 80 %, Max 100 %.
 - Stopping GlassDeck hands everything back to the BIOS.
 - **Lighting:** the colour goes to everything OpenRGB finds (fans on the board's ARGB headers, RAM, board, graphics card).
+- **Some lights don't change?** Double-click `pc\lights-report.cmd`. It writes what OpenRGB can see (devices, headers, LED counts, modes) and what stands out to *GlassDeck lights.txt* on the desktop. It only looks: no light or setting changes.
 - To use [FanControl](https://getfancontrol.com) curves instead, give a fan mode in `pc\config.json` → `controls.fanProfiles` an `exe` and `args`.
 
 ### Soundboard
