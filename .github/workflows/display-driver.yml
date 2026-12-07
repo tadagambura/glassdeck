@@ -1,0 +1,58 @@
+# Checks the virtual display driver that Extra Display uses: the download is the
+# file we pinned, and Windows accepts its signature. It never installs it.
+name: Display driver signature
+
+on:
+  push:
+    paths: ['.github/workflows/display-driver.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  signature:
+    name: Signature (no install)
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - name: Download, hash and verify
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          $base = 'https://github.com/VirtualDrivers/Virtual-Display-Driver/releases/download'
+          $files = @(
+            @{ v = '25.7.23'; url = "$base/25.7.23/VirtualDisplayDriver-x86.Driver.Only.zip"; sha = 'e24210692b442b39af763536330ce78b423f19342b7a7792c26de3944e418b3a' }
+            @{ v = '26.12.3'; url = "$base/26.12.3/VirtualDisplayDriver-x64.Driver.Only.zip"; sha = '9238068c6288e05445381e7bfb111d71e1a554d44f5f9293d5156d181c83c066' }
+          )
+          $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName | Select-Object -Last 1 -ExpandProperty FullName
+          if (-not $signtool) { throw 'signtool.exe was not found' }
+          $bad = @()
+          foreach ($f in $files) {
+            Write-Host "=== $($f.v)"
+            $zip = Join-Path $env:RUNNER_TEMP "$($f.v).zip"; $dir = Join-Path $env:RUNNER_TEMP $f.v
+            Invoke-WebRequest $f.url -OutFile $zip -UseBasicParsing
+            $sha = (Get-FileHash $zip -Algorithm SHA256).Hash
+            if ($sha -ne $f.sha) { throw "$($f.v): SHA-256 is $sha" }
+            Expand-Archive $zip $dir -Force
+            $cat = (Get-ChildItem $dir -Recurse -Filter *.cat)[0].FullName
+            foreach ($x in Get-ChildItem $dir -Recurse -Include *.cat, *.dll) {
+              $s = Get-AuthenticodeSignature $x.FullName
+              Write-Host "$($x.Name): $($s.Status) | $($s.SignerCertificate.Subject) | timestamp: $($s.TimeStamperCertificate.Subject)"
+              if ($s.Status -ne 'Valid') { $bad += "$($f.v) $($x.Name): $($s.StatusMessage)" }
+            }
+            $ErrorActionPreference = 'Continue'
+            foreach ($x in Get-ChildItem $dir -Recurse -Include *.inf, *.dll) {
+              # /pa = the policy for PnP driver packages; /c = the file must be in this catalogue
+              & $signtool verify /pa /c $cat $x.FullName 2>&1 | Out-Host
+              if ($LASTEXITCODE) { $bad += "$($f.v) $($x.Name): not valid in its catalogue" }
+            }
+            # For information: /kp is the kernel-mode policy, which a user-mode driver doesn't need
+            & $signtool verify /kp /c $cat (Get-ChildItem $dir -Recurse -Filter *.dll)[0].FullName 2>&1 | Out-Host
+            $ErrorActionPreference = 'Stop'
+          }
+          if ($bad) { throw ($bad -join '; ') }
+          $global:LASTEXITCODE = 0
+          exit 0
