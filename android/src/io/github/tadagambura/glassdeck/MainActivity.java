@@ -233,6 +233,18 @@ public class MainActivity extends Activity {
             runOnUiThread(() -> startActivity(i));
         }
 
+        /** Extra Display: this tablet as another monitor of the PC. scale: the part of the tablet's own resolution to use. */
+        @JavascriptInterface
+        public void extraDisplay(String pcBase, String pin, String pcName, double scale) {
+            if (pcBase == null || !pcBase.startsWith("http://")) return;
+            Intent i = new Intent(MainActivity.this, DisplayActivity.class);
+            i.putExtra(DisplayActivity.EXTRA_PC, pcBase);
+            i.putExtra(DisplayActivity.EXTRA_PIN, pin);
+            i.putExtra(DisplayActivity.EXTRA_NAME, pcName);
+            i.putExtra(DisplayActivity.EXTRA_SCALE, (float) scale);
+            runOnUiThread(() -> startActivity(i));
+        }
+
         @JavascriptInterface
         public void setDim(final boolean dim) {
             runOnUiThread(() -> {
