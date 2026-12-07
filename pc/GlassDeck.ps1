@@ -22,6 +22,7 @@ $Version = '0.2.0'
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
 Add-Type -Path (Join-Path $PSScriptRoot 'GlassDeck.Native.cs') -ReferencedAssemblies System.Drawing -IgnoreWarnings
 Add-Type -Path (Join-Path $PSScriptRoot 'GlassDeck.Audio.cs') -IgnoreWarnings
+Add-Type -Path (Join-Path $PSScriptRoot 'GlassDeck.Display.cs') -ReferencedAssemblies System.Runtime.Serialization, System.Xml -IgnoreWarnings
 Add-Type -AssemblyName Microsoft.VisualBasic
 [GlassDeckNative]::MakeDpiAware()
 
@@ -1345,6 +1346,8 @@ function Get-State {
     }
 }
 
+. (Join-Path $PSScriptRoot 'GlassDeck.Display.ps1')
+
 function Invoke-Request($ctx) {
     $req = $ctx.Request
     $path = $req.Url.AbsolutePath.TrimEnd('/')
@@ -1449,6 +1452,8 @@ function Invoke-Request($ctx) {
             $msg = Invoke-Mixer $b
             Send-Json $ctx 200 @{ ok = $true; message = $msg; mixer = (Get-Mixer) }; return
         }
+        '^GET /display$'  { Send-Json $ctx 200 (Get-Display); return }
+        '^POST /display$' { Send-Json $ctx 200 (Invoke-Display (Read-Body $ctx)); return }
         '^PUT /tile$' {
             $b = Read-Body $ctx
             Set-Tile ([string]$b.page) ([int]$b.index) $b.tile
@@ -1509,4 +1514,5 @@ try {
     # hand every header back to the BIOS when GlassDeck stops
     Reset-Cooling
     Stop-AllSounds
+    Stop-Display
 }
