@@ -239,6 +239,7 @@ public static class GlassDeckMixTests
             bool low = false;
             while ((n = s.Read(y, 1000)) > 0)
             {
+                int from = total;
                 total += n;
                 for (int i = 0; i < n; i++)
                 {
@@ -247,7 +248,8 @@ public static class GlassDeckMixTests
                     // loud swings only: encoders pad with noise that crosses zero too
                     if (v < -0.1f) low = true;
                     else if (v > 0.1f && low) { crossings++; low = false; }
-                    peak = Math.Max(peak, Math.Abs(v));
+                    // the middle: encoders overshoot where a tone starts and stops
+                    if (from + i > 8000 && from + i < 16000) peak = Math.Max(peak, Math.Abs(v));
                 }
             }
             string what = Path.GetFileName(path) + ": " + total + " frames, length " + s.LengthMs + " ms, " + crossings + " cycles, peak " + peak.ToString("0.00");
@@ -255,7 +257,7 @@ public static class GlassDeckMixTests
             That(total > 22500 && total < 29000, what);             // half a second at 48 kHz, plus encoder padding
             That(crossings > 215 && crossings < 223, what);         // 440 Hz stays 440 Hz after 44.1 -> 48 kHz
             That(s.LengthMs > 450 && s.LengthMs < 620, what);
-            That(peak > 0.3 && peak < 0.75, what);
+            That(peak > 0.45 && peak < 0.55, what);
         }
         File.Open(path, FileMode.Open, FileAccess.Read, FileShare.None).Dispose();  // really closed
     }
