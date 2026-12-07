@@ -1,51 +1,14 @@
 // Checks the PC side of Extra Display against a running pc/GlassDeck.ps1
 // (GLASSDECK_DISPLAY_TEST=1). Acts as the tablet: real HTTP, real TCP.
-//   node dev/display-pc-check.mjs <pin> <ffmpeg.exe> [host]
-import net from 'node:net';
+//   node dev/display-pc-check.mjs <pin> <ffmpeg.exe>
 import { writeFileSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { Tablet, api, ok, sleep } from './display-tablet.mjs';
 
-const [pin, ffmpeg, host = '127.0.0.1'] = process.argv.slice(2);
-const sleep = ms => new Promise(r => setTimeout(r, ms));
-const ok = (cond, what) => { if (!cond) throw new Error(`FAILED: ${what}`); console.log(`ok: ${what}`); };
-
-async function http(method, body) {
-  const r = await fetch(`http://${host}:8787/display`, {
-    method, headers: { 'X-Deck-Pin': pin, 'Content-Type': 'application/json' }, body: body && JSON.stringify(body),
-  });
-  return { status: r.status, ...(await r.json()) };
-}
-const start = (o = {}) => http('POST', { op: 'start', width: 1024, height: 640, fps: 30, ...o });
-
-class Tablet {
-  constructor(port, token) {
-    this.messages = []; this.closed = false; this.raw = 0;
-    let buf = Buffer.alloc(0);
-    this.s = net.connect(port, host, () => this.s.write(JSON.stringify({ token }) + '\n'));
-    this.s.on('data', d => {
-      this.raw += d.length;
-      buf = Buffer.concat([buf, d]);
-      while (buf.length >= 4 && buf.length >= 4 + buf.readUInt32BE(0)) {
-        const n = buf.readUInt32BE(0);
-        this.messages.push({ type: buf[4], body: Buffer.from(buf.subarray(5, 4 + n)), at: Date.now() });
-        buf = buf.subarray(4 + n);
-      }
-    });
-    this.s.on('error', () => {});
-    this.s.on('close', () => { this.closed = true; });
-  }
-  send(o) { const j = Buffer.from(JSON.stringify(o)); const h = Buffer.alloc(4); h.writeUInt32BE(j.length); this.s.write(Buffer.concat([h, j])); }
-  beat() { this.timer = setInterval(() => this.send({ t: 'stats', decoded: 1, dropped: 0 }), 2000); }
-  quiet() { clearInterval(this.timer); }
-  frames() { return this.messages.filter(m => m.type === 2 || m.type === 3); }
-  bye() { const m = this.messages.find(x => x.type === 5); return m && JSON.parse(m.body).reason; }
-  async until(f, ms, what) {
-    const end = Date.now() + ms;
-    while (!f()) { if (Date.now() > end) throw new Error(`FAILED: timed out on ${what}`); await sleep(50); }
-  }
-}
+const [pin, ffmpeg] = process.argv.slice(2);
+const { http, start } = api(pin);
 
 const nalTypes = b => {
   const t = [];

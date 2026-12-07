@@ -22,7 +22,7 @@ $Version = '0.2.0'
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
 Add-Type -Path (Join-Path $PSScriptRoot 'GlassDeck.Native.cs') -ReferencedAssemblies System.Drawing -IgnoreWarnings
 Add-Type -Path (Join-Path $PSScriptRoot 'GlassDeck.Audio.cs') -IgnoreWarnings
-Add-Type -Path (Join-Path $PSScriptRoot 'GlassDeck.Display.cs') -ReferencedAssemblies System.Runtime.Serialization, System.Xml -IgnoreWarnings
+Add-Type -Path (Join-Path $PSScriptRoot 'GlassDeck.Display.cs'), (Join-Path $PSScriptRoot 'GlassDeck.DisplayInput.cs') -ReferencedAssemblies System.Runtime.Serialization, System.Xml -IgnoreWarnings
 Add-Type -AssemblyName Microsoft.VisualBasic
 [GlassDeckNative]::MakeDpiAware()
 

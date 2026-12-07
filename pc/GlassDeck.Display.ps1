@@ -61,11 +61,11 @@ function Invoke-Display($b) {
                 $m.X = $screen.Bounds.X; $m.Y = $screen.Bounds.Y
                 $m.Width = $screen.Bounds.Width; $m.Height = $screen.Bounds.Height
                 $m.FindOutput()
-                $script:DisplayStream = New-Object GlassDeckStream((Get-DisplayFfmpeg), $m.Pipelines($fps), $m.Width, $m.Height, $DisplayPort)
+                $script:DisplayStream = New-Object GlassDeckStream((Get-DisplayFfmpeg), $m, $fps, $DisplayPort)
                 $script:DisplayAsked = $asked
             }
             $s = $script:DisplayStream
-            return [ordered]@{ port = $s.Port; token = $s.NewToken(); width = $s.Width; height = $s.Height }
+            return [ordered]@{ port = $s.Port; token = $s.NewToken(); width = $s.Width; height = $s.Height; relative_pointer = $true }
         }
         default { throw 'Unknown display request.' }
     }

@@ -147,9 +147,20 @@ public sealed class GlassDeckDisplayMessage
 {
     [DataMember(Name = "t")] public string T;
     [DataMember(Name = "token")] public string Token;
+    [DataMember(Name = "x")] public double X;
+    [DataMember(Name = "y")] public double Y;
+    [DataMember(Name = "dx")] public double DX;
+    [DataMember(Name = "dy")] public double DY;
+    [DataMember(Name = "buttons")] public double Buttons;
+    [DataMember(Name = "id")] public double Id;
+    [DataMember(Name = "phase")] public string Phase;
+    [DataMember(Name = "code")] public double Code;
+    [DataMember(Name = "down")] public bool Down;
     [DataMember(Name = "dropped")] public double Dropped;
     [DataMember(Name = "backlog")] public double Backlog;
     [DataMember(Name = "jitter_ms")] public double? Jitter;
+
+    static readonly DataContractJsonSerializer Reader = new DataContractJsonSerializer(typeof(GlassDeckDisplayMessage));
 
     /// null for anything that isn't a JSON object of the right shape.
     public static GlassDeckDisplayMessage Parse(byte[] b, int n)
@@ -157,7 +168,7 @@ public sealed class GlassDeckDisplayMessage
         try
         {
             using (var ms = new MemoryStream(b, 0, n))
-                return (GlassDeckDisplayMessage)new DataContractJsonSerializer(typeof(GlassDeckDisplayMessage)).ReadObject(ms);
+                return (GlassDeckDisplayMessage)Reader.ReadObject(ms);
         }
         catch (Exception) { return null; }
     }
@@ -263,7 +274,7 @@ public sealed class GlassDeckMonitor
 /// watching. Ends by itself when the tablet has been gone for 10 seconds.
 public sealed class GlassDeckStream
 {
-    internal const int TokenSeconds = 30, SilentSeconds = 10;
+    internal const int TokenSeconds = 30, SilentSeconds = 10, ReleaseSeconds = 5;
     const int MaxHandshakes = 4;
 
     readonly object gate = new object();
@@ -278,6 +289,7 @@ public sealed class GlassDeckStream
     internal readonly string Ffmpeg;
     internal readonly string[] Pipelines;
     internal volatile int Pipeline;       // the one that worked last
+    internal readonly GlassDeckInput Input;
 
     public int Width { get; private set; }
     public int Height { get; private set; }
@@ -285,9 +297,10 @@ public sealed class GlassDeckStream
     /// Why it ended, or what the encoder said last. For the server's own log.
     public string LastError { get; internal set; }
 
-    public GlassDeckStream(string ffmpeg, string[] pipelines, int width, int height, int port)
+    public GlassDeckStream(string ffmpeg, GlassDeckMonitor m, int fps, int port)
     {
-        Ffmpeg = ffmpeg; Pipelines = pipelines; Width = width; Height = height;
+        Ffmpeg = ffmpeg; Pipelines = m.Pipelines(fps); Width = m.Width; Height = m.Height;
+        Input = new GlassDeckInput(m.X, m.Y, m.Width, m.Height);
         listener = new TcpListener(IPAddress.Any, port);
         listener.ExclusiveAddressUse = true;
         listener.Start(4);
@@ -419,7 +432,7 @@ public sealed class GlassDeckStream
     {
         while (Running)
         {
-            Thread.Sleep(250);
+            Thread.Sleep(100);
             GlassDeckViewer v;
             bool gone;
             lock (gate) { v = viewer; gone = v == null && Now >= goneAt; }
@@ -427,7 +440,12 @@ public sealed class GlassDeckStream
             else if (v != null)
             {
                 if (Now - v.Heard >= SilentSeconds * 1000) Stop("The tablet stopped answering.");
-                else v.Tick();
+                else
+                {
+                    // gone quiet in the middle of a drag: let go before giving up
+                    if (Now - v.Heard >= ReleaseSeconds * 1000) Input.ReleaseAll(); else Input.KeepTouches();
+                    v.Tick();
+                }
             }
         }
     }
@@ -525,6 +543,11 @@ sealed class GlassDeckViewer
             lock (gate) if (live && owner.Now - encoderAt > 2000) Restart();
         }
         else if (m.T == "stats") Adapt(m);
+        else
+        {
+            // not from a connection that was just replaced: its releases are done
+            lock (gate) if (!closed) owner.Input.Handle(m);
+        }
     }
 
     // Same rules as agent/crates/gd-mod-display/src/abr.rs: down after two bad
@@ -563,7 +586,7 @@ sealed class GlassDeckViewer
         if (p != null) try { p.Kill(); } catch (Exception) { }
     }
 
-    /// Four times a second, from the stream's watch thread.
+    /// Ten times a second, from the stream's watch thread.
     internal void Tick()
     {
         lock (gate)
@@ -677,6 +700,7 @@ sealed class GlassDeckViewer
             control.Clear();
             if (reason != null) control.Enqueue(Json(5, "{\"reason\":\"" + reason.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"}"));
             Kill(encoder);
+            owner.Input.ReleaseAll();
             Monitor.PulseAll(gate);
         }
         // a tablet that doesn't read can't hold the connection open
