@@ -118,6 +118,11 @@ pub fn current_layout(state: &State) -> Vec<ApplyLogical> {
         .collect()
 }
 
+/// Whether a virtual monitor (Extra Display, remote desktop) is in use.
+pub fn has_virtual(st: &State) -> bool {
+    st.2.iter().any(|l| l.5.iter().any(|m| is_virtual(&m.0)))
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ReqMonitor {
