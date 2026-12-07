@@ -505,6 +505,7 @@ function Set-LhmControl([string]$id, $value) {
 }
 
 function Update-Cooling([switch]$Force) {
+    Receive-HeatGuard
     if (-not $Force -and ((Get-Date) - $script:CoolAt).TotalSeconds -lt 2) { return }
     $script:CoolAt = Get-Date
     $cool = Get-CoolingConfig
@@ -581,12 +582,17 @@ function Update-Cooling([switch]$Force) {
             } catch { $script:CoolError = $_.Exception.Message }
         }
     }
+    Send-HeatGuard $pumps $src
 }
 
 function Reset-Cooling {
+    $script:Guard.fans = @()
+    Receive-HeatGuard
     foreach ($id in @($script:CoolLast.Keys)) { try { Set-LhmControl $id $null } catch { } }
     $script:CoolLast.Clear()
 }
+
+. (Join-Path $PSScriptRoot 'GlassDeck.HeatGuard.ps1')
 
 function Get-CoolingState {
     $cool = Get-CoolingConfig
@@ -1495,6 +1501,7 @@ Write-Host "  Address: $($ips -join ', ')  port $port"
 Write-Host "  PIN:     $($script:Config.pin)" -ForegroundColor Yellow
 Write-Host ''
 
+try { Start-HeatGuard } catch { Write-Warning "The heat guard didn't start: $($_.Exception.Message)" }
 try {
     while ($listener.IsListening) {
         $task = $listener.GetContextAsync()
@@ -1510,6 +1517,7 @@ try {
     }
 } finally {
     # hand every header back to the BIOS when GlassDeck stops
+    Stop-HeatGuard
     Reset-Cooling
     Stop-AllSounds
 }
