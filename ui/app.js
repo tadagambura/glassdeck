@@ -1227,6 +1227,7 @@ function buildDisplays(sec) {
     <div class="dhint">Drag a window · top = full screen · sides = half · corners = quarter · hold for more</div></div>`;
   const btn = sec.querySelector('[data-closeall]');
   attachPress(btn, { scale: false, tap: () => closeAllTap(btn) });
+  extraButton(sec); // ui/extra.js
   if (winData) requestAnimationFrame(drawDisplays);
 }
 
@@ -1271,6 +1272,7 @@ function onDisplaysPage() {
 let winBusy = false;
 async function refreshWindows() {
   if (!S.online || drag || winBusy || !onDisplaysPage()) return;
+  extraCheck(); // ui/extra.js
   winBusy = true;
   try { winData = await api('/windows', { timeout: 6000 }); if (!drag) drawDisplays(); } catch (e) { /* shown by the status pill */ } finally { winBusy = false; }
 }

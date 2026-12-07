@@ -5,6 +5,8 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- Extra Display: keeps the Wi-Fi from dozing between frames -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- to see which apps (Spotify, Netflix…) are also on the tablet -->
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
 
@@ -37,5 +39,13 @@
             android:screenOrientation="fullUser"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode"
             android:windowSoftInputMode="adjustResize" />
+
+        <!-- Extra Display: the tablet as another monitor of the PC -->
+        <activity
+            android:name=".DisplayActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:screenOrientation="userLandscape"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|keyboard|keyboardHidden|navigation|uiMode" />
     </application>
 </manifest>
