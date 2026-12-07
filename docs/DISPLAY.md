@@ -188,3 +188,21 @@ Tao's PC runs the PowerShell server, not the agent, so the same idea has its own
 - Like the rest of this server, the stream isn't encrypted: it's for the home network, and the installer's firewall rule has to keep it there.
 
 **Tested in CI only**, with GDI capture and x264 on a normal monitor (`dev/display-pc-check.mjs`, `dev/display-input-check.mjs`). Desktop Duplication, NVENC and the virtual monitor haven't run on real hardware yet.
+
+## 12. Extra Display on Tao's tablet (the Android app)
+
+The tablet's side of the Windows PC server's Extra Display: `GET` and `POST /display`, then the stream on port 8789. After a
+drop, or 10 s without a frame, it sends `start` again with the same size, so windows stay where they were.
+
+| File | |
+|---|---|
+| `ui/extra.js` | "Use tablet as a screen" on the Displays page. Hidden if the PC has no `GET /display` |
+| `DisplayActivity.java` | Full screen: picture, touch, the bar with Trackpad, Keyboard and Stop. Leaving the app ends the display |
+| `DisplayDecoder.java` | MediaCodec straight onto a SurfaceView, always the newest frame |
+| `DisplayLink.java`, `Trackpad.java`, `DisplayKeys.java`, `Wire.java` | Connection, gestures, keys and bytes. No Android in them; `android/test.sh` tests them |
+
+To try it without Windows, run `node dev/mock-server.mjs`: `dev/fake-display.mjs` then plays the PC, and can drop out or refuse.
+`adb logcat -s GlassDeckDisplay` shows the decoder's name, frame rate and delay every 10 s.
+
+**Tested** on an Android 10 emulator at 2560×1600 against the pretend PC. **Not tested yet:** the MatePad's own decoder
+and its delay, real Wi-Fi, two-finger gestures on a real touchscreen, and the real Windows side.
