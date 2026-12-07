@@ -21,7 +21,11 @@ permissions:
 jobs:
   driver:
     name: Install, use and remove the virtual monitor
-    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, windows-2022]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     defaults:
       run:

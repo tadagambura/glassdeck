@@ -34,3 +34,27 @@ $root = 'HTREE\ROOT\0'
 "id and names of the MS sample: " + [SW]::Try($false, 'MttVDD', $root, 'MttVDD', 'MttVDD', $true, 11, 0)
 Get-PnpDevice | Where-Object { $_.InstanceId -match 'GLASSDECK|MTTVDD' } | Format-Table Status, Problem, Class, InstanceId | Out-String
 Get-Content C:\Windows\INF\setupapi.dev.log | Select-String '^>>>|^<<<|^!' | Select-Object -Last 20
+'--- Microsoft devgen'
+$kits = "${env:ProgramFiles(x86)}\Windows Kits\10"
+$devgen = Get-ChildItem $kits -Recurse -Filter devgen.exe -ErrorAction SilentlyContinue | Where-Object FullName -match 'x64' | Select-Object -Last 1
+if ($devgen) {
+    & $devgen.FullName /? 2>&1 | Select-Object -First 30 | Out-String
+    & $devgen.FullName /add /bus SWD /instanceid gdprobe /hardwareid GdProbe 2>&1 | Out-String
+    & $devgen.FullName /add /instanceid gdprobe2 /hardwareid GdProbe 2>&1 | Out-String
+} else { 'no devgen on this image' }
+'--- loader trace'
+$cdb = Get-ChildItem "$kits\Debuggers\x64\cdb.exe" -ErrorAction SilentlyContinue
+$exe = "$env:RUNNER_TEMP\swprobe.exe"
+Add-Type -TypeDefinition ($src + "`npublic static class P { public static void Main() { System.Console.WriteLine(SW.Try(false, `"GlassDeck`", `"HTREE\\ROOT\\0`", `"Trace`", null, false, 0, 0)); } }") -OutputAssembly $exe -OutputType ConsoleApplication
+& $exe
+if ($cdb) {
+    $gflags = "$kits\Debuggers\x64\gflags.exe"
+    & $gflags /i swprobe.exe +sls | Out-Null
+    $t = & $cdb.FullName -g -G $exe 2>&1
+    "trace lines: $(@($t).Count)"
+    $t | Select-String -Pattern 'ERROR|not found|c0000135|LdrLoadDll - ENTER' | Select-Object -Last 45 | ForEach-Object { $_.Line.Substring(0, [math]::Min(200, $_.Line.Length)) }
+} else { 'no cdb on this image' }
+'--- the software device enumerator'
+Get-PnpDevice | Where-Object InstanceId -like 'SWD\*' | Select-Object -First 8 | Format-Table Status, Class, InstanceId | Out-String
+Get-ChildItem HKLM:\SYSTEM\CurrentControlSet\Enum\SWD -ErrorAction SilentlyContinue | ForEach-Object Name
+exit 0
