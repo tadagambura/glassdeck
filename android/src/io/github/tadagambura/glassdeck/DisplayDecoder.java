@@ -29,7 +29,7 @@ final class DisplayDecoder {
 
     private static final String TAG = "GlassDeckDisplay";
     private static final String AVC = MediaFormat.MIMETYPE_VIDEO_AVC;
-    private static final int WAIT_US = 50000;
+    private static final int WAIT_US = 50000, FIRST_WAIT_US = 1000000; // a decoder that just started isn't behind
 
     private final Listener on;
     private final Object lock = new Object();
@@ -80,8 +80,9 @@ final class DisplayDecoder {
             }
             if (failed == null && (!wantKey || key)) {
                 try {
-                    if (codec == null) start(buf, off, end);
-                    int i = codec.dequeueInputBuffer(WAIT_US);
+                    boolean fresh = codec == null;
+                    if (fresh) start(buf, off, end);
+                    int i = codec.dequeueInputBuffer(fresh ? FIRST_WAIT_US : WAIT_US);
                     if (i < 0) { // falling behind: skip to a fresh key frame
                         dropped.incrementAndGet();
                         ask = !wantKey;
