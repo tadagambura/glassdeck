@@ -29,12 +29,18 @@ static class GlassDeckDisplayHelper
         public IntPtr Description, Location, Security;
     }
 
-    delegate void Created(IntPtr device, int result, IntPtr context, IntPtr instanceId);
-
     [DllImport("cfgmgr32.dll", CharSet = CharSet.Unicode)]
-    static extern int SwDeviceCreate(string enumerator, string parent, ref CreateInfo info, uint properties, IntPtr list, Created done, IntPtr context, out IntPtr device);
+    static extern int SwDeviceCreate(string enumerator, string parent, ref CreateInfo info, uint properties, IntPtr list, IntPtr done, IntPtr context, out IntPtr device);
     [DllImport("cfgmgr32.dll")]
     static extern void SwDeviceClose(IntPtr device);
+    [DllImport("cfgmgr32.dll", CharSet = CharSet.Unicode)]
+    static extern int CM_Locate_DevNodeW(out uint node, string id, uint flags);
+    [DllImport("cfgmgr32.dll")]
+    static extern int CM_Get_DevNode_Status(out uint status, out uint problem, uint node, uint flags);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+    static extern IntPtr GetModuleHandleW(string name);
+    [DllImport("kernel32.dll", CharSet = CharSet.Ansi)]
+    static extern IntPtr GetProcAddress(IntPtr module, string name);
 
     static int Main()
     {
@@ -104,24 +110,39 @@ static class GlassDeckDisplayHelper
         var info = new CreateInfo { InstanceId = id, HardwareIds = ids, CompatibleIds = ids, Description = name };
         info.Size = Marshal.SizeOf(typeof(CreateInfo));
         info.Capabilities = 1 | 2 | 8;                            // removable, silent install, needs a driver
-        int result = 0;
-        var ready = new ManualResetEvent(false);
-        Created done = delegate (IntPtr d, int r, IntPtr c, IntPtr i) { result = r; ready.Set(); };
+        // Windows insists on a callback inside a loaded DLL ("module not found"
+        // otherwise), and C# code isn't in one. So it gets a function that does
+        // nothing with its arguments (fine on x64, the only kind we install on),
+        // and WaitStarted looks at the device itself.
+        IntPtr nothing = GetProcAddress(GetModuleHandleW("kernel32.dll"), "GetCurrentProcessId");
         IntPtr device;
-        int hr = SwDeviceCreate("GlassDeck", "HTREE\\ROOT\\0", ref info, 0, IntPtr.Zero, done, IntPtr.Zero, out device);
+        int hr = SwDeviceCreate("GlassDeck", "HTREE\\ROOT\\0", ref info, 0, IntPtr.Zero, nothing, IntPtr.Zero, out device);
         if (hr < 0) { Say(pipe, string.Format("Windows didn't add the display (0x{0:X8}).", hr)); return 1; }
         try
         {
-            if (!ready.WaitOne(20000)) { Say(pipe, "Windows took too long to add the display."); return 1; }
-            if (result < 0) { Say(pipe, string.Format("Windows didn't add the display (0x{0:X8}).", result)); return 1; }
-            Say(pipe, "ok");
+            string error = WaitStarted();
+            Say(pipe, error ?? "ok");
+            if (error != null) return 1;
             while (pipe.ReadByte() >= 0) { }                      // until the server lets go
             return 0;
         }
-        finally
+        finally { SwDeviceClose(device); }
+    }
+
+    // null once the driver runs; the first time, Windows installs it for the device
+    static string WaitStarted()
+    {
+        uint node, status, problem = 0;
+        bool seen = false;
+        for (int i = 0; i < 100; i++)
         {
-            SwDeviceClose(device);
-            GC.KeepAlive(done);
+            if (CM_Locate_DevNodeW(out node, "SWD\\GlassDeck\\ExtraDisplay", 0) == 0 && CM_Get_DevNode_Status(out status, out problem, node, 0) == 0)
+            {
+                seen = true;
+                if ((status & 0x8) != 0 && (status & 0x400) == 0) return null;   // started, no problem
+            }
+            Thread.Sleep(250);
         }
+        return seen ? string.Format("The display driver didn't start (code {0}).", problem) : "Windows took too long to add the display.";
     }
 }
