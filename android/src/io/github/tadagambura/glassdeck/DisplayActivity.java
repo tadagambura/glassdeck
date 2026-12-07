@@ -53,7 +53,7 @@ public class DisplayActivity extends Activity implements SurfaceHolder.Callback,
     private String pc, pin, pcName;
     private float density, scale;
     private int picW, picH;
-    private boolean live, padOn, armed;
+    private boolean begun, live, padOn, armed;
 
     private FrameLayout root;
     private SurfaceView video;
@@ -95,7 +95,7 @@ public class DisplayActivity extends Activity implements SurfaceHolder.Callback,
             wifi = wm.createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "GlassDeck:display");
             wifi.setReferenceCounted(false);
         }
-        connect();
+        status("Starting the display on " + pcName + "…", true); // connects in surfaceCreated
     }
 
     // ---------------------------------------------------------- lifecycle
@@ -220,7 +220,11 @@ public class DisplayActivity extends Activity implements SurfaceHolder.Callback,
 
     // ------------------------------------------------------------- surface
     @Override
-    public void surfaceCreated(SurfaceHolder h) { decoder.setSurface(h.getSurface()); }
+    public void surfaceCreated(SurfaceHolder h) {
+        decoder.setSurface(h.getSurface());
+        // only now: a first key frame with nowhere to go would cost the PC an encoder restart
+        if (!begun) { begun = true; connect(); }
+    }
 
     @Override
     public void surfaceChanged(SurfaceHolder h, int format, int width, int height) { }

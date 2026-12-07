@@ -172,19 +172,10 @@ for the PC. Remote Desktop is for reaching a PC at home from anywhere:
   for Desktop Sharing. The deck asks for each name once per PC and fills it in through mstsc's
   `UsernameHint` registry value for that address. It never handles the password.
 
-## 11. Extra Display on Tao's tablet (2026-12-07)
+## 12. Extra Display on Tao's tablet (the Android app)
 
-The same idea for the Windows PC (`pc/`) and the Android app: the tablet is one more Windows monitor. It uses the message
-formats of section 2, but plain HTTP and TCP instead of protocol v1:
-
-- `GET /display` → `{supported, reason, driver, running, width, height}`. `POST /display {op: "start", width, height, fps}` →
-  `{port, token, width, height, relative_pointer?}`; `{op: "stop"}`. With the PIN, as every request. The token works once, for 30 s.
-- TCP port 8789. The tablet sends `{"token": "…"}\n`. After that, both ways: a u32 big-endian length, then the message.
-  The PC sends types 1, 2, 3 and 5; the pointer is in the picture, so there is no type 4.
-- The tablet sends `stats` every 2 s and the PC a frame at least every 2 s. After 10 s of silence each side treats the other as gone.
-- After a drop the tablet sends `start` again. With the same size the PC keeps the monitor, so windows stay where they were.
-
-On the tablet:
+The tablet's side of the Windows PC server's Extra Display: `GET` and `POST /display`, then the stream on port 8789. After a
+drop, or 10 s without a frame, it sends `start` again with the same size, so windows stay where they were.
 
 | File | |
 |---|---|
