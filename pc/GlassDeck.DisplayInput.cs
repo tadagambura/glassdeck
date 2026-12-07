@@ -24,7 +24,7 @@ public sealed class GlassDeckInput
     [StructLayout(LayoutKind.Sequential)]
     struct RECT { public int Left, Top, Right, Bottom; }
     [StructLayout(LayoutKind.Sequential)]
-    struct TOUCH   // POINTER_TOUCH_INFO
+    struct POINTER_INFO
     {
         public uint PointerType, PointerId, FrameId, PointerFlags;
         public IntPtr Device, Target;
@@ -34,6 +34,11 @@ public sealed class GlassDeckInput
         public uint KeyStates;
         public ulong PerformanceCount;
         public int ButtonChange;
+    }
+    [StructLayout(LayoutKind.Sequential)]
+    struct TOUCH   // POINTER_TOUCH_INFO. Info stays its own struct: Windows pads it to 96 bytes
+    {
+        public POINTER_INFO Info;
         public uint TouchFlags, TouchMask;
         public RECT Contact, ContactRaw;
         public uint Orientation, Pressure;
@@ -131,10 +136,10 @@ public sealed class GlassDeckInput
         int n = 0;
         foreach (var f in fingers.Values)
         {
-            t[n].PointerType = 2;
-            t[n].PointerId = f.Slot;
-            t[n].PointerFlags = f == one ? flags : Update | InRange | InContact;
-            t[n].Pixel.X = f.X; t[n].Pixel.Y = f.Y;
+            t[n].Info.PointerType = 2;
+            t[n].Info.PointerId = f.Slot;
+            t[n].Info.PointerFlags = f == one ? flags : Update | InRange | InContact;
+            t[n].Info.Pixel.X = f.X; t[n].Info.Pixel.Y = f.Y;
             t[n].TouchMask = 7;
             t[n].Contact.Left = f.X - 2; t[n].Contact.Right = f.X + 2;
             t[n].Contact.Top = f.Y - 2; t[n].Contact.Bottom = f.Y + 2;
