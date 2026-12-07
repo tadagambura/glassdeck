@@ -235,7 +235,8 @@ public static class GlassDeckMixTests
         {
             float[] y = new float[2000];
             int total = 0, n, crossings = 0;
-            float peak = 0, last = 0;
+            float peak = 0;
+            bool low = false;
             while ((n = s.Read(y, 1000)) > 0)
             {
                 total += n;
@@ -243,15 +244,16 @@ public static class GlassDeckMixTests
                 {
                     float v = y[i * 2];
                     That(Math.Abs(v - y[i * 2 + 1]) < 0.001, "mono plays on both sides");
-                    if (last < 0 && v >= 0) crossings++;
-                    last = v;
+                    // loud swings only: encoders pad with noise that crosses zero too
+                    if (v < -0.1f) low = true;
+                    else if (v > 0.1f && low) { crossings++; low = false; }
                     peak = Math.Max(peak, Math.Abs(v));
                 }
             }
             string what = Path.GetFileName(path) + ": " + total + " frames, length " + s.LengthMs + " ms, " + crossings + " cycles, peak " + peak.ToString("0.00");
             Say(what);
             That(total > 22500 && total < 29000, what);             // half a second at 48 kHz, plus encoder padding
-            That(crossings > 205 && crossings < 235, what);         // 440 Hz stays 440 Hz after 44.1 -> 48 kHz
+            That(crossings > 215 && crossings < 223, what);         // 440 Hz stays 440 Hz after 44.1 -> 48 kHz
             That(s.LengthMs > 450 && s.LengthMs < 620, what);
             That(peak > 0.3 && peak < 0.75, what);
         }
