@@ -42,6 +42,11 @@ jobs:
       - name: Self-test (compiles native helpers, reads layout and state)
         run: powershell -NoProfile -ExecutionPolicy Bypass -File pc/GlassDeck.ps1 -SelfTest
 
+      - name: Voice chat mixer (no sound hardware needed)
+        run: |
+          Add-Type -Path pc\GlassDeck.Audio.cs, pc\GlassDeck.Mix.cs, dev\mix-tests.cs -IgnoreWarnings
+          [GlassDeckMixTests]::Run("$PWD\dev\sounds")
+
       - name: Serve and answer the tablet's requests
         run: |
           $job = Start-Job { powershell -NoProfile -ExecutionPolicy Bypass -File "$using:PWD\pc\GlassDeck.ps1" }
@@ -172,6 +177,23 @@ jobs:
           $body = @{ op = 'appvolume'; key = 'no-such-app'; value = 50 } | ConvertTo-Json
           try { Invoke-RestMethod http://localhost:8787/mixer -Method Post -Headers $h -Body $body -ContentType 'application/json'; throw 'Missing app accepted' }
           catch { if ($_.Exception.Response.StatusCode.value__ -ne 400) { throw } }
+
+          # voice chat: no cable on this machine, so it can't be turned on, and says why
+          $raw = (Invoke-WebRequest http://localhost:8787/mix -Headers $h -UseBasicParsing).Content
+          Write-Host "mix: $raw"
+          $mix = $raw | ConvertFrom-Json
+          if ($mix.installed -or $mix.on -or $mix.ready -or $raw -notmatch '"devices":\[') { throw 'Wrong /mix' }
+          function Send-Mix($b) { Invoke-RestMethod http://localhost:8787/mix -Method Post -Headers $h -Body ($b | ConvertTo-Json) -ContentType 'application/json' }
+          $r = Send-Mix @{ op = 'level'; key = 'friends'; value = 35 }
+          if ($r.mix.levels.friends -ne 35 -or $r.mix.levels.mic -ne 100) { throw 'Level did not stick' }
+          $r = Send-Mix @{ op = 'level'; key = 'headset'; value = 55 }
+          if ((Invoke-RestMethod http://localhost:8787/sounds -Headers $h).volume -ne 55) { throw 'The headset level is not the soundboard volume' }
+          if ((Get-Content pc\config.json -Raw | ConvertFrom-Json).mix.friends -ne 35) { throw 'Level not saved' }
+          foreach ($bad in @{ op = 'on'; value = $true }, @{ op = 'level'; key = 'nope'; value = 1 }, @{ op = 'device'; key = 'mic'; id = 'nope' }, @{ op = 'nope' }) {
+            $refused = $false
+            try { $null = Send-Mix $bad } catch { $refused = $_.Exception.Response.StatusCode.value__ -eq 400; Write-Host "refused: $($_.ErrorDetails.Message)" }
+            if (-not $refused) { throw "Accepted $($bad | ConvertTo-Json -Compress)" }
+          }
 
           Stop-Job $job
           Write-Host 'All server checks passed'
