@@ -22,8 +22,10 @@ $Version = '0.2.0'
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
 Add-Type -Path (Join-Path $PSScriptRoot 'GlassDeck.Native.cs') -ReferencedAssemblies System.Drawing -IgnoreWarnings
 Add-Type -Path (Join-Path $PSScriptRoot 'GlassDeck.Audio.cs'), (Join-Path $PSScriptRoot 'GlassDeck.Mix.cs') -IgnoreWarnings
+Add-Type -Path (Join-Path $PSScriptRoot 'GlassDeck.Rgb.cs') -IgnoreWarnings
 Add-Type -AssemblyName Microsoft.VisualBasic
 [GlassDeckNative]::MakeDpiAware()
+. (Join-Path $PSScriptRoot 'GlassDeck.Rgb.ps1')
 
 # ------------------------------------------------------------------ config
 function New-Pin {
@@ -503,6 +505,7 @@ function Set-LhmControl([string]$id, $value) {
 }
 
 function Update-Cooling([switch]$Force) {
+    Receive-HeatGuard
     if (-not $Force -and ((Get-Date) - $script:CoolAt).TotalSeconds -lt 2) { return }
     $script:CoolAt = Get-Date
     $cool = Get-CoolingConfig
@@ -579,12 +582,17 @@ function Update-Cooling([switch]$Force) {
             } catch { $script:CoolError = $_.Exception.Message }
         }
     }
+    Send-HeatGuard $pumps $src
 }
 
 function Reset-Cooling {
+    $script:Guard.fans = @()
+    Receive-HeatGuard
     foreach ($id in @($script:CoolLast.Keys)) { try { Set-LhmControl $id $null } catch { } }
     $script:CoolLast.Clear()
 }
+
+. (Join-Path $PSScriptRoot 'GlassDeck.HeatGuard.ps1')
 
 function Get-CoolingState {
     $cool = Get-CoolingConfig
@@ -1451,6 +1459,7 @@ function Invoke-Request($ctx) {
             $file = Save-SoundBytes $bytes ([string](Get-QueryValue $req 'name'))
             Send-Json $ctx 200 @{ ok = $true; message = "Added $([IO.Path]::GetFileNameWithoutExtension($file))"; file = $file; sounds = (Get-SoundList) }; return
         }
+        '^GET /lights/report$' { Send-Json $ctx 200 (Get-LightsReport); return }
         '^GET /mixer$' { Send-Json $ctx 200 (Get-Mixer); return }
         '^POST /mixer$' {
             $b = Read-Body $ctx
@@ -1508,6 +1517,7 @@ Write-Host "  Address: $($ips -join ', ')  port $port"
 Write-Host "  PIN:     $($script:Config.pin)" -ForegroundColor Yellow
 Write-Host ''
 
+try { Start-HeatGuard } catch { Write-Warning "The heat guard didn't start: $($_.Exception.Message)" }
 try {
     while ($listener.IsListening) {
         $task = $listener.GetContextAsync()
@@ -1523,6 +1533,7 @@ try {
     }
 } finally {
     # hand every header back to the BIOS when GlassDeck stops
+    Stop-HeatGuard
     Reset-Cooling
     Stop-AllSounds
     [GlassDeckMix]::Shutdown()

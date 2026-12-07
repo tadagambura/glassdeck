@@ -31,7 +31,7 @@ jobs:
           # Explorer runs a .cmd from a ZIP by copying just that file to Temp
           $tmp = Join-Path $env:RUNNER_TEMP 'fromzip'
           New-Item -ItemType Directory -Force $tmp | Out-Null
-          foreach ($f in 'install.cmd', 'start.cmd') {
+          foreach ($f in 'install.cmd', 'start.cmd', 'lights-report.cmd') {
             Copy-Item "pc\$f" $tmp
             $out = (cmd /c "echo.| `"$tmp\$f`"" 2>&1) -join "`n"
             if ($out -notmatch 'still inside the ZIP' -or $out -match 'does not exist') { throw "$f from a ZIP said: $out" }
@@ -210,6 +210,7 @@ jobs:
             function S($id, $text, $value) { @{ SensorId = $id; Text = $text; Value = $value; Children = @() } }
             $bios = @{ '/lpc/it8689e/0/control/0' = 45; '/lpc/it8689e/0/control/1' = 40; '/lpc/it8689e/0/control/4' = 72 }
             $pct = $bios.Clone()
+            $cpu = 70   # GET /cpu?value=.. heats the processor up
             $l = New-Object System.Net.HttpListener
             $l.Prefixes.Add('http://+:8085/')
             $l.Start()
@@ -223,9 +224,12 @@ jobs:
               } elseif ($c.Request.Url.AbsolutePath -eq '/gcc') {
                 $pct[$q['id']] = [int]$q['value']
                 $out = [Text.Encoding]::UTF8.GetBytes('{}')
+              } elseif ($c.Request.Url.AbsolutePath -eq '/cpu') {
+                $cpu = [int]$q['value']
+                $out = [Text.Encoding]::UTF8.GetBytes('{}')
               } else {
                 $tree = @{ Text = 'Sensor'; Children = @(
-                  @{ Text = 'CPU'; Children = @((S '/amdcpu/0/temperature/2' 'Core (Tctl/Tdie)' '70.0 °C'), (S '/amdcpu/0/load/0' 'CPU Total' '20.0 %')) },
+                  @{ Text = 'CPU'; Children = @((S '/amdcpu/0/temperature/2' 'Core (Tctl/Tdie)' "$cpu.0 °C"), (S '/amdcpu/0/load/0' 'CPU Total' '20.0 %')) },
                   @{ Text = 'GPU'; Children = @((S '/gpu-nvidia/0/temperature/0' 'GPU Core' '55.0 °C'), (S '/gpu-nvidia/0/control/0' 'GPU Fan' '40.0 %')) },
                   @{ Text = 'Board'; Children = @(
                     (S '/lpc/it8689e/0/fan/0' 'CPU Fan' '1100 RPM'), (S '/lpc/it8689e/0/control/0' 'CPU Fan' "$($pct['/lpc/it8689e/0/control/0']).0 %"),
@@ -303,8 +307,93 @@ jobs:
           try { Send-Control 'fan' 'warp'; throw 'Unknown fan mode accepted' }
           catch { if ($_.Exception.Response.StatusCode.value__ -ne 400) { throw } }
 
+          # a request that hangs must not hold up the 85 °C rule
+          Write-Host (Send-Control 'fan' 'quiet')
+          Start-Sleep 3
+          $hang = New-Object Net.Sockets.TcpListener ([Net.IPAddress]::Loopback), 9099   # takes the call, never answers
+          $hang.Start()
+          $slow = Start-Job -ArgumentList $h { param($h)
+            $b = @{ op = 'import'; url = 'http://127.0.0.1:9099/x.mp3' } | ConvertTo-Json
+            try { Invoke-RestMethod http://localhost:8787/sound -Method Post -Headers $h -Body $b -ContentType 'application/json' } catch { }
+          }
+          for ($i = 0; $i -lt 60 -and -not $hang.Pending(); $i++) { Start-Sleep -Milliseconds 250 }
+          if (-not $hang.Pending()) { throw 'The slow request never started' }
+          Remove-Item $log -ErrorAction SilentlyContinue
+          $null = Invoke-RestMethod 'http://127.0.0.1:8085/cpu?value=90'
+          Start-Sleep 8
+          $s = Sets; Write-Host "hot, during a slow request: $($s -join ', ') (request: $($slow.State))"
+          if ($slow.State -ne 'Running') { throw 'The slow request ended early, so this proved nothing' }
+          foreach ($n in 0, 1) { if ($s -notcontains "/lpc/it8689e/0/control/$n=100") { throw "Header $n waited for the slow request at 90 °C" } }
+          if ($s -match 'control/4') { throw 'The heat guard touched the pump' }
+
+          # cooler again: the curves take over from 100 % and nobody thinks it was Control Center
+          $null = Invoke-RestMethod 'http://127.0.0.1:8085/cpu?value=60'
+          $null = Wait-Job $slow -Timeout 40
+          $hang.Stop()
+          Start-Sleep 8
+          $st = Invoke-RestMethod http://localhost:8787/state -Headers $h
+          $s = Sets; Write-Host "cooler: mode $($st.cooling.fanMode); sent: $($s -join ', ')"
+          if ($st.cooling.fanMode -ne 'quiet') { throw 'Took its own heat guard for another program' }
+          if (-not ($s -match 'control/1=(9[0-6]|8\d|7\d)$')) { throw 'The fans did not settle down again' }
+          Remove-Item $log -ErrorAction SilentlyContinue
+          Write-Host (Send-Control 'fan' 'auto')
+          Start-Sleep 1
+          foreach ($n in 0, 1) { if ((Sets) -notcontains "/lpc/it8689e/0/control/$n=null") { throw "Header $n was not handed back after the heat guard" } }
+
           Stop-Job $job, $lhm
           Write-Host 'Cooling checks passed'
+
+      - name: Lighting report against a fake OpenRGB
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File dev/lights.test.ps1
+
+      - name: Lighting report through the server, against the real OpenRGB 1.1
+        run: |
+          # The release install.ps1 installs, with two of its own simulated devices.
+          # There is no real light on this machine: this checks the protocol only.
+          $ProgressPreference = 'SilentlyContinue'
+          $dir = "$env:RUNNER_TEMP\openrgb"; $conf = "$env:RUNNER_TEMP\openrgb-config"
+          New-Item -ItemType Directory -Force $dir, $conf | Out-Null
+          Invoke-WebRequest 'https://github.com/CalcProgrammer1/OpenRGB/releases/download/release_1.1/OpenRGB_1.1_Windows_64_8e16de2.zip' -OutFile "$dir.zip" -UseBasicParsing
+          if ((Get-FileHash "$dir.zip" -Algorithm SHA256).Hash -ne '63291726c6fc84eb479ef2ee752e97e1187f6ce9c49fd27eee40ded588a8172a') { throw 'The OpenRGB download is not the pinned one' }
+          Expand-Archive "$dir.zip" $dir -Force
+          [IO.File]::WriteAllText("$conf\OpenRGB.json", '{"DebugDevices":{"devices":[{"type":"motherboard","resizable":true},{"type":"keyboard","keyboard":true}]}}')
+          $exe = (Get-ChildItem $dir -Recurse -Filter OpenRGB.exe | Select-Object -First 1).FullName
+          $orgb = Start-Process $exe "--noautoconnect --config `"$conf`" --server --server-host 127.0.0.1" -WorkingDirectory (Split-Path $exe) -PassThru
+          $job = Start-Job { powershell -NoProfile -ExecutionPolicy Bypass -File "$using:PWD\pc\GlassDeck.ps1" }
+          try {
+            $ok = $false
+            for ($i = 0; $i -lt 40 -and -not $ok; $i++) {
+              Start-Sleep -Milliseconds 500
+              try { $null = Invoke-RestMethod http://localhost:8787/hello; $ok = $true } catch { }
+            }
+            if (-not $ok) { Receive-Job $job; throw 'Server did not start' }
+            try { Invoke-RestMethod http://localhost:8787/lights/report; throw '/lights/report answered without the PIN' }
+            catch { if ($_.Exception.Response.StatusCode.value__ -ne 401) { throw } }
+            $h = @{ 'X-Deck-Pin' = (Get-Content pc\config.json -Raw | ConvertFrom-Json).pin }
+            # OpenRGB opens its port before it has looked for devices
+            $board = $null
+            for ($i = 0; $i -lt 60 -and -not $board; $i++) {
+              $r = Invoke-RestMethod http://localhost:8787/lights/report -Headers $h
+              $board = @($r.report.devices) | Where-Object { $_.type -eq 'motherboard' } | Select-Object -First 1
+              if (-not $board) { Start-Sleep 1 }
+            }
+            Write-Host ($r | ConvertTo-Json -Depth 8 -Compress)
+            if (-not $board) { throw "The simulated board never showed up (OpenRGB exited: $($orgb.HasExited))" }
+            if ($r.report.openrgb.protocol -ne 6) { throw 'Expected protocol 6 from OpenRGB 1.1' }
+            $z = @($board.zones) | Where-Object { $_.name -eq 'Resizable Zone' }
+            if (-not $z.resizable -or $z.leds -ne 0 -or $z.max -ne 100) { throw 'The resizable zone was read wrong' }
+            if (@($r.report.findings | ForEach-Object { $_.code }) -notcontains 'headers-zero') { throw 'A 0-LED header was not reported' }
+            if (-not $r.report.chipsRead) { throw 'OpenRGB did not give its USB list' }
+            $kb = @($r.report.devices) | Where-Object { $_.type -eq 'keyboard' }
+            if (-not $kb -or $kb.leds -lt 50) { throw 'The simulated keyboard was read wrong' }
+
+            # the double-click report, run the way its .cmd runs it
+            powershell -NoProfile -ExecutionPolicy Bypass -File pc\lights-report.ps1 -Out "$env:RUNNER_TEMP\lights.txt"
+            if ((Get-Content "$env:RUNNER_TEMP\lights.txt" -Raw) -notmatch 'Resizable Zone: 0 LEDs') { throw 'The text report is missing the header' }
+          } finally {
+            Stop-Job $job
+            Stop-Process -Id $orgb.Id -Force -ErrorAction SilentlyContinue
+          }
 
   web:
     name: Tablet UI and layout
