@@ -1,4 +1,4 @@
-/* Displays › Mobile Display: Archie's own screen from anywhere. Separate from
+/* Displays › Remote Desktop: Archie's own screen from anywhere. Separate from
    Extra Display (this deck as a second monitor). Away from home the deck
    reaches Tada's PCs over the tailnet, so each card offers:
    - Power on / Shut down, sent by a paired PC that stays on at home (the N95,
@@ -15,7 +15,7 @@
    fills it in and says what the prompt wants. It never sees the password. */
 'use strict';
 
-if (typeof deckPage === 'function') deckPage({ id: 'mobile-display', label: 'Mobile Display', parent: 'displays', icon: SVG.monitor, cap: null, order: 2, render: deckRenderMobile });
+if (typeof deckPage === 'function') deckPage({ id: 'mobile-display', label: 'Remote Desktop', parent: 'displays', icon: SVG.monitor, cap: null, order: 2, render: deckRenderMobile });
 
 /** "name:8788", "1.2.3.4:8788" or "[::1]:8788" → the host part for RDP. */
 function mobileRdpTarget(addr) {
