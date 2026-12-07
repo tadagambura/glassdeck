@@ -29,7 +29,10 @@ final class DisplayDecoder {
 
     private static final String TAG = "GlassDeckDisplay";
     private static final String AVC = MediaFormat.MIMETYPE_VIDEO_AVC;
-    private static final int WAIT_US = 50000, FIRST_WAIT_US = 1000000; // a decoder that just started isn't behind
+    private static final int WAIT_US = 50000;
+    /** A decoder takes its first frames slowly. That isn't falling behind, so wait for it. */
+    private static final int WARM_MS = 2000, WARM_WAIT_US = 500000;
+    private static final int ASK_MS = 1000;
 
     private final Listener on;
     private final Object lock = new Object();
@@ -40,6 +43,7 @@ final class DisplayDecoder {
     private Output output;
     private boolean wantKey = true;
     private int failures;
+    private long warmUntil, askedAt; // ms
     private final ArrayDeque<Long> arrivals = new ArrayDeque<>(); // ms, the last 2 s
 
     private final AtomicInteger decoded = new AtomicInteger(), dropped = new AtomicInteger(), inside = new AtomicInteger();
@@ -80,12 +84,11 @@ final class DisplayDecoder {
             }
             if (failed == null && (!wantKey || key)) {
                 try {
-                    boolean fresh = codec == null;
-                    if (fresh) start(buf, off, end);
-                    int i = codec.dequeueInputBuffer(fresh ? FIRST_WAIT_US : WAIT_US);
+                    if (codec == null) start(buf, off, end);
+                    int i = codec.dequeueInputBuffer(now < warmUntil ? WARM_WAIT_US : WAIT_US);
                     if (i < 0) { // falling behind: skip to a fresh key frame
                         dropped.incrementAndGet();
-                        ask = !wantKey;
+                        ask = true;
                         wantKey = true;
                     } else {
                         ByteBuffer in = codec.getInputBuffer(i);
@@ -106,7 +109,9 @@ final class DisplayDecoder {
                 }
             } else if (failed == null) {
                 dropped.incrementAndGet();
+                ask = now - askedAt > ASK_MS; // the PC may have skipped the last request
             }
+            if (ask) askedAt = now;
         }
         if (failed != null && !failed.isEmpty()) on.onFailed(failed);
         else if (ask) on.needKey();
@@ -148,6 +153,7 @@ final class DisplayDecoder {
             throw e;
         }
         codec = c;
+        warmUntil = System.nanoTime() / 1000000 + WARM_MS;
         inside.set(0);
         output = new Output(c);
         output.start();
