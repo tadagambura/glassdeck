@@ -154,6 +154,38 @@ test('effects: one for everything, then one for a single device', { skip }, asyn
   await p.close();
 });
 
+test('profiles: save, switch, delete', { skip }, async (t) => {
+  const { p, errors, sent } = await tablet(t, 'unchecked');
+  const chips = () => p.$$eval('.lx-prof [data-p]', (b) => b.map((x) => x.textContent + (x.classList.contains('on') ? '*' : '')));
+  const save = async (name) => { await p.click('[data-new]'); await p.fill('.lx-prof input', name); await p.click('.lx-prof .btn >> nth=0'); await p.waitForSelector(`.lx-prof [data-p].on:has-text("${name}")`); };
+  await p.click('[data-effects]');
+  await p.click('[data-new]'); await p.fill('.lx-prof input', 'Too soon'); await p.keyboard.press('Enter');
+  await p.waitForSelector('[data-why]:not([hidden])');
+  assert.match(await p.textContent('[data-why]'), /Pick an effect first/);
+  await p.click('.lx-prof .btn.ghost');
+  await p.click('[data-e="breathing"]'); await p.waitForTimeout(900);
+  await save('Gaming');
+  await p.click('[data-e="cycle"]'); await p.waitForTimeout(900);
+  assert.deepEqual(await chips(), ['Gaming'], 'after a change no profile is showing');
+  await save('Movie night');
+  await shot(p, 'profiles');
+  await p.click('.lx-prof [data-p="0"]');
+  await p.waitForSelector('[data-e="breathing"].on');
+  assert.deepEqual(sent.at(-1), { op: 'profile', do: 'use', name: 'Gaming' });
+  assert.deepEqual(await chips(), ['Gaming*', 'Movie night']);
+
+  // hold for more, and deleting leaves the lights alone
+  const b = await p.locator('.lx-prof [data-p="1"]').boundingBox();
+  await p.mouse.move(b.x + 20, b.y + 15); await p.mouse.down(); await p.waitForTimeout(800); await p.mouse.up();
+  await p.waitForSelector('.lx-prof .danger');
+  await shot(p, 'profiles-hold');
+  await p.click('.lx-prof .danger');
+  await p.waitForFunction(() => document.querySelectorAll('.lx-prof [data-p]').length === 1);
+  assert.deepEqual(await chips(), ['Gaming*']);
+  assert.deepEqual(errors, []);
+  await p.close();
+});
+
 test('an older PC server: the Lighting card looks as it did', { skip }, async (t) => {
   const { p, errors } = await tablet(t, 'old');
   assert.equal(await card(p).isVisible(), false);
