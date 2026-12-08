@@ -188,7 +188,9 @@ jobs:
           if ($r.mix.levels.friends -ne 35 -or $r.mix.levels.mic -ne 100) { throw 'Level did not stick' }
           $r = Send-Mix @{ op = 'level'; key = 'headset'; value = 55 }
           if ((Invoke-RestMethod http://localhost:8787/sounds -Headers $h).volume -ne 55) { throw 'The headset level is not the soundboard volume' }
-          if ((Get-Content pc\config.json -Raw | ConvertFrom-Json).mix.friends -ne 35) { throw 'Level not saved' }
+          $null = Send-Mix @{ op = 'level'; key = 'pc'; value = 60 }
+          $saved = (Get-Content pc\config.json -Raw | ConvertFrom-Json).mix
+          if ($saved.friends -ne 35 -or $saved.pc -ne 60) { throw 'Level not saved' }
           foreach ($bad in @{ op = 'on'; value = $true }, @{ op = 'level'; key = 'nope'; value = 1 }, @{ op = 'device'; key = 'mic'; id = 'nope' }, @{ op = 'nope' }) {
             $refused = $false
             try { $null = Send-Mix $bad } catch { $refused = $_.Exception.Response.StatusCode.value__ -eq 400; Write-Host "refused: $($_.ErrorDetails.Message)" }
@@ -505,6 +507,12 @@ jobs:
           $w = Start-Process powershell -PassThru -WindowStyle Hidden -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File dev\input-window.ps1 -Log `"$log`""
           node dev/display-input-check.mjs $pin $log
           if ($LASTEXITCODE) { $code = 1; Get-Content $log -Tail 60 }
+          # the tablet app's own code as the tablet
+          $jdk = "$env:JAVA_HOME_17_X64\bin"
+          $src = 'android\src\io\github\tadagambura\glassdeck'
+          & "$jdk\javac" -encoding UTF-8 -d "$env:RUNNER_TEMP\meet" "$src\Wire.java" "$src\Trackpad.java" "$src\DisplayKeys.java" "$src\DisplayLink.java" android\test\io\github\tadagambura\glassdeck\MeetTest.java
+          & "$jdk\java" -cp "$env:RUNNER_TEMP\meet" io.github.tadagambura.glassdeck.MeetTest $pin $log
+          if ($LASTEXITCODE) { $code = 1 }
           Stop-Process -Id $w.Id -Force -ErrorAction SilentlyContinue
           if ($p.HasExited) { Write-Host 'The server died'; $code = 1 }
           Start-Sleep 2

@@ -38,6 +38,7 @@ public static class GlassDeckMixTests
         Mix();
         Limiter();
         Pick();
+        PcLevel();
         foreach (string f in new string[] { "tone.wav", "tone.mp3", "tone.m4a" }) Decode(Path.Combine(soundFolder, f));
         BadFile(soundFolder);
         NoCable();
@@ -227,6 +228,19 @@ public static class GlassDeckMixTests
         That(IdOf(GlassDeckMixPick.Real(ins, "old", "Microphone (4-ME6S)")) == "mic", "same mic in another USB port");
         That(IdOf(GlassDeckMixPick.Real(plain, "gone", "Other headset")) == "none", "waits for the chosen headset");
         Say("devices: picks and refusals");
+    }
+
+    static void PcLevel()
+    {
+        float v = GlassDeckPcLevel.Rescale(0.8f, 1, 0.5f);
+        That(Math.Abs(v - 0.4f) < 1e-6, "PC audio at half");
+        That(Math.Abs(GlassDeckPcLevel.Rescale(v, 0.5f, 1) - 0.8f) < 1e-6, "and back");
+        That(Math.Abs(GlassDeckPcLevel.Rescale(GlassDeckPcLevel.Rescale(0.6f, 1, 0), 0, 1) - 0.6f) < 1e-5, "back from 0 as well");
+        That(GlassDeckPcLevel.Rescale(0.9f, 0.5f, 1) == 1, "never above full");
+        GlassDeckPcLevel.Restore("discord=0.4;odd=name=0.25;bad;x=nope;y=7");
+        That(GlassDeckPcLevel.Changed() == null, "nothing to save yet");
+        GlassDeckPcLevel.Restore("");
+        Say("PC audio: scales and restores");
     }
 
     static void Decode(string path)

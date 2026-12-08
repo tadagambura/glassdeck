@@ -51,6 +51,20 @@
 .mix.muted .mute { color: var(--hot, #ff6b6b); }
 .mix-sep { height: 1px; background: var(--s-line); margin: 4px 0; flex: none; }
 
+.mix .pct { width: 40px; text-align: center; font-family: var(--mono, monospace); font-size: 13px; font-weight: 500; color: var(--s-ink2); font-variant-numeric: tabular-nums; }
+
+/* friends: the chip on the page and its sheet */
+.snd .chip[hidden], .bvol[hidden] { display: none; }
+.snd .chip[data-friends].on { color: var(--green, #23a55a); border-color: currentColor; }
+.snd .chip[data-friends].warn { color: var(--hot, #ff6b6b); border-color: currentColor; }
+.sheet .mix-side { padding: 12px 0; border-bottom: 1px solid var(--line, rgba(255, 255, 255, .1)); }
+.sheet .mix-side .top { display: flex; justify-content: space-between; gap: 14px; font-size: 15px; margin-bottom: 8px; }
+.sheet .mix-side .top span { color: var(--ink-3, #8f8fa0); font-size: 13px; text-align: right; }
+.sheet .mix-side.bad .top span { color: var(--hot, #ff6b6b); }
+.sheet .mix-side .meter { display: block; height: 4px; border-radius: 2px; background: rgba(255, 255, 255, .1); overflow: hidden; margin-bottom: 10px; }
+.sheet .mix-side .meter i { display: block; height: 100%; width: 0; background: var(--green, #23a55a); transition: width .3s linear; }
+.sheet .steps { margin: 10px 0; padding-left: 20px; line-height: 1.7; font-size: 15px; }
+
 /* soundboard pads */
 .pads { flex: 1; min-height: 0; overflow-y: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); grid-auto-rows: 76px; gap: 10px; align-content: start; scrollbar-width: none; }
 .pads::-webkit-scrollbar { display: none; }

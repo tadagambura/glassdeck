@@ -9,7 +9,7 @@ Every button runs on the **PC**; the tablet is the remote.
 | **Home** | A dashboard: processor and video card temperature rings with load, RAM, storage, a live network graph, **fans** (Auto / Quiet / Balanced / Turbo), the **AIO** (pump speed, coolant temperature, pump mode), **lighting** (colour wheel or hex code, for fans, RAM, board and GPU), sound, power, and **SYS HEALTH** (a Task Manager: performance, disks, network, processes with End task) |
 | **My Apps** | Any app installed on the PC. Tap an empty slot to add one |
 | **Displays** | His monitors as Windows arranges them, with every open window. Drag a window to snap it. **Close all** (top right, tap twice) closes every app; any with unsaved work asks on the PC |
-| **Sound** | A **mixer**: speakers, mic and every app's own volume and mute, and which speakers or mic Windows uses. A **soundboard**: pads that play on the PC; **+ Add sounds** opens sound websites in the app, and their Download buttons put the sound straight on the board |
+| **Sound** | A **mixer**: speakers, mic and every app's own volume and mute, and which speakers or mic Windows uses. A **soundboard**: pads that play on the PC; **+ Add sounds** opens sound websites in the app, and their Download buttons put the sound straight on the board. **Friends** sends your mic and the soundboard into Discord together, with separate levels for your mic, the soundboard (for friends and for you) and the rest of the PC. It needs [VB-CABLE](https://www.vb-cable.com) by VB-Audio, which is donationware: all participations are welcome |
 
 **Long-press any app** for: Open on PC · Open on this tablet · Open on display… · Move to display… · Restart · Close · Force quit · Rename · Change app · Remove · Uninstall…
 

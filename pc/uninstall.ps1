@@ -18,6 +18,9 @@ foreach ($t in 'GlassDeck Sensors', 'GlassDeck Lighting') {
     Unregister-ScheduledTask -TaskName $t -Confirm:$false -ErrorAction SilentlyContinue
     Get-NetFirewallRule -DisplayName $t -ErrorAction SilentlyContinue | Remove-NetFirewallRule
 }
+# Extra Display: its driver, task, helper and firewall rule
+. (Join-Path $PSScriptRoot 'install.display.ps1')
+try { Remove-GlassDeckDisplay } catch { Write-Warning "Extra Display wasn't removed completely: $($_.Exception.Message)" }
 # fans go back to the BIOS curves when LibreHardwareMonitor closes
 Get-Process LibreHardwareMonitor, OpenRGB -ErrorAction SilentlyContinue | Stop-Process -Force
 Write-Host 'GlassDeck removed. OpenRGB stays installed; remove it in Settings > Apps if you like.' -ForegroundColor Green
