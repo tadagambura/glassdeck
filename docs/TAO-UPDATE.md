@@ -6,6 +6,7 @@ For Tao. The update takes about 15 minutes, with one restart. After that, set up
 
 ## Before you start
 
+- [ ] Your tablet needs the new GlassDeck app. Tada puts it on beforehand; your PIN and layout stay. You have it if it says **v0.3** next to "GlassDeck", at the top left. If it says v0.2, wait and tell Tada. The new buttons only appear after the PC is updated too.
 - [ ] Save your work. Close your games and leave any call.
 - [ ] Take a photo of VoiceMeeter's window, and of **Voice & Video** in Discord's settings.
 - [ ] On the tablet, take a photo of the fan mode and the pump mode, so you can compare them afterwards.
@@ -23,7 +24,7 @@ It finds your old GlassDeck and updates it where it is. The fans may change spee
 | Install VB-CABLE now? (y/N) | **yes**. Friends need it to hear your soundboard. VB-Audio's window opens: click **Install Driver**, and close it when it's done. |
 | Install the driver and turn on Extra Display? Type yes or no | **no**, for now. This driver has a known bug that left a real monitor black on another PC. You can add it later by running `install.cmd` again. |
 
-- [ ] Wait for "GlassDeck is set up." Take a photo of that window: it shows your PIN, and where your old version is kept.
+- [ ] Don't close the window until it says "GlassDeck is set up." Take a photo of it: it shows your PIN, and where your old version is kept. **Keep this photo to yourself.**
 - [ ] Press **Enter**, then **restart the PC**.
 
 ## What should be the same
