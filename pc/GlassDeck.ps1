@@ -509,12 +509,14 @@ function Update-Cooling([switch]$Force) {
     Receive-HeatGuard
     if (-not $Force -and ((Get-Date) - $script:CoolAt).TotalSeconds -lt 2) { return }
     $script:CoolAt = Get-Date
+    Watch-FanChip
     $cool = Get-CoolingConfig
     if ($cool.fanMode -eq 'auto' -and $cool.pumpMode -eq 'auto' -and $script:CoolLast.Count -eq 0) { return }
     $s = Get-Sensors
     if (-not $s.ok) { return }
     $ctrls = @($s.controls | Where-Object { $_ })
     $pumps = @(Get-PumpIds $ctrls)
+    Clear-CoolingAfterReset
     # until the pump's header is confirmed, CPU headers (where pumps usually
     # sit) never drop below half speed, in case the pump is on one
     $confirmed = @($cool.pumpIds | Where-Object { $_ }).Count -gt 0
@@ -552,6 +554,7 @@ function Update-Cooling([switch]$Force) {
         $isPump = $pumps -contains $c.id
         $mode = if ($isPump) { $cool.pumpMode } else { $cool.fanMode }
         if (-not $mode -or $mode -eq 'auto') {
+            $script:CoolNudge.Remove($c.id)
             if ($script:CoolLast.ContainsKey($c.id)) {
                 try { Set-LhmControl $c.id $null } catch { $script:CoolError = $_.Exception.Message }
                 $script:CoolLast.Remove($c.id)
@@ -577,7 +580,9 @@ function Update-Cooling([switch]$Force) {
         $want = [int][math]::Round($want)
         if ($Force -or $script:CoolLast[$c.id] -ne $want) {
             try {
+                Set-FanAgain $c.id $want
                 Set-LhmControl $c.id $want
+                $script:CoolNudge.Remove($c.id)
                 $script:CoolLast[$c.id] = $want
                 $script:CoolWrote[$c.id] = @(@($script:CoolWrote[$c.id] | Where-Object { $_ -and ((Get-Date) - $_[0]).TotalSeconds -lt 6 }) + , @((Get-Date), $want))
             } catch { $script:CoolError = $_.Exception.Message }
@@ -594,6 +599,7 @@ function Reset-Cooling {
 }
 
 . (Join-Path $PSScriptRoot 'GlassDeck.HeatGuard.ps1')
+. (Join-Path $PSScriptRoot 'GlassDeck.FanReset.ps1')
 
 function Get-CoolingState {
     $cool = Get-CoolingConfig

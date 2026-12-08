@@ -60,6 +60,9 @@ jobs:
           Repair-SoundDefaults
           if (Test-Path $SoundTest) { throw 'The note was kept after the restart' }
 
+      - name: Fans and pump after a sensor restart or sleep (pretend sensors)
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File dev/cooling.test.ps1
+
       - name: Voice chat mixer (no sound hardware needed)
         run: |
           Add-Type -Path pc\GlassDeck.Audio.cs, pc\GlassDeck.Mix.cs, dev\mix-tests.cs -IgnoreWarnings
