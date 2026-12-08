@@ -96,7 +96,8 @@ function Test-One([string]$pc, [string]$when) {
     $tasks = @(Get-ScheduledTask | Where-Object { @($_.Actions | Where-Object { $_.Arguments -match '\\GlassDeck\.ps1' }).Count })
     Check ($tasks.Count -eq 1 -and $tasks[0].TaskName -eq 'GlassDeck') "$when there is one GlassDeck task"
     Check ($tasks[0].Actions[0].Arguments.Contains("`"$pc\GlassDeck.ps1`"")) "$when it starts GlassDeck from its folder"
-    $s = Get-Servers
+    $s = @(Get-Servers)
+    if ($s.Count -ne 1) { $s | ForEach-Object { Write-Host "    running: $($_.CommandLine)" } }
     Check ($s.Count -eq 1 -and $s[0].CommandLine.Contains("$pc\GlassDeck.ps1")) "$when one server runs, from that folder"
 }
 
@@ -204,7 +205,7 @@ Check ($h.mac -and $h.mac -eq $oldHello.mac) 'a tablet paired with 0.1.0 recogni
 $pair = Ask GET '/pair'
 Check ([bool]$pair.key -and (Test-Proof $pair)) 'and gets a key that the PC can prove'
 
-$backups = Get-Backups $oldRoot
+$backups = @(Get-Backups $oldRoot)
 Check ($backups.Count -eq 1) 'there is one backup, with a way back'
 $backup = $backups[0]
 Check ((Split-Path $backup -Leaf) -eq 'GlassDeck 0.1.0 (before update)') "it's called $(Split-Path $backup -Leaf)"
@@ -238,7 +239,7 @@ Open-Cmd "$newPc\install.cmd"
 $null = Wait-Hello
 Test-One $oldPc 'after the second run'
 Test-Kept $after 'after the second run'
-Check ((Get-Backups $oldRoot).Count -eq 1) 'it made no second backup'
+Check (@(Get-Backups $oldRoot).Count -eq 1) 'it made no second backup'
 $kept = Get-Hashes "$backup\pc"
 Check (-not @($files.Keys | Where-Object { $kept[$_] -ne $files[$_] }).Count) 'and left the first one alone'
 Check (Test-Proof $pair) 'the tablet still recognises the PC'
@@ -326,7 +327,7 @@ $h = Wait-Hello
 Check ($h.version -eq $newVersion) "$newVersion runs"
 Test-One "$overRoot\glassdeck-main\pc" 'extracted over it,'
 Test-Kept $before 'extracted over it,'
-Check ((Get-Backups $overRoot).Count -eq 0) "it doesn't offer a way back that it can't keep"
+Check (@(Get-Backups $overRoot).Count -eq 0) "it doesn't offer a way back that it can't keep"
 Check (-not @(Get-Lost $before (Read-Json "$overRoot\glassdeck-main\pc\config.before-update.json")).Count) 'but keeps the settings from before'
 
 Stop-GlassDeck
