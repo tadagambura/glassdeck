@@ -22,7 +22,7 @@ function updateLightsCard(card, st) {
   btn.classList.toggle('attn', dark > 0);
   btn.firstChild.textContent = dark ? 'Set up' : 'Headers';
   sub.textContent = dark ? `${dark} fan header${dark > 1 ? 's' : ''} set to 0 LEDs` : unchecked ? 'LED count not checked'
-    : l && l.effect ? (l.effect === 'mixed' ? 'Different effects' : EFFECTS[l.effect] || '') : '';
+    : l && l.profile ? l.profile : l && l.effect ? (l.effect === 'mixed' ? 'Different effects' : EFFECTS[l.effect] || '') : '';
   sub.classList.toggle('attn', dark > 0);
 }
 
@@ -152,7 +152,7 @@ async function lightsSheet(first, then) {
 // An effect for each device and header, or one for all of them. Every change
 // goes to the lights at once.
 async function effectsSheet(start) {
-  let parts = [], order = [], cur = -1, open = true, look, sending = false, queued = null;
+  let parts = [], order = [], profiles = null, active = '', cur = -1, open = true, look, sending = false, queued = null;
   const sh = openSheet('<h2>Lighting</h2><div data-body><p class="hint">Asking OpenRGB…</p></div>', { onClose: () => { open = false; setTimeout(refreshState, 800); } });
   const body = sh.querySelector('[data-body]');
   const why = (msg) => { const w = open && body.querySelector('[data-why]'); if (w) { w.textContent = msg || ''; w.hidden = !msg; } };
@@ -170,6 +170,7 @@ async function effectsSheet(start) {
         const l = await lightsSettled((await api('/lights', { method: 'POST', body: b })).lights);
         // a part without the effect got the closest one it has
         for (const x of l.parts || []) { const y = parts.find((z) => z.device === x.device && z.zone === x.zone); if (y) y.look = x.look; }
+        active = l.profile || ''; showProfiles();
         if (l.error) throw new Error(l.error);
       } catch (e) { why(e.message); }
     }
@@ -191,7 +192,9 @@ async function effectsSheet(start) {
         </div>
       </div>
       <div class="lx-ask" data-ask hidden><p></p><button class="btn" type="button">Check the count</button></div>
-      <p class="why" data-why hidden></p>`;
+      <p class="why" data-why hidden></p>
+      ${profiles ? '<div class="lx-prof" data-prof></div>' : ''}`;
+    showProfiles();
     body.querySelectorAll('[data-i]').forEach((b) => b.addEventListener('click', () => pick(+b.dataset.i)));
     body.querySelectorAll('[data-e]').forEach((b) => b.addEventListener('click', () => {
       const e = b.dataset.e, guess = chosen().find((x) => (x.count || []).includes(e));
@@ -211,6 +214,49 @@ async function effectsSheet(start) {
     if (count) count.addEventListener('click', () => toHeaders(p));
     show();
   };
+
+  // Saved looks of all the lights: tap to switch, hold to delete.
+  function showProfiles() {
+    const box = open && body.querySelector('[data-prof]');
+    if (!box) return;
+    box.innerHTML = `<span>Profiles</span><div class="chips">${profiles.map((n, i) => `<button type="button" data-p="${i}" class="${n === active ? 'on' : ''}">${esc(n)}</button>`).join('')}<button type="button" data-new>Save as…</button></div>`;
+    box.querySelectorAll('[data-p]').forEach((b) => {
+      const name = profiles[+b.dataset.p];
+      attachPress(b, { scale: false, tap: () => { haptic(8); profile('use', name); }, long: () => manage(name) });
+    });
+    box.querySelector('[data-new]').addEventListener('click', () => nameProfile('', 'Save'));
+  }
+
+  async function profile(what, name) {
+    why('');
+    try {
+      const r = await api('/lights', { method: 'POST', body: { op: 'profile', do: what, name } });
+      const l = await lightsSettled(r.lights);
+      if (r.message && what !== 'use') toast(r.message);
+      if (!open) return;
+      parts = l.parts || []; profiles = l.profiles || []; active = l.profile || '';
+      pick(Math.min(cur, parts.length - 1));
+      if (l.error) why(l.error);
+    } catch (e) { why(e.message); }
+  }
+
+  // The profile row turns into a small form, so the lights stay in view.
+  function nameProfile(name, label) {
+    const box = body.querySelector('[data-prof]');
+    box.innerHTML = `<input type="text" maxlength="24" placeholder="Gaming, Movie night…" value="${esc(name)}" aria-label="Profile name"><button class="btn" type="button">${label}</button><button class="btn ghost" type="button">Cancel</button>`;
+    const inp = box.querySelector('input'), [ok, no] = box.querySelectorAll('button');
+    const go = () => { const n = inp.value.trim(); if (n) profile('save', n); else inp.focus(); };
+    inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
+    ok.addEventListener('click', go); no.addEventListener('click', showProfiles);
+    inp.focus();
+  }
+
+  function manage(name) {
+    const box = body.querySelector('[data-prof]');
+    box.innerHTML = `<span>${esc(name)}</span><button class="btn ghost" type="button">Replace with this look</button><button class="btn danger" type="button">Delete</button><button class="btn ghost" type="button">Cancel</button>`;
+    const [put, del, no] = box.querySelectorAll('button');
+    put.addEventListener('click', () => profile('save', name)); del.addEventListener('click', () => profile('delete', name)); no.addEventListener('click', showProfiles);
+  }
 
   // An effect that moves along the LEDs looks wrong if their number is a guess.
   function ask(p, e) {
@@ -250,7 +296,7 @@ async function effectsSheet(start) {
   try {
     const l = await lightsSettled(await api('/lights?fresh=1'));
     if (!open) return;
-    parts = l.parts || []; order = l.effects || [];
+    parts = l.parts || []; order = l.effects || []; profiles = l.profiles || null; active = l.profile || '';
     if (!l.ok || !parts.length) { body.innerHTML = `<p class="hint">${l.ok ? 'OpenRGB found no lights.' : 'OpenRGB isn\'t answering on the PC.'}</p>`; return; }
     pick(start ? parts.findIndex((p) => p.device === start.device && p.zone === start.zone) : parts.length > 1 ? -1 : 0);
   } catch (e) { if (open) body.innerHTML = `<p class="why">${esc(e.message)}</p>`; }

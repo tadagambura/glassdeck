@@ -22,9 +22,10 @@ let rgb = '64D2FF';
 const LIGHTS = process.env.LIGHTS || 'dark';
 const lightHeaders = ['D_LED1', 'D_LED2'].map((zone, i) => ({ device: 'B550M GAMING X WIFI6', type: 'motherboard', zone, name: '', leds: LIGHTS === 'unchecked' ? [2, 7][i] : 0, max: 1024, checked: false, empty: false }));
 let lightsBusyUntil = 0;
-const lights = () => ({ ready: true, ok: true, busy: Date.now() < lightsBusyUntil, error: '', room: 256, headers: lightHeaders, effects: LIGHT_EFFECTS, parts: lightParts() });
+const lights = () => ({ ready: true, ok: true, busy: Date.now() < lightsBusyUntil, error: '', room: 256, headers: lightHeaders, effects: LIGHT_EFFECTS, parts: lightParts(), profiles: lightProfiles.map((p) => p.name), profile: lightProfile() });
 const LIGHT_EFFECTS = ['off', 'static', 'breathing', 'cycle', 'rainbow', 'wave'];
-const lightLooks = {};
+const lightLooks = {}, lightProfiles = [];
+const lightProfile = () => (lightProfiles.find((p) => JSON.stringify(p.looks) === JSON.stringify(lightLooks)) || { name: '' }).name;
 const lightParts = () => [
   { device: 'Logitech G915', zone: '', type: 'keyboard', name: 'Logitech G915', leds: 117, effects: LIGHT_EFFECTS, count: [] },
   ...lightHeaders.filter((h) => h.leds).map((h) => ({ device: h.device, zone: h.zone, type: h.type, name: h.name || h.zone, leds: h.leds, effects: LIGHT_EFFECTS, count: h.checked ? [] : ['rainbow', 'wave'] })),
@@ -32,7 +33,7 @@ const lightParts = () => [
   { device: 'GeForce RTX 4070', zone: '', type: 'gpu', name: 'GeForce RTX 4070', leds: 1, effects: LIGHT_EFFECTS.slice(0, 4), count: [] },
 ].map((p) => ({ ...p, look: lightLooks[`${p.device}/${p.zone}`] || null }));
 const lightsShown = () => { const e = [...new Set(lightParts().map((p) => (p.look ? p.look.effect : '')))]; return e.length > 1 ? 'mixed' : e[0]; };
-const lightsState = () => ({ parts: lightParts().length, effect: lightsShown(), headers: lightHeaders.length, dark: lightHeaders.filter((h) => !h.leds && !h.empty).length, unchecked: lightHeaders.filter((h) => h.leds && !h.checked).length });
+const lightsState = () => ({ parts: lightParts().length, profile: lightProfile(), effect: lightsShown(), headers: lightHeaders.length, dark: lightHeaders.filter((h) => !h.leds && !h.empty).length, unchecked: lightHeaders.filter((h) => h.leds && !h.checked).length });
 const t0 = Date.now();
 
 const wave = (base, amp, period) => base + amp * Math.sin((Date.now() - t0) / period);
@@ -297,6 +298,15 @@ http.createServer(async (req, res) => {
     if (key === 'POST /lights' && LIGHTS !== 'old') {
       const b = await body(req);
       console.log('lights', b.op, b.zone || '', b.at || b.leds || '', b.name || '');
+      if (b.op === 'profile') {
+        const i = lightProfiles.findIndex((p) => p.name.toLowerCase() === b.name.toLowerCase());
+        if (b.do !== 'save' && i < 0) return send(res, 400, { error: `There's no profile called ${b.name}.` });
+        if (b.do === 'save' && !Object.keys(lightLooks).length) return send(res, 400, { error: 'Pick an effect first, then save it.' });
+        if (b.do === 'save') lightProfiles.splice(i < 0 ? lightProfiles.length : i, 1, { name: b.name, looks: structuredClone(lightLooks) });
+        if (b.do === 'use') Object.assign(lightLooks, structuredClone(lightProfiles[i].looks));
+        if (b.do === 'delete') lightProfiles.splice(i, 1);
+        return send(res, 200, { ok: true, message: b.do === 'use' ? b.name : `${b.do === 'save' ? 'Saved' : 'Deleted'} ${b.name}`, lights: lights() });
+      }
       if (b.op === 'look') {
         const to = lightParts().filter((p) => b.all || (p.device === b.device && p.zone === b.zone));
         const guess = to.find((p) => p.count.includes(b.effect));
