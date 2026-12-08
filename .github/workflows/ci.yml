@@ -446,9 +446,10 @@ jobs:
             $body = @{ type = 'rgb'; value = 'FF8000' } | ConvertTo-Json
             $null = Invoke-RestMethod http://localhost:8787/control -Method Post -Headers $h -Body $body -ContentType 'application/json'
             Start-Sleep 3
-            $c = @(Get-Colors | Select-Object -Unique)
-            Write-Host "after the wheel: $($c -join ',')"
-            if ($c.Count -ne 1 -or $c[0] -ne 0x0080FF) { throw 'The wheel did not set one colour' }
+            $c = Get-Colors
+            $wrong = @($c | Where-Object { $_ -ne 0x0080FF }).Count
+            Write-Host "after the wheel: $($c.Count) LEDs, $wrong in another colour"
+            if ($c.Count -lt 42 -or $wrong) { throw 'The wheel did not set one colour' }
 
             # does OpenRGB remember the size by itself? GlassDeck is off for this
             Stop-Job $job
