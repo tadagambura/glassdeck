@@ -8,6 +8,9 @@ $lang = if ($PSVersionTable.PSVersion.Major -ge 7) { @{ CompilerOptions = '-lang
 Add-Type -Path (Join-Path $root 'pc/GlassDeck.Rgb.cs'), (Join-Path $root 'pc/GlassDeck.Lights.cs') -IgnoreWarnings @lang
 if (-not $env:ProgramFiles) { $env:ProgramFiles = [IO.Path]::GetTempPath() }
 . (Join-Path $root 'pc/GlassDeck.Rgb.ps1')
+# a pretend clock: how long the PC has slept since it started
+$script:Asleep = 1000.0
+function Get-SleptSeconds { $script:Asleep }
 
 $port = 16742
 $log = Join-Path ([IO.Path]::GetTempPath()) "fake-openrgb-$PID.log"
@@ -317,9 +320,14 @@ try {
     # the PC wakes up: once now, and once more for devices that were late
     Start-Sleep -Seconds 2
     Clear-Content $log
+    Update-Lights; $script:Asleep += 3; Update-Lights
+    Start-Sleep -Seconds 3
+    Assert (-not @((Changes) -match '^110').Count) 'no sleep, or a few seconds on the clock, sends nothing'
+    $script:Asleep += 20
     $sw = [Diagnostics.Stopwatch]::StartNew()
-    Show-LightsAgain
-    Assert ($sw.ElapsedMilliseconds -lt 500) 'asking for it returns at once'
+    Update-Lights
+    Assert ($sw.ElapsedMilliseconds -lt 500) 'noticing a wake returns at once'
+    Update-Lights
     Assert (Wait-Change '^1103 LED_C1 mode=Color Cycle' 5) 'everything is sent again after a wake'
     Assert (Wait-Change '^1051 D_LED1 n=60 ' 5) 'the software effect goes on'
     Clear-Content $log

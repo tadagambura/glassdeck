@@ -223,7 +223,7 @@ public static class GlassDeckLights
     static OpenRgbClient live;
     static int livePort, missed;
     static bool showAll;            // everything has to be shown again
-    static DateTime nextTry, changedAt, secondTry = DateTime.MaxValue, awake = DateTime.UtcNow;
+    static DateTime nextTry, changedAt, secondTry = DateTime.MaxValue;
     static readonly DateTime epoch = DateTime.UtcNow;
 
     public static bool Busy { get { lock (gate) return working || jobs.Count > 0; } }
@@ -313,7 +313,7 @@ public static class GlassDeckLights
             }
             // the PC slept: the lights may have lost everything since
             DateTime now = DateTime.UtcNow;
-            if ((woke || (now - awake).TotalSeconds > 30) && wanted.Length > 0)
+            if (woke && wanted.Length > 0)
             {
                 Drop();
                 showAll = true; nextTry = now; secondTry = now.AddMilliseconds(SecondTryMs);
@@ -324,7 +324,6 @@ public static class GlassDeckLights
                 due = now.AddMilliseconds(FrameMs);
                 KeepUp(p);
             }
-            awake = DateTime.UtcNow;
         }
     }
 

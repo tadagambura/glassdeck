@@ -438,16 +438,21 @@ function Invoke-Look($b) {
     ''
 }
 
-# For whoever notices that the PC woke up. Only tells the lighting thread.
+# After the PC woke up. Only tells the lighting thread.
 function Show-LightsAgain { [GlassDeckLights]::ShowAgain() }
 
 $script:LooksSent = $false
+$script:LightsSlept = $null      # Get-SleptSeconds (GlassDeck.FanReset.ps1) the last time
 $script:LightsSeen = $null
 $script:LightsRepairs = 0       # gives up after a few, so it never argues with OpenRGB for ever
 
 # Called between requests. Keeps the scan fresh and puts a header's size back if
 # OpenRGB lost it, or if the PC went off while the header was being counted.
 function Update-Lights {
+    $slept = [double](Get-SleptSeconds)
+    $woke = $null -ne $script:LightsSlept -and $slept - $script:LightsSlept -gt 5
+    $script:LightsSlept = $slept
+    if ($woke) { Show-LightsAgain }
     # the looks from before the restart; the worker waits for OpenRGB by itself
     if (-not $script:LooksSent) {
         $script:LooksSent = $true
