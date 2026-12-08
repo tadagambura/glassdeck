@@ -80,11 +80,7 @@ $tools = Join-Path (Split-Path $here -Parent) 'tools'
 $user = "$env:USERDOMAIN\$env:USERNAME"
 $notes = New-Object System.Collections.ArrayList
 
-function Get-Download([string]$url, [string]$to) {
-    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-    $ProgressPreference = 'SilentlyContinue'
-    Invoke-WebRequest -Uri $url -OutFile $to -UseBasicParsing
-}
+. (Join-Path $here 'install.helpers.ps1')
 
 # Starts $exe at every log-on with admin rights (both helpers need them to
 # reach the fan and lighting chips), without a UAC prompt each time.
@@ -114,7 +110,7 @@ if (-not $NoExtras) {
         if (-not (Test-Path $lhmExe)) {
             New-Item -ItemType Directory -Force $lhmDir | Out-Null
             $zip = Join-Path $env:TEMP 'LibreHardwareMonitor.zip'
-            Get-Download 'https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/releases/latest/download/LibreHardwareMonitor.zip' $zip
+            Get-HelperFile LibreHardwareMonitor $zip
             Expand-Archive $zip $lhmDir -Force
             Remove-Item $zip
             Get-ChildItem $lhmDir -Recurse -File | Unblock-File -ErrorAction SilentlyContinue
@@ -151,12 +147,9 @@ if (-not $NoExtras) {
     Write-Host 'Setting up OpenRGB (lighting)...'
     try {
         $orgbExe = Join-Path $env:ProgramFiles 'OpenRGB\OpenRGB.exe'
-        if (-not (Test-Path $orgbExe) -and (Get-Command winget -ErrorAction SilentlyContinue)) {
-            & winget install --id OpenRGB.OpenRGB -e --silent --scope machine --accept-package-agreements --accept-source-agreements | Out-Null
-        }
         if (-not (Test-Path $orgbExe)) {
             $msi = Join-Path $env:TEMP 'OpenRGB.msi'
-            Get-Download 'https://github.com/CalcProgrammer1/OpenRGB/releases/download/release_1.1/OpenRGB_1.1_Windows_64_8e16de2.msi' $msi
+            Get-HelperFile OpenRGB $msi
             Start-Process msiexec.exe -ArgumentList "/i `"$msi`" /qn /norestart" -Wait
             Remove-Item $msi -ErrorAction SilentlyContinue
         }
