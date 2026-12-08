@@ -36,6 +36,15 @@ try {
     # what only the newer version has; that is still in the ZIP it came from
     foreach ($f in @(Get-GlassDeckFiles $pc)) { if ($files -notcontains $f) { Remove-Item -LiteralPath (Join-Path $pc $f) -Force } }
     Copy-GlassDeckFiles $copy $pc $files
+    # The tablet knows this PC by these two now. The old version ignores and keeps
+    # them, and after another update the tablet still accepts the PC.
+    $then = Get-Content -LiteralPath $config -Raw -Encoding UTF8 | ConvertFrom-Json
+    $newer = Join-Path $pc 'config.newer.json'
+    if (Test-Path -LiteralPath $newer) {
+        $now = Get-Content -LiteralPath $newer -Raw -Encoding UTF8 | ConvertFrom-Json
+        foreach ($k in 'pcId', 'pairKey') { if ($now.$k -and -not $then.$k) { $then | Add-Member -NotePropertyName $k -NotePropertyValue $now.$k -Force } }
+        ConvertTo-Json -InputObject $then -Depth 20 | Set-Content -LiteralPath $config -Encoding UTF8
+    }
     # effects the new version set per fan header would override the old one's colours
     if (Get-ScheduledTask -TaskName 'GlassDeck Lighting' -ErrorAction SilentlyContinue) {
         Stop-ScheduledTask -TaskName 'GlassDeck Lighting'
@@ -46,6 +55,7 @@ try {
     Start-ScheduledTask -TaskName 'GlassDeck'
     if (Wait-GlassDeck $pc) {
         Write-Host "  GlassDeck $was is running again." -ForegroundColor Green
+        Write-Host "  If the tablet doesn't connect: open its Settings, enter the PIN $($then.pin) and tap Connect." -ForegroundColor Yellow
         $code = 0
     } else { Write-Host "  GlassDeck $was is back, but doesn't answer yet. Restart the PC." -ForegroundColor Yellow }
 } catch {
