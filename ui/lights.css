@@ -1,0 +1,16 @@
+/* Lighting: the header button on the card, and the header sheet (ui/lights.js) */
+.ctl .pill-btn.attn { border-color: rgba(245, 165, 36, .5); color: var(--amber); }
+.c-sub.attn { color: var(--amber); }
+.lh-state { margin: 4px 0 0; font-size: 15px; font-weight: 600; }
+.lh-state.attn { color: var(--amber); }
+.lh-grid { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 20px; }
+.lh-step { display: flex; gap: 6px; }
+.lh-step .key { width: 52px; height: 50px; font-size: 14px; font-weight: 700; }
+.sheet .lh-step input { width: 84px; padding: 0; text-align: center; font-family: var(--mono); font-size: 20px; }
+.lh-how { margin: 14px 0 0; min-height: 52px; font-size: 13.5px; }
+.lh-how b { color: var(--ink); }
+.lh-how b.lh-red { color: #ff5a52; }
+.lh-how b.lh-blue { color: #6ea8ff; }
+.sheet .lh-foot { margin-bottom: 0; }
+.lh-foot [data-save] { margin-left: auto; min-width: 120px; }
+@media (max-width: 700px) { .lh-grid { grid-template-columns: minmax(0, 1fr); } }

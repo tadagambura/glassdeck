@@ -1365,6 +1365,7 @@ function Get-State {
         fanProfile = if ($script:FanProfile) { $script:FanProfile } else { $cooling.fanMode }
         cooling    = $cooling
         rgb        = $script:RgbColor
+        lights     = Get-LightsState
     }
 }
 
@@ -1469,6 +1470,12 @@ function Invoke-Request($ctx) {
             Send-Json $ctx 200 @{ ok = $true; message = "Added $([IO.Path]::GetFileNameWithoutExtension($file))"; file = $file; sounds = (Get-SoundList) }; return
         }
         '^GET /lights/report$' { Send-Json $ctx 200 (Get-LightsReport); return }
+        '^GET /lights$' { Send-Json $ctx 200 (Get-Lights ($req.QueryString['fresh'] -eq '1')); return }
+        '^POST /lights$' {
+            $b = Read-Body $ctx
+            $msg = Invoke-Lights $b
+            Send-Json $ctx 200 @{ ok = $true; message = $msg; lights = (Get-Lights) }; return
+        }
         '^GET /mixer$' { Send-Json $ctx 200 (Get-Mixer); return }
         '^POST /mixer$' {
             $b = Read-Body $ctx
@@ -1533,7 +1540,7 @@ try {
     while ($listener.IsListening) {
         $task = $listener.GetContextAsync()
         # fan curves keep running between requests, tablet or not
-        while (-not $task.AsyncWaitHandle.WaitOne(500)) { try { Update-Cooling } catch { }; try { Update-Sounds } catch { } }
+        while (-not $task.AsyncWaitHandle.WaitOne(500)) { try { Update-Cooling } catch { }; try { Update-Sounds } catch { }; try { Update-Lights } catch { } }
         $ctx = $task.GetAwaiter().GetResult()
         try {
             Invoke-Request $ctx
@@ -1541,6 +1548,7 @@ try {
             try { Send-Json $ctx 400 @{ error = $_.Exception.Message } } catch { }
         }
         try { Update-Cooling } catch { }
+        try { Update-Lights } catch { }
     }
 } finally {
     # hand every header back to the BIOS when GlassDeck stops
