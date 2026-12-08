@@ -359,6 +359,8 @@ impl Client {
             p.remove(&id);
         }
         match r {
+            // the session ended before the PC answered: not a refusal by the PC
+            Ok(Ok(Err(_))) if self.closed.is_cancelled() => Err(ClientError::Closed),
             Ok(Ok(r)) => r.map_err(ClientError::Rpc),
             Ok(Err(_)) => Err(ClientError::Closed),
             Err(_) => Err(ClientError::Connect("The PC didn't answer in time.".into())),
