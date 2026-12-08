@@ -3,7 +3,7 @@ rem Double-click this once. It asks for admin, sets GlassDeck up and shows the P
 rem After that GlassDeck starts by itself, hidden, every time you log on.
 if not exist "%~dp0GlassDeck.ps1" goto inzip
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0install.ps1"
-exit /b
+exit /b %errorlevel%
 
 :inzip
 echo.

@@ -26,6 +26,16 @@ try {
     if ($a -match '^n') { $code = 0; return }
 
     Stop-GlassDeck $pc
+    # Apps that PC audio turned down get their own volume back, as in uninstall.ps1:
+    # the old version can't do that. The file stays while some of them are closed.
+    $volumes = Join-Path $pc 'app-volumes.txt'
+    if (Test-Path -LiteralPath $volumes) {
+        try {
+            Add-Type -Path (Join-Path $pc 'GlassDeck.Audio.cs'), (Join-Path $pc 'GlassDeck.Mix.cs') -IgnoreWarnings
+            (New-Object GlassDeckPcLevel (New-Object GlassDeckWindowsApps), $volumes).Tick()
+        } catch { }
+        if (Test-Path -LiteralPath $volumes) { Write-Host '  Some apps were closed and may still be quiet: turn them up in Settings > System > Sound > Volume mixer.' -ForegroundColor DarkYellow }
+    }
     $display = Join-Path $pc 'install.display.ps1'
     if (Test-Path -LiteralPath $display) {
         try { . $display; Remove-GlassDeckDisplay } catch { Write-Warning "Extra Display wasn't removed completely: $($_.Exception.Message)" }
@@ -33,7 +43,7 @@ try {
     $cable = @(Get-PnpDevice -Class MEDIA -ErrorAction SilentlyContinue | Where-Object { $_.FriendlyName -like 'VB-Audio Virtual Cable*' }).Count
     $config = Join-Path $pc 'config.json'
     if (Test-Path -LiteralPath $config) { [IO.File]::Copy($config, (Join-Path $pc 'config.newer.json'), $true) }
-    $files = @(Get-ChildItem -LiteralPath $copy -Recurse -File -Force | Where-Object { $_.Name -notlike '*.log' -and $_.Name -ne 'config.newer.json' } | ForEach-Object { $_.FullName.Substring($copy.Length + 1) })
+    $files = @(Get-ChildItem -LiteralPath $copy -Recurse -File -Force | Where-Object { $_.Name -eq 'config.json' -or -not (Test-GlassDeckOwnFile $_.Name) } | ForEach-Object { $_.FullName.Substring($copy.Length + 1) })
     # what only the newer version has; that is still in the ZIP it came from
     foreach ($f in @(Get-GlassDeckFiles $pc)) { if ($files -notcontains $f) { Remove-Item -LiteralPath (Join-Path $pc $f) -Force } }
     Copy-GlassDeckFiles $copy $pc $files
