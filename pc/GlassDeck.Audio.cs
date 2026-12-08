@@ -328,6 +328,18 @@ public static class GlassDeckAudio
         return d == null ? null : IdOf(d);
     }
 
+    // role: 0 = games and system sounds, 1 = music and films, 2 = calls
+    public static string DefaultId(int flow, int role)
+    {
+        IMMDevice d;
+        return Enumerator().GetDefaultAudioEndpoint(flow, role, out d) < 0 || d == null ? null : IdOf(d);
+    }
+
+    public static void SetDefault(string id, int role)
+    {
+        Check(((IPolicyConfig)new PolicyConfigCom()).SetDefaultEndpoint(id, role), "SetDefaultEndpoint");
+    }
+
     // How loud an output is right now, its volume and its mute.
     internal static void OutputNow(string deviceId, out float peak, out float volume, out bool muted)
     {

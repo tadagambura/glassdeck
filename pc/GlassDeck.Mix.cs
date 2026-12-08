@@ -420,6 +420,19 @@ public static class GlassDeckMixPick
         return null;
     }
 
+    // Installing a cable can make it the default device. The id to go back
+    // to, or null when the default is fine or the old device isn't there.
+    public static string Undo(IList<GlassDeckAudioDevice> list, string nowId, string beforeId, string beforeName)
+    {
+        foreach (GlassDeckAudioDevice d in list)
+        {
+            if (d.Id != nowId || !IsVirtual(d.Name)) continue;
+            GlassDeckAudioDevice b = Saved(list, beforeId, beforeName);
+            return b == null || IsVirtual(b.Name) ? null : b.Id;
+        }
+        return null;
+    }
+
     // Where the cable comes out: what friends' apps record from.
     public static GlassDeckAudioDevice OtherEnd(IList<GlassDeckAudioDevice> inputs, string cable)
     {

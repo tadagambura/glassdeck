@@ -687,6 +687,7 @@ function Get-SoundList {
 }
 
 function Update-Sounds {
+    try { Repair-SoundDefaults } catch { }
     Stop-LostHolds
     foreach ($f in @($script:Playing.Keys)) {
         $a = $script:Playing[$f].alias

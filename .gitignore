@@ -2,6 +2,7 @@
 pc/config.json
 pc/*.log
 pc/app-volumes.txt*
+pc/sound-before.json
 # Helpers install.ps1 downloads (LibreHardwareMonitor)
 tools/
 

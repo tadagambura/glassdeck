@@ -228,6 +228,10 @@ public static class GlassDeckMixTests
         That(IdOf(GlassDeckMixPick.Real(ins, "co", "CABLE Output (VB-Audio Virtual Cable)")) == "none", "refuses the cable as mic");
         That(IdOf(GlassDeckMixPick.Real(ins, "old", "Microphone (4-ME6S)")) == "mic", "same mic in another USB port");
         That(IdOf(GlassDeckMixPick.Real(plain, "gone", "Other headset")) == "none", "waits for the chosen headset");
+        That(GlassDeckMixPick.Undo(outs, "ci", "hs", "") == "hs", "the cable became the default: back to the headset");
+        That(GlassDeckMixPick.Undo(outs, "ci", "old", "Headphones (HyperX Cloud II)") == "hs", "also under a new id");
+        That(GlassDeckMixPick.Undo(outs, "hs", "other", "") == null, "a real default is left alone");
+        That(GlassDeckMixPick.Undo(outs, "ci", "gone", "Gone") == null && GlassDeckMixPick.Undo(outs, "ci", "vm", "") == null, "nothing better: leave it");
         Say("devices: picks and refusals");
     }
 
