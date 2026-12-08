@@ -42,6 +42,24 @@ jobs:
       - name: Self-test (compiles native helpers, reads layout and state)
         run: powershell -NoProfile -ExecutionPolicy Bypass -File pc/GlassDeck.ps1 -SelfTest
 
+      - name: Sound defaults are noted before VB-CABLE, and the note is kept until a restart
+        run: |
+          Add-Type -Path pc\GlassDeck.Audio.cs, pc\GlassDeck.Mix.cs -IgnoreWarnings
+          $SoundTest = Join-Path $PWD 'pc\sound-before.json'
+          . .\pc\install.sound.ps1
+          if (Test-SoundCable) { throw 'No cable expected here' }
+          Save-SoundDefaults $SoundTest
+          Get-Content $SoundTest
+          . .\pc\GlassDeck.Mix.ps1
+          $script:SoundSince = (Get-Date).AddMinutes(-10)
+          Repair-SoundDefaults
+          if (-not (Test-Path $SoundTest)) { throw 'The note was dropped before the restart' }
+          $n = Get-Content $SoundTest -Raw | ConvertFrom-Json
+          $n.boot = '2026-01-01T00:00:00'; $n | ConvertTo-Json -Depth 5 | Set-Content $SoundTest -Encoding UTF8
+          $script:SoundLook = [datetime]::MinValue
+          Repair-SoundDefaults
+          if (Test-Path $SoundTest) { throw 'The note was kept after the restart' }
+
       - name: Voice chat mixer (no sound hardware needed)
         run: |
           Add-Type -Path pc\GlassDeck.Audio.cs, pc\GlassDeck.Mix.cs, dev\mix-tests.cs -IgnoreWarnings

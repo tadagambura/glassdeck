@@ -1,0 +1,45 @@
+# Is the VB-CABLE package that install.sound.ps1 pins still there, unchanged
+# and signed by its author? Downloads and checks it. Never runs or installs it.
+name: VB-CABLE package
+
+on:
+  push:
+    paths: ['.github/workflows/sound-cable.yml', 'pc/install.sound.ps1']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: VB-CABLE signature (no install)
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download, hash and verify
+        run: |
+          $ErrorActionPreference = 'Stop'
+          . .\pc\install.sound.ps1
+          $dir = Join-Path $env:RUNNER_TEMP 'cable'
+          New-Item -ItemType Directory $dir | Out-Null
+          $setup = Get-SoundCable $dir
+          $s = Get-AuthenticodeSignature $setup
+          Write-Host "setup: $($s.Status) | $($s.SignerCertificate.Subject) | issued by $($s.SignerCertificate.Issuer)"
+          $c = Get-AuthenticodeSignature (Join-Path (Split-Path $setup) 'vbaudio_cable64_win10.sys')
+          Write-Host "Windows 10/11 driver: $($c.Status) | $($c.SignerCertificate.Subject)"
+          if ($c.Status -ne 'Valid') { throw 'The driver is not validly signed' }
+
+          # a package that changed, or somebody else's signature, must be refused
+          foreach ($case in 'sha', 'signer') {
+            $d = Join-Path $env:RUNNER_TEMP $case; New-Item -ItemType Directory $d | Out-Null
+            . .\pc\install.sound.ps1
+            if ($case -eq 'sha') { $CableSha = '0' * 64 } else { $CableSigner = 'SOMEBODY ELSE' }
+            $why = $null
+            try { $null = Get-SoundCable $d } catch { $why = $_.Exception.Message }
+            if (-not $why) { throw "Accepted the wrong $case" }
+            Write-Host "wrong $case refused: $why"
+          }
+          if (Test-SoundCable) { throw 'The cable is installed, but nothing here may install it' }

@@ -35,6 +35,29 @@ function Start-Mix {
     $script:PcLevel.Start()
 }
 
+# After install.sound.ps1 added the cable: if Windows made it the default
+# speaker or mic, go back to the one that was in use. Watches until two
+# minutes after the first start that follows a restart of the PC, because that
+# is when the cable first appears.
+$SoundBefore = Join-Path $PSScriptRoot 'sound-before.json'
+$script:SoundLook = [datetime]::MinValue
+$script:SoundSince = Get-Date
+function Repair-SoundDefaults {
+    if ((Get-Date) -lt $script:SoundLook) { return }
+    $script:SoundLook = (Get-Date).AddSeconds(5)
+    if (-not (Test-Path $SoundBefore)) { return }
+    $was = Get-Content $SoundBefore -Raw -Encoding UTF8 | ConvertFrom-Json
+    foreach ($d in @($was.defaults)) {
+        $list = [GlassDeckAudioDevice[]]@([GlassDeckAudio]::Devices([int]$d.flow))
+        $id = [GlassDeckMixPick]::Undo($list, [GlassDeckAudio]::DefaultId([int]$d.flow, [int]$d.role), [string]$d.id, [string]$d.name)
+        if ($id) { [GlassDeckAudio]::SetDefault($id, [int]$d.role) }
+    }
+    $boot = (Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToUniversalTime()
+    $then = [datetime]::Parse([string]$was.boot, [Globalization.CultureInfo]::InvariantCulture, 'AssumeUniversal, AdjustToUniversal')
+    # the clock can be set right at start-up, which moves the boot time a little
+    if (($boot - $then).TotalSeconds -gt 60 -and ((Get-Date) - $script:SoundSince).TotalMinutes -gt 2) { Remove-Item $SoundBefore }
+}
+
 function Stop-Mix {
     if ($script:PcLevel) { $script:PcLevel.Stop() }
     [GlassDeckMix]::Shutdown()
