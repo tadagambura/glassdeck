@@ -86,7 +86,8 @@ To keep the address from changing at all, reserve one for the PC in the router (
 - Sounds live in **Music\GlassDeck Sounds** on the PC. Anything dropped in there shows up as a pad.
 - **Add sounds** on the tablet: browse [Myinstants](https://www.myinstants.com) or [Pixabay](https://pixabay.com/sound-effects/) inside the app and tap a sound's *Download* button, paste a link to an MP3, or pick a file on the tablet. MP3, WAV, M4A or WMA, up to 8 MB.
 - Tap a pad to play it on the PC; tap it again to stop. Hold a pad to rename it, set its volume and colour, move it, or delete it (to the Recycle Bin).
-- Sounds play through Windows' default speakers or headset, so friends in Discord don't hear them. Sending them into a call needs an audio router such as [VoiceMeeter](https://vb-audio.com/Voicemeeter/) that mixes them into the mic; GlassDeck doesn't set that up.
+- Sounds play through Windows' default speakers or headset. To let friends in Discord hear them too, say yes to VB-CABLE in `install.cmd`, restart the PC, and turn on **Sound → Friends** on the tablet. Step by step: [docs/SOUND-FIRST-RUN.md](docs/SOUND-FIRST-RUN.md).
+- **With [VoiceMeeter](https://vb-audio.com/Voicemeeter/):** GlassDeck doesn't need it and never changes it. While it runs, it normally keeps the headset for itself; GlassDeck then says so and tries again every second, and friends still hear the sounds. *Same as Windows* never picks a VoiceMeeter device, so choose your own mic and headset under Friends. PC audio doesn't change apps that play into VoiceMeeter.
 
 ### If it won't connect
 
