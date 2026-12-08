@@ -432,11 +432,12 @@ impl DisplayModule {
                 let live = CancellationToken::new();
                 let moved = Arc::new(Notify::new());
                 if let Some((dc, prev)) = keep.clone() {
-                    let (moved, ended) = (moved.clone(), e2.stop.clone());
+                    let (moved, ended, bus) = (moved.clone(), e2.stop.clone(), bus.clone());
                     tokio::spawn(when_live(live.clone(), e2.stop.clone(), async move {
                         // listen first, so our own change is heard too
                         let changes = dc.changes().await;
-                        place_virtual(dc, prev, side).await;
+                        place_virtual(dc.clone(), prev, side).await;
+                        tokio::spawn(follow_pointer(bus, dc, ended.clone()));
                         match changes {
                             Ok(c) => tell_moves(c, moved, ended).await,
                             Err(e) => {
@@ -609,6 +610,41 @@ async fn tell_moves<S: futures::Stream + Unpin>(mut changes: S, moved: Arc<Notif
     }
 }
 
+/// Keeps the pointer in the extra display's picture ([`mutter::PointerFollower`])
+/// until it closes. A layout change can end the capture, so it starts again then.
+async fn follow_pointer(bus: zbus::Connection, dc: Arc<layout::DisplayConfig>, ended: CancellationToken) {
+    let moved = Arc::new(Notify::new());
+    moved.notify_one(); // the first start
+    match dc.changes().await {
+        Ok(c) => drop(tokio::spawn(tell_moves(c, moved.clone(), ended.clone()))),
+        Err(e) => tracing::warn!(%e, "can't follow layout changes for the pointer"),
+    }
+    let mut now: Option<mutter::PointerFollower> = None;
+    loop {
+        tokio::select! {
+            () = ended.cancelled() => break,
+            () = moved.notified() => {}
+        }
+        if let Some(f) = now.take() {
+            f.stop().await;
+        }
+        let on = dc.state().await.map(|st| layout::virtual_connectors(&st)).unwrap_or_default();
+        if on.is_empty() {
+            continue;
+        }
+        match mutter::PointerFollower::start(&bus, &on).await {
+            Ok(f) => {
+                tracing::info!(?on, "extra display: the pointer is drawn into the picture");
+                now = Some(f);
+            }
+            Err(e) => tracing::warn!(%e, "extra display: the pointer may lag, GNOME refused to draw it"),
+        }
+    }
+    if let Some(f) = now {
+        f.stop().await;
+    }
+}
+
 /// After the Extra Display monitor is gone, makes sure the real screens are
 /// exactly as before it started (GNOME normally restores its saved layout;
 /// this covers the times it doesn't).
@@ -696,6 +732,7 @@ async fn stream(
     let mut buf = vec![0u8; 256 * 1024];
     let mut heard = Instant::now();
     let mut sent = 0u64;
+    let mut held = 0u64;
     let mut tick = tokio::time::interval(Duration::from_secs(1));
     let reason = loop {
         let mut aus = Vec::new();
@@ -723,12 +760,12 @@ async fn stream(
                 Some(text) => {
                     heard = Instant::now();
                     if let Some(r) = input.handle(vm, &text).await
-                        && let Some(kbps) = abr.report(r, Instant::now())
+                        && let Some(kbps) = abr.report(abr::Report { held, ..r }, Instant::now())
                     {
                             // a new encoder at the new rate; its first frame is a key frame
                             match encoder::Encoder::spawn(kind, vm.node, width, height, q.max_fps, kbps) {
                                 Ok(e) => {
-                                    tracing::info!(kbps, ?r, "extra display: new bitrate");
+                                    tracing::info!(kbps, held, ?r, "extra display: new bitrate");
                                     enc = e;
                                     split = h264::AuSplitter::default();
                                     need_key = true;
@@ -770,7 +807,10 @@ async fn stream(
                     live.cancel();
                 }
                 // the deck is behind: drop frames until the next key frame
-                Err(tokio::sync::mpsc::error::TrySendError::Full(_)) => need_key = true,
+                Err(tokio::sync::mpsc::error::TrySendError::Full(_)) => {
+                    held += 1;
+                    need_key = true;
+                }
                 Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) => {
                     tracing::info!("extra display stream: the connection's sender closed");
                     return;
@@ -778,7 +818,7 @@ async fn stream(
             }
         }
     };
-    tracing::info!(frames = sent, seconds = t0.elapsed().as_secs(), "extra display: video sent");
+    tracing::info!(frames = sent, held, seconds = t0.elapsed().as_secs(), "extra display: video sent");
     if let Some(r) = reason {
         tracing::info!(reason = r, "extra display stream ended");
         let _ = tokio::time::timeout(Duration::from_secs(1), conn.out.send(bye(r))).await;

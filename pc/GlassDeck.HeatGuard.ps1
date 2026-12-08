@@ -77,6 +77,7 @@ function Receive-HeatGuard {
 # Tells the guard which headers it may speed up.
 function Send-HeatGuard($pumps, [string]$source) {
     $script:Guard.source = $source
-    $script:Guard.fans = @($script:CoolLast.Keys | Where-Object { $pumps -notcontains $_ })
+    # also one that is still waiting to be set again (GlassDeck.FanReset.ps1)
+    $script:Guard.fans = @(@($script:CoolLast.Keys) + @($script:CoolNudge.Keys) | Select-Object -Unique | Where-Object { $pumps -notcontains $_ })
     $script:Guard.beat = [datetime]::UtcNow
 }
