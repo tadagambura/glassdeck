@@ -63,6 +63,19 @@ jobs:
       - name: Fans and pump after a sensor restart or sleep (pretend sensors)
         run: powershell -NoProfile -ExecutionPolicy Bypass -File dev/cooling.test.ps1
 
+      - name: Going back or uninstalling names the apps that are still turned down
+        run: |
+          . .\pc\install.sound.ps1
+          $pc = Join-Path $env:RUNNER_TEMP 'Tao [1]\pc'
+          [void][IO.Directory]::CreateDirectory($pc)
+          foreach ($f in 'GlassDeck.Audio.cs', 'GlassDeck.Mix.cs') { [IO.File]::Copy("$PWD\pc\$f", "$pc\$f") }
+          if (Restore-AppVolumes $pc 6>&1) { throw 'Nothing was turned down, so it should say nothing' }
+          [IO.File]::WriteAllText("$pc\app-volumes.txt", "0.6`t0.5`t1`t{0.0.0.00000000}.{x}|spotify`r`n")
+          $said = (Restore-AppVolumes $pc 3>&1 6>&1 | Out-String)
+          $said
+          if ($said -notmatch 'spotify: 60' -or $said -match "Couldn't") { throw 'It should name spotify and its own level' }
+          if (-not [IO.File]::Exists("$pc\app-volumes.txt")) { throw 'The note has to stay for a closed app' }
+
       - name: Voice chat mixer (no sound hardware needed)
         run: |
           Add-Type -Path pc\GlassDeck.Audio.cs, pc\GlassDeck.Mix.cs, dev\mix-tests.cs -IgnoreWarnings
@@ -575,6 +588,26 @@ jobs:
           Get-Content out.log, err.log
           exit $code
 
+  pc-update:
+    name: PC server, update from 0.1.0 (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install 0.1.0, use it, update it, go back, update again
+        run: |
+          # the version on Tao's PC, and this one, as GitHub's ZIP has them
+          $old = '05f4ef148ded6881577330de166b5c9c07ae1a2b'
+          git fetch --quiet --depth 1 origin $old
+          foreach ($z in @($old, 'old'), @('HEAD', 'new')) {
+            git -c core.autocrlf=false archive --format=zip --prefix=glassdeck-main/ -o "$env:RUNNER_TEMP\$($z[1]).zip" $z[0]
+            if ($LASTEXITCODE) { throw "Couldn't make $($z[1]).zip" }
+          }
+          dev\update-check.ps1 -OldZip "$env:RUNNER_TEMP\old.zip" -NewZip "$env:RUNNER_TEMP\new.zip" -Work C:\gd-update
+
   web:
     name: Tablet UI and layout
     runs-on: ubuntu-latest
@@ -780,31 +813,7 @@ jobs:
           $msi + $exe | ForEach-Object { Write-Host "$($_.Name): $([math]::Round($_.Length / 1MB, 1)) MB" }
       - name: Launching it again shows the open window, not a second copy
         shell: pwsh
-        run: |
-          Add-Type -Namespace W -Name U -MemberDefinition '[DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h); [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int n);'
-          $app = (Resolve-Path target/release/glassdeck-deck.exe).Path
-          function Running { @(Get-Process glassdeck-deck -ErrorAction SilentlyContinue) }
-          function WaitFor($what, [scriptblock]$ok) {
-            for ($i = 0; $i -lt 120; $i++) { if (& $ok) { return }; Start-Sleep -Milliseconds 500 }
-            throw "Timed out waiting for: $what (running: $((Running).Count))"
-          }
-          try {
-            # five quick taps, like during a slow login
-            1..5 | ForEach-Object { Start-Process $app }
-            WaitFor 'one copy with a window' { $r = Running; $r.Count -eq 1 -and $r[0].MainWindowHandle -ne 0 }
-            Start-Sleep 3
-            $first = Running
-            if ($first.Count -ne 1) { throw "$($first.Count) copies are running" }
-            $h = $first[0].MainWindowHandle
-            [W.U]::ShowWindow($h, 6) | Out-Null
-            WaitFor 'the window to minimise' { [W.U]::IsIconic($h) }
-            $again = Start-Process $app -PassThru
-            if (-not $again.WaitForExit(30000)) { throw 'The second launch is still running' }
-            WaitFor 'the open window to come back' { -not [W.U]::IsIconic($h) }
-            $now = Running
-            if ($now.Count -ne 1 -or $now[0].Id -ne $first[0].Id) { throw 'The first copy was replaced or joined' }
-            Write-Host 'One copy, and launching again restored its window'
-          } finally { Running | Stop-Process -Force }
+        run: ../dev/deck-again-check.ps1 -App target/release/glassdeck-deck.exe
       - uses: actions/upload-artifact@v4
         with:
           name: GlassDeck-deck-windows

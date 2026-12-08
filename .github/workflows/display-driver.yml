@@ -8,6 +8,8 @@ on:
     paths:
       - '.github/workflows/display-driver.yml'
       - 'pc/install.display.ps1'
+      - 'pc/install.update.ps1'
+      - 'pc/go-back.*'
       - 'pc/GlassDeck.Display*'
       - 'pc/GlassDeck.VirtualMonitor.cs'
       - 'dev/display-driver-check.mjs'
@@ -89,4 +91,27 @@ jobs:
           if (Get-PnpDevice -InstanceId 'SWD\GLASSDECK\*' -ErrorAction SilentlyContinue) { $left += 'device' }
           if ($left) { throw "Left behind: $($left -join ', ')" }
           Write-Host 'Nothing left behind'
+          $global:LASTEXITCODE = 0
+      - name: Update 0.1.0, say yes to Extra Display, and go back
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $sha = '05f4ef148ded6881577330de166b5c9c07ae1a2b'     # the last 0.1.0
+          git fetch -q --depth 1 origin $sha
+          $root = "$env:RUNNER_TEMP\Old GlassDeck"; $zip = "$env:RUNNER_TEMP\New GlassDeck"
+          git archive -o "$env:RUNNER_TEMP\old.zip" $sha pc; Expand-Archive "$env:RUNNER_TEMP\old.zip" $root
+          git archive -o "$env:RUNNER_TEMP\new.zip" HEAD pc; Expand-Archive "$env:RUNNER_TEMP\new.zip" $zip
+          function Version { for ($i = 0; $i -lt 60; $i++) { try { return (Invoke-RestMethod http://localhost:8787/hello -TimeoutSec 3).version } catch { Start-Sleep -Milliseconds 500 } } }
+          '' | powershell -NoProfile -ExecutionPolicy Bypass -File "$root\pc\install.ps1" -NoExtras
+          if ((Version) -ne '0.1.0') { throw 'The old version does not run' }
+          '' | powershell -NoProfile -ExecutionPolicy Bypass -File "$zip\pc\install.ps1" -NoExtras
+          $now = Version; Write-Host "after the update: $now"
+          if ($now -eq '0.1.0' -or -not $now) { throw 'Not updated' }
+          'yes' | powershell -NoProfile -ExecutionPolicy Bypass -Command ". '$root\pc\install.display.ps1'; Install-GlassDeckDisplay"
+          . .\pc\install.display.ps1
+          if (-not @(Get-DisplayDriverInf).Count -or -not (Get-ScheduledTask $DisplayName -ErrorAction SilentlyContinue)) { throw 'Typing yes did not install Extra Display' }
+          'yes', '' | cmd /c "`"$root\GlassDeck 0.1.0 (before update)\Go back to this version.cmd`""
+          $now = Version; Write-Host "after going back: $now"
+          if ($now -ne '0.1.0') { throw 'Not back' }
+          if (@(Get-DisplayDriverInf).Count -or (Get-ScheduledTask $DisplayName -ErrorAction SilentlyContinue) -or (Test-Path $DisplayDir) -or (Test-Path $DisplayKey)) { throw 'Going back left some of Extra Display' }
+          Write-Host 'Going back removed Extra Display, and 0.1.0 runs'
           $global:LASTEXITCODE = 0

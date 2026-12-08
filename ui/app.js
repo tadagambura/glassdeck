@@ -3,7 +3,7 @@
    normal browser for development. */
 'use strict';
 
-const VERSION = '0.2.0';
+const VERSION = '0.3.0';
 const DEFAULT_PORT = 8787;
 const BUNDLED = new Set(Object.keys(window.ICONS || {}));
 const N = window.Native || null;

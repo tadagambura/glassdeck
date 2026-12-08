@@ -32,4 +32,9 @@
 .lx-ask[hidden] { display: none; }
 .lx-ask p { margin: 0; flex: 1; font-size: 14px; line-height: 1.4; }
 .lx-ask .btn { flex: none; }
-@media (max-width: 700px) { .lx-tune { grid-template-columns: minmax(0, 1fr); gap: 14px; } .lx-ask { flex-wrap: wrap; } }
+.lx-prof { display: flex; align-items: center; gap: 12px; min-height: 46px; margin-top: 20px; padding-top: 18px; border-top: 1px solid var(--line); }
+.lx-prof > span { flex: none; max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; color: var(--ink-3); }
+.lx-prof > span + .btn { margin-left: auto; }
+.lx-prof .btn { flex: none; padding: 0 18px; }
+.sheet .lx-prof input { flex: 1; width: 0; height: 46px; }
+@media (max-width: 700px) { .lx-prof { flex-wrap: wrap; } .lx-tune { grid-template-columns: minmax(0, 1fr); gap: 14px; } .lx-ask { flex-wrap: wrap; } }
