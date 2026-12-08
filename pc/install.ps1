@@ -10,8 +10,10 @@
   - offers VB-CABLE, a virtual microphone, so friends hear the soundboard
   - offers Extra Display (the tablet as one more monitor), which needs a driver
   Pass -NoExtras to skip the helpers, VB-CABLE and Extra Display.
+  An older GlassDeck in another folder is updated there (install.update.ps1);
+  -OldVersion is where that put the copy of the old one.
 #>
-param([switch]$NoExtras)
+param([switch]$NoExtras, [string]$OldVersion)
 $ErrorActionPreference = 'Stop'
 $here = $PSScriptRoot
 $server = Join-Path $here 'GlassDeck.ps1'
@@ -20,6 +22,30 @@ $me = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]:
 if (-not $me.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
     $extra = if ($NoExtras) { ' -NoExtras' } else { '' }
     Start-Process powershell.exe -Verb RunAs -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`"$extra"
+    return
+}
+
+. (Join-Path $here 'install.update.ps1')
+try {
+    $update = Update-GlassDeck $here
+    # Off while LibreHardwareMonitor restarts below: a running server would take the
+    # board's own fan and pump speeds for someone else's choice, and save that.
+    if (-not $update) { Stop-GlassDeck $here }
+}
+catch {
+    Write-Host "  $($_.Exception.Message)" -ForegroundColor Red
+    Read-Host 'Press Enter to close' | Out-Null
+    exit 1
+}
+if ($update) {
+    try { & (Join-Path $update.Pc 'install.ps1') -NoExtras:$NoExtras -OldVersion $update.Old }
+    catch {
+        Write-Host "  The new version is in place, but setting it up stopped: $($_.Exception.Message)" -ForegroundColor Red
+        if ($update.Old) { Write-Host "  Run install.cmd again, or double-click 'Go back to this version' in $($update.Old)" }
+        Start-ScheduledTask -TaskName 'GlassDeck' -ErrorAction SilentlyContinue
+        Read-Host 'Press Enter to close' | Out-Null
+        exit 1
+    }
     return
 }
 
@@ -134,9 +160,12 @@ if (-not $NoExtras) {
             Start-Process msiexec.exe -ArgumentList "/i `"$msi`" /qn /norestart" -Wait
             Remove-Item $msi -ErrorAction SilentlyContinue
         }
-        if (Test-Path $orgbExe) {
+        $orgbArgs = '--server --server-host 127.0.0.1 --startminimized'
+        if (Test-LightingRunning $orgbExe $orgbArgs) {
+            Write-Host '  Lighting is running already.' -ForegroundColor Green
+        } elseif (Test-Path $orgbExe) {
             Get-Process OpenRGB -ErrorAction SilentlyContinue | Stop-Process -Force
-            Register-Helper 'GlassDeck Lighting' $orgbExe '--server --server-host 127.0.0.1 --startminimized'
+            Register-Helper 'GlassDeck Lighting' $orgbExe $orgbArgs
             Write-Host '  Lighting is ready.' -ForegroundColor Green
         } else { [void]$notes.Add("OpenRGB didn't install. Lighting won't work until it's at $orgbExe.") }
     } catch {
@@ -148,7 +177,14 @@ if (-not $NoExtras) {
     if ($gcc) {
         [void]$notes.Add('GIGABYTE Control Center is installed. Both can stay: whoever changed the fans or lights last is in charge, and the tablet backs off when Control Center changes a fan. GIGABYTE mode on the tablet uses your Smart Fan profiles.')
     }
+}
 
+# Creates config.json and the PIN on first run
+& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $server -SelfTest | Out-Null
+# Before the questions: GlassDeck runs even if someone closes this window there
+Start-ScheduledTask -TaskName 'GlassDeck'
+
+if (-not $NoExtras) {
     # VB-CABLE, so friends hear the soundboard: asks first
     try {
         . (Join-Path $here 'install.sound.ps1')
@@ -166,10 +202,8 @@ if (-not $NoExtras) {
     }
 }
 
-# Creates config.json and the PIN on first run
-& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $server -SelfTest | Out-Null
-Stop-ScheduledTask -TaskName 'GlassDeck' -ErrorAction SilentlyContinue
-Start-ScheduledTask -TaskName 'GlassDeck'
+if ($OldVersion) { [void]$notes.Add("The old version is in $OldVersion. If something doesn't work, double-click 'Go back to this version' there.") }
+if (-not (Wait-GlassDeck $here)) { [void]$notes.Add("GlassDeck doesn't answer yet. Restart the PC. If that doesn't help, run start.cmd in $here to see why.") }
 
 $pin = (Get-Content $cfg -Raw | ConvertFrom-Json).pin
 $ips = @(Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -notlike '127.*' -and $_.IPAddress -notlike '169.254.*' }).IPAddress

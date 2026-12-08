@@ -45,6 +45,11 @@ You need: the PC and the tablet on the **same Wi-Fi / home network**.
    ```
    Keep that window open for the next step. (The PIN is also in `pc\config.json`.)
 
+**Updating:** download the new ZIP, extract it into a new folder (not over the old one) and double-click `pc\install.cmd` there.
+It finds the GlassDeck you have, wherever that is, and updates it in place. The PIN, layout, fan settings and sounds stay,
+and so does the tablet's connection. You can delete the new folder afterwards.
+The old version is kept next to it in *GlassDeck 0.1.0 (before update)*, with **Go back to this version** to undo the update.
+
 ### 2. On the tablet
 
 1. Install `GlassDeck.apk` (from the latest

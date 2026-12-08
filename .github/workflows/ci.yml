@@ -585,6 +585,26 @@ jobs:
           Get-Content out.log, err.log
           exit $code
 
+  pc-update:
+    name: PC server, update from 0.1.0 (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install 0.1.0, use it, update it, go back, update again
+        run: |
+          # the version on Tao's PC, and this one, as GitHub's ZIP has them
+          $old = '05f4ef148ded6881577330de166b5c9c07ae1a2b'
+          git fetch --quiet --depth 1 origin $old
+          foreach ($z in @($old, 'old'), @('HEAD', 'new')) {
+            git -c core.autocrlf=false archive --format=zip --prefix=glassdeck-main/ -o "$env:RUNNER_TEMP\$($z[1]).zip" $z[0]
+            if ($LASTEXITCODE) { throw "Couldn't make $($z[1]).zip" }
+          }
+          dev\update-check.ps1 -OldZip "$env:RUNNER_TEMP\old.zip" -NewZip "$env:RUNNER_TEMP\new.zip" -Work C:\gd-update
+
   web:
     name: Tablet UI and layout
     runs-on: ubuntu-latest
