@@ -40,7 +40,7 @@ function Open-Cmd([string]$file, [string[]]$answers = (@('no') * 20), [switch]$A
     if ($p.ExitCode -and -not $AnyCode) { throw "FAILED: $file ended with $($p.ExitCode)" }
 }
 
-# A double-click, and somebody who closes the window when it asks about Extra Display.
+# A double-click, and somebody who closes the window at the first question about extras.
 function Close-AtQuestion([string]$file) {
     Write-Host "--- $file, closed at the question"
     $out = "$Work\closed.txt"
@@ -51,7 +51,7 @@ function Close-AtQuestion([string]$file) {
     $asked = $false
     for ($n = 0; $n -lt 240 -and -not $asked -and -not $p.HasExited; $n++) {
         Start-Sleep 1
-        $asked = [bool](Select-String -LiteralPath $out -Pattern 'Extra Display (optional)' -SimpleMatch -Quiet)
+        $asked = [bool](Select-String -LiteralPath $out -Pattern '(optional)' -SimpleMatch -Quiet)
     }
     Start-Sleep 2
     $waiting = -not $p.HasExited
@@ -139,6 +139,25 @@ function Test-Kept($before, [string]$when) {
     $wrong = 0
     try { $null = Ask GET '/layout' $null '999999' } catch { $wrong = [int]$_.Exception.Response.StatusCode }
     Check ($wrong -eq 401) "$when another PIN doesn't work"
+}
+
+# What the sound code notes beside config.json, as GlassDeckPcLevel and
+# Save-SoundDefaults write it: an app that was turned down and is closed now, and
+# the speaker from before VB-CABLE, with no restart since. GlassDeck keeps both.
+function Add-SoundNotes([string]$pc) {
+    $id = '{0.0.0.00000000}.{6f0c1d5e-0b7a-4c38-9a51-2f5f3c7be001}'
+    [IO.File]::WriteAllLines("$pc\app-volumes.txt", [string[]]@("0.7`t0.4`t1`t$id|glassdeck-test-app"))
+    $boot = (Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToUniversalTime().ToString('s')
+    ConvertTo-Json -InputObject ([ordered]@{ boot = $boot; defaults = @([ordered]@{ flow = 0; role = 0; id = $id; name = 'Headset' }) }) -Depth 5 | Set-Content -LiteralPath "$pc\sound-before.json" -Encoding UTF8
+    $script:notes = @{}
+    foreach ($f in 'app-volumes.txt', 'sound-before.json') { $script:notes[$f] = [IO.File]::ReadAllText("$pc\$f") }
+}
+function Test-SoundNotes([string]$pc, [string]$when) {
+    foreach ($f in 'app-volumes.txt', 'sound-before.json') {
+        $now = if (Test-Path -LiteralPath "$pc\$f") { [IO.File]::ReadAllText("$pc\$f") } else { '(gone)' }
+        if ($now -ne $script:notes[$f]) { Write-Host "    $f is now: $now" }
+        Check ($now -eq $script:notes[$f]) "$when $f is unchanged"
+    }
 }
 
 # ----------------------------------------------- stand-ins for the helpers
@@ -258,6 +277,7 @@ function Test-Outside([string]$when) {
 Test-Outside 'after the update'
 $infs = @(Get-ChildItem "$env:windir\INF\oem*.inf" | Where-Object { [IO.File]::ReadAllText($_.FullName) -match 'MttVDD' })
 Check (-not $infs.Count -and -not (Get-ScheduledTask -TaskName 'GlassDeck Display' -ErrorAction SilentlyContinue) -and -not (Test-Path "$env:ProgramFiles\GlassDeck Display")) 'answering no to Extra Display installs none of it'
+Check (-not @(Get-PnpDevice -Class MEDIA -ErrorAction SilentlyContinue | Where-Object { $_.FriendlyName -like 'VB-Audio Virtual Cable*' }).Count) 'and no VB-CABLE'
 $null = Ask POST '/sound' @{ op = 'volume'; value = 61 }
 Check ((Read-Json $config).soundboard.volume -eq 61) 'the new version can save its settings'
 $null = Ask POST '/sound' @{ op = 'volume'; value = 55 }
@@ -274,6 +294,12 @@ Check (-not @($files.Keys | Where-Object { $kept[$_] -ne $files[$_] }).Count) 'a
 Check (Test-Proof $pair) 'the tablet still recognises the PC'
 
 Write-Host "`n=== going back"
+Add-SoundNotes $oldPc
+Stop-GlassDeck
+Start-ScheduledTask -TaskName GlassDeck     # it reads them when it starts
+$null = Wait-Hello
+Start-Sleep 7
+Test-SoundNotes $oldPc 'with the new version running'
 Open-Cmd "$backup\$goBack" 'no', ''
 Check ((Ask GET '/hello').version -eq $newVersion -and -not @(Get-Lost $after (Read-Json $config)).Count) 'answering no changes nothing'
 Open-Cmd "$backup\$goBack" 'yes', ''
@@ -282,6 +308,7 @@ $h = Wait-Hello
 Check ($h.version -eq '0.1.0') '0.1.0 runs again'
 Test-One $oldPc 'after going back'
 Test-Kept $before 'after going back'
+Test-SoundNotes $oldPc 'after going back'
 $now = Read-Json $config
 foreach ($k in 'pcId', 'pairKey') { $now.PSObject.Properties.Remove($k) }   # kept for the next update; 0.1.0 ignores them
 $more = @(Get-Lost $now $before)
@@ -296,6 +323,7 @@ $h = Wait-Hello
 Check ($h.version -eq $newVersion) "$newVersion runs again"
 Test-One $oldPc 'after updating again'
 Test-Kept $before 'after updating again'
+Test-SoundNotes $oldPc 'after updating again'
 Check (Test-Proof $pair) 'a tablet paired before going back still recognises the PC'
 Remove-Item -LiteralPath $newRoot -Recurse -Force
 Stop-GlassDeck
@@ -307,6 +335,7 @@ Open-Cmd "$oldPc\install.cmd"
 $null = Wait-Hello
 Test-One $oldPc 'after running install.cmd where GlassDeck lives'
 Test-Kept $before 'after running install.cmd where GlassDeck lives'
+Test-SoundNotes $oldPc 'after running install.cmd where GlassDeck lives'
 
 # Another PC, as far as GlassDeck can tell.
 function Clear-GlassDeck {
