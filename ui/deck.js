@@ -348,20 +348,44 @@ async function deckConnect(fallback = true) {
   deckNav();
   deckGo(DECK.page);
   const tele = deckCap('system.telemetry');
-  if (!DECK.stop && (!tele || tele.status !== 'unsupported')) {
+  if (!DECK.stop && (!tele || tele.status !== 'unsupported')) DECK.stop = deckReadings(host);
+}
+
+/** Follows the PC's live readings until the returned function is called. Only a
+    refusal by the PC ends it: if the connection drops at any point, even before
+    the first reading, it asks again (after 2 s, then less often, up to 30 s). */
+function deckReadings(host) {
+  const REFUSED = [-32601, -32602, -32001, -32002, -32003];
+  let stop = null, timer = 0, dead = false, wait = 2000, dropped = false;
+  const down = () => { dropped = true; deckShow('offline', 'The connection dropped. Reconnecting…'); };
+  const up = () => { if (dropped) { dropped = false; deckShow('online'); } };
+  const over = (err) => {
+    stop = null;
+    if (err) deckTele({ error: err.message }); // Home and Sys Health say so
+    if (err && err.kind === 'rpc' && REFUSED.includes(err.code)) { DECK.stop = null; return; }
+    if (err && err.kind !== 'rpc') down();
+    timer = setTimeout(start, wait);
+    wait = Math.min(wait * 2, 30000);
+  };
+  async function start() {
+    let ended = false;
     try {
-      DECK.stop = await GD.subscribe(host.id, 'system.telemetry', {}, (data) => {
+      const s = await GD.subscribe(host.id, 'system.telemetry', {}, (data) => {
+        if (dead) return;
+        wait = 2000;
         deckTele(data);
       }, (status, err) => {
-        if (status === 'reconnecting') deckShow('offline', 'The connection dropped. Reconnecting…');
-        else if (status === 'live') deckShow('online');
-        else if (status === 'ended') { DECK.stop = null; if (err) toast(err.message, true); }
+        if (dead) return;
+        if (status === 'reconnecting') down();
+        else if (status === 'live') up();
+        else if (status === 'ended') { ended = true; over(err); }
       });
-    } catch (e) {
-      // the PC may not offer it, or this deck may lack the scope: Home says so
-      deckTele({ error: e.message });
-    }
+      if (dead) s();
+      else if (!ended) { stop = s; up(); }
+    } catch (e) { if (!dead) over(e); }
   }
+  start();
+  return () => { dead = true; clearTimeout(timer); if (stop) stop(); };
 }
 
 /** The sidebar card, the header and the offline bar for a connection state. */
