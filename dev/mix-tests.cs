@@ -39,6 +39,7 @@ public static class GlassDeckMixTests
         Limiter();
         Pick();
         PcLevel();
+        Beep();
         foreach (string f in new string[] { "tone.wav", "tone.mp3", "tone.m4a" }) Decode(Path.Combine(soundFolder, f));
         BadFile(soundFolder);
         NoCable();
@@ -230,17 +231,118 @@ public static class GlassDeckMixTests
         Say("devices: picks and refusals");
     }
 
+    // Windows as PC audio sees it: volumes that outlive GlassDeck.
+    class FakeApps : IGlassDeckApps
+    {
+        public Dictionary<string, float> Volumes = new Dictionary<string, float>();
+        public HashSet<string> Closed = new HashSet<string>();
+        public int DieAfter = -1;       // the process is killed before write number n
+        public Dictionary<string, float> Read()
+        {
+            Dictionary<string, float> now = new Dictionary<string, float>();
+            foreach (KeyValuePair<string, float> v in Volumes) if (!Closed.Contains(v.Key)) now[v.Key] = v.Value;
+            return now;
+        }
+        public void Write(string app, float volume)
+        {
+            if (DieAfter == 0) throw new ThreadInterruptedException("killed");
+            if (DieAfter > 0) DieAfter--;
+            if (Closed.Contains(app) || !Volumes.ContainsKey(app)) throw new InvalidOperationException("gone");
+            Volumes[app] = volume;
+        }
+        public string Text()
+        {
+            List<string> t = new List<string>();
+            foreach (KeyValuePair<string, float> v in Volumes) t.Add(v.Key + " " + v.Value.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture));
+            return string.Join(", ", t.ToArray());
+        }
+    }
+
     static void PcLevel()
     {
-        float v = GlassDeckPcLevel.Rescale(0.8f, 1, 0.5f);
-        That(Math.Abs(v - 0.4f) < 1e-6, "PC audio at half");
-        That(Math.Abs(GlassDeckPcLevel.Rescale(v, 0.5f, 1) - 0.8f) < 1e-6, "and back");
-        That(Math.Abs(GlassDeckPcLevel.Rescale(GlassDeckPcLevel.Rescale(0.6f, 1, 0), 0, 1) - 0.6f) < 1e-5, "back from 0 as well");
-        That(GlassDeckPcLevel.Rescale(0.9f, 0.5f, 1) == 1, "never above full");
-        GlassDeckPcLevel.Restore("discord=0.4;odd=name=0.25;bad;x=nope;y=7");
-        That(GlassDeckPcLevel.Changed() == null, "nothing to save yet");
-        GlassDeckPcLevel.Restore("");
-        Say("PC audio: scales and restores");
+        string file = Path.Combine(Path.GetTempPath(), "glassdeck-volumes-test.txt");
+        File.Delete(file);
+        FakeApps w = new FakeApps();
+        w.Volumes["o|discord"] = 1; w.Volumes["o|spotify"] = 0.6f;
+        GlassDeckPcLevel pc = new GlassDeckPcLevel(w, file);
+        pc.Tick();
+        That(w.Text() == "o|discord 1.00, o|spotify 0.60" && !File.Exists(file), "untouched at 100");
+        pc.Set(0.5f); pc.Tick();
+        That(w.Text() == "o|discord 0.50, o|spotify 0.30", "half: " + w.Text());
+        That(Math.Abs(pc.Own("o|spotify", 0.3f) - 0.6f) < 0.001, "the slider still shows the app's own level");
+        pc.SetOwn("o|spotify", 0.8f);
+        That(w.Text() == "o|discord 0.50, o|spotify 0.40", "its slider sets the app's own level");
+        w.Volumes["o|game"] = 0.9f; pc.Tick();
+        That(w.Text().EndsWith("o|game 0.45"), "an app that starts later");
+        w.Volumes["o|game"] = 0.2f; pc.Tick();
+        That(w.Text().EndsWith("o|game 0.20") && Math.Abs(pc.Own("o|game", 0.2f) - 0.4f) < 0.001, "a change in Windows is kept");
+        pc.Set(0); pc.Tick(); pc.Set(0.5f); pc.Tick();
+        That(w.Text() == "o|discord 0.50, o|spotify 0.40, o|game 0.20", "back up from 0: " + w.Text());
+
+        // spotify is closed while everything is put back, and opens later
+        w.Closed.Add("o|spotify"); pc.Set(1); pc.Tick();
+        That(w.Text() == "o|discord 1.00, o|spotify 0.40, o|game 0.40" && File.Exists(file), "closed app is still noted");
+        pc = new GlassDeckPcLevel(w, file); w.Closed.Clear(); pc.Tick();
+        That(w.Text() == "o|discord 1.00, o|spotify 0.80, o|game 0.40" && !File.Exists(file), "and repaired later: " + w.Text());
+
+        // killed at every possible moment, from every level to every level
+        float[] levels = { 1, 0.5f, 0.2f, 0.01f };
+        int deaths = 0;
+        foreach (float from in levels) foreach (float to in levels) for (int die = 0; die <= 3; die++)
+        {
+            w = new FakeApps();
+            w.Volumes["a"] = 1; w.Volumes["b"] = 0.7f; w.Volumes["c"] = 0.35f;
+            File.Delete(file);
+            pc = new GlassDeckPcLevel(w, file); pc.Set(from); pc.Tick();
+            // the plan is on disk, "die" apps were changed, then nothing more
+            string before = File.Exists(file) ? File.ReadAllText(file) : null;
+            FakeApps dry = new FakeApps();
+            foreach (KeyValuePair<string, float> v in w.Volumes) dry.Volumes[v.Key] = v.Value;
+            string plan = PlanOf(dry, file, before, to);
+            w.DieAfter = die;
+            foreach (KeyValuePair<string, float> v in dry.Volumes) { try { w.Write(v.Key, v.Value); } catch (ThreadInterruptedException) { break; } }
+            w.DieAfter = -1;
+            if (plan == null) File.Delete(file); else File.WriteAllText(file, plan);
+            pc = new GlassDeckPcLevel(w, file); pc.Tick();      // the next start, with voice chat off
+            That(w.Text() == "a 1.00, b 0.70, c 0.35" && !File.Exists(file), "killed after " + die + " apps going " + from + " -> " + to + ": " + w.Text());
+            deaths++;
+        }
+        Say("PC audio: scales, follows, and is repaired after " + deaths + " kills");
+    }
+
+    // The file as it is on disk just before the first volume changes.
+    static string PlanOf(FakeApps dry, string file, string before, float to)
+    {
+        string plan = before;
+        Spy spy = new Spy(dry, delegate { if (File.Exists(file)) plan = File.ReadAllText(file); });
+        GlassDeckPcLevel pc = new GlassDeckPcLevel(spy, file);
+        pc.Set(to); pc.Tick();
+        return plan;
+    }
+
+    class Spy : IGlassDeckApps
+    {
+        readonly FakeApps apps; readonly Action first; bool seen;
+        public Spy(FakeApps apps, Action first) { this.apps = apps; this.first = first; }
+        public Dictionary<string, float> Read() { return apps.Read(); }
+        public void Write(string app, float volume) { if (!seen) first(); seen = true; apps.Write(app, volume); }
+    }
+
+    static void Beep()
+    {
+        float[] x = new float[960];
+        GlassDeckBeep b = new GlassDeckBeep(800);
+        float most = 0; int n, total = 0;
+        while ((n = b.Read(x, 480)) > 0) { most = Math.Max(most, GlassDeckBeep.Hear(x, n)); total += n; }
+        That(total == 38400 && most > 0.35 && most < 0.45, "hears the beep: " + most);
+        for (int i = 0; i < 480; i++) x[i * 2] = x[i * 2 + 1] = (float)(0.5 * Math.Sin(2 * Math.PI * 200 * i / 48000));
+        That(GlassDeckBeep.Hear(x, 480) < 0.03, "a low hum is not the beep: " + GlassDeckBeep.Hear(x, 480));
+        Array.Clear(x, 0, 960);
+        That(GlassDeckBeep.Hear(x, 480) == 0, "silence is not the beep");
+        GlassDeckAudioDevice[] ins = { Dev("m", "Microphone (4-ME6S)", true), Dev("v", "Voicemeeter Out B1 (VB-Audio Voicemeeter VAIO)", false), Dev("co", "CABLE Output (VB-Audio Virtual Cable)", false) };
+        That(IdOf(GlassDeckMixPick.OtherEnd(ins, "CABLE Input (VB-Audio Virtual Cable)")) == "co", "finds the far end of the cable");
+        That(GlassDeckMix.Trouble("headset", "ok") == null && GlassDeckMix.Trouble("microphone", "blocked").Contains("Privacy"), "words for trouble");
+        Say("check: hears its own beep (" + most.ToString("0.00") + ") and nothing else");
     }
 
     static void Decode(string path)

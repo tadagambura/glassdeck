@@ -8,7 +8,7 @@ function Get-MixConfig {
     $c = $script:Config
     if (-not $c.PSObject.Properties['mix']) { $c | Add-Member -NotePropertyName mix -NotePropertyValue ([pscustomobject]@{}) }
     $defaults = [ordered]@{
-        on = $false; mic = 100; friends = 80; pc = 100; pcApps = ''
+        on = $false; mic = 100; friends = 80; pc = 100
         micId = ''; micName = ''; headsetId = ''; headsetName = ''; cableId = ''; cableName = ''
     }
     foreach ($k in $defaults.Keys) {
@@ -22,21 +22,33 @@ function Get-MixConfig {
 function Update-Mix {
     $m = Get-MixConfig
     [GlassDeckMix]::Levels([float]($m.mic / 100), [float]($m.friends / 100), [float]((Get-SoundConfig).volume / 100))
+    if ($script:PcLevel) { $script:PcLevel.Set([float]$(if ($m.on) { $m.pc / 100 } else { 1 })) }
     [GlassDeckMix]::Configure([bool]$m.on, [string]$m.cableId, [string]$m.cableName, [string]$m.micId, [string]$m.micName, [string]$m.headsetId, [string]$m.headsetName)
 }
 
+# PC audio keeps the apps' own levels in a file next to config.json. If
+# GlassDeck was killed while apps were turned down, starting it repairs them.
+$script:PcLevel = $null
 function Start-Mix {
-    $m = Get-MixConfig
-    [GlassDeckPcLevel]::Restore([string]$m.pcApps)
-    [GlassDeckPcLevel]::Set([float]($m.pc / 100))
+    $script:PcLevel = New-Object GlassDeckPcLevel (New-Object GlassDeckWindowsApps), (Join-Path (Split-Path $ConfigPath) 'app-volumes.txt')
     Update-Mix
+    $script:PcLevel.Start()
 }
 
-# Which apps were turned down by PC audio, so they can be turned up again
-# after a restart.
-function Save-PcApps {
-    $now = [GlassDeckPcLevel]::Changed()
-    if ($null -ne $now) { (Get-MixConfig).pcApps = $now; Save-Config }
+function Stop-Mix {
+    if ($script:PcLevel) { $script:PcLevel.Stop() }
+    [GlassDeckMix]::Shutdown()
+}
+
+# The mixer's app sliders show and set an app's own level, not the one PC
+# audio turned it down to.
+function Get-AppLevel([string]$key, [float]$inWindows) {
+    if (-not $script:PcLevel) { return $inWindows }
+    $script:PcLevel.Own([GlassDeckWindowsApps]::Key([GlassDeckAudio]::DefaultId(0), $key), $inWindows)
+}
+function Set-AppLevel([string]$key, [float]$level) {
+    if (-not $script:PcLevel) { return [GlassDeckAudio]::SetAppVolume($key, $level) }
+    try { $script:PcLevel.SetOwn([GlassDeckWindowsApps]::Key([GlassDeckAudio]::DefaultId(0), $key), $level); 1 } catch { 0 }
 }
 
 function Test-MixPlaying([string]$file) { @([GlassDeckMix]::Playing() | Where-Object { $_.Key -eq $file }).Count -gt 0 }
@@ -66,6 +78,13 @@ function Get-Mix {
             devices = @($list | Where-Object { [GlassDeckMixPick]::IsVirtual($_.Name) -eq $virtual } | ForEach-Object { [ordered]@{ id = $_.Id; name = $_.Name } })
         }
     }
+    $c = [GlassDeckMix]::LastCheck
+    $check = if ($c) {
+        [ordered]@{
+            done = $c.Done
+            lines = @(foreach ($k in 'Mic', 'Cable', 'Head') { $l = $c.$k; [ordered]@{ key = $k.ToLower(); state = $l.State; text = $l.Text } })
+        }
+    } else { $null }
     $cable = [GlassDeckMixPick]::Cable([GlassDeckAudioDevice[]]$outs, [string]$m.cableId, [string]$m.cableName)
     [ordered]@{
         ok        = $true
@@ -75,6 +94,7 @@ function Get-Mix {
         levels    = [ordered]@{ mic = [int]$m.mic; friends = [int]$m.friends; headset = [int](Get-SoundConfig).volume; pc = [int]$m.pc }
         peaks     = [ordered]@{ mic = [int](100 * $s.MicPeak); friends = [int](100 * $s.FriendsPeak) }
         gaps      = [ordered]@{ mic = $s.MicGaps; headset = $s.HeadGaps }
+        check     = $check
         cable     = & $side $outs $true $m.cableId $m.cableName $s.CableId $s.CableName $s.CableState
         mic       = & $side $ins $false $m.micId $m.micName $s.MicId $s.MicName $s.MicState
         headset   = & $side $outs $false $m.headsetId $m.headsetName $s.HeadId $s.HeadName $s.HeadState
@@ -100,10 +120,15 @@ function Invoke-Mix($b) {
                 'mic' { $m.mic = $v }
                 'friends' { $m.friends = $v }
                 'headset' { (Get-SoundConfig).volume = $v }
-                'pc' { $m.pc = $v; [GlassDeckPcLevel]::Set([float]($v / 100)) }
+                'pc' { $m.pc = $v }
                 default { throw 'Unknown level.' }
             }
             Save-Config; Update-Mix
+            return ''
+        }
+        'check' {
+            if (-not $m.on) { throw 'Turn it on first.' }
+            [GlassDeckMix]::StartCheck()
             return ''
         }
         'device' {

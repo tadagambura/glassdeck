@@ -1,6 +1,7 @@
 # Generated on the PC: holds the pairing PIN and his layout
 pc/config.json
 pc/*.log
+pc/app-volumes.txt*
 # Helpers install.ps1 downloads (LibreHardwareMonitor)
 tools/
 
