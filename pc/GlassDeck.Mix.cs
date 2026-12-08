@@ -937,19 +937,25 @@ public class GlassDeckPcLevel
         {
             if (level == 1 && known.Count == 0) return;
             List<string> change = new List<string>(), back = new List<string>();
+            bool forgot = false;
             foreach (KeyValuePair<string, float> a in apps.Read())
             {
                 Entry e;
                 if (known.TryGetValue(a.Key, out e)) Settle(e, a.Value);
                 else if (level == 1) continue;
                 else known[a.Key] = e = new Entry { Own = a.Value, Scale = 1, Before = 1 };
-                if (e.Scale == level) continue;
+                if (e.Scale == level)
+                {
+                    // already at its own level: an old note could only mislead
+                    if (level == 1) { known.Remove(a.Key); forgot = true; }
+                    continue;
+                }
                 e.Before = e.Scale;
                 e.Scale = level;
                 change.Add(a.Key);
                 if (level == 1) back.Add(a.Key);
             }
-            if (change.Count == 0) return;
+            if (change.Count == 0) { if (forgot) Save(); return; }
             Save();                             // first the note, then the volume
             foreach (string k in change)
             {
