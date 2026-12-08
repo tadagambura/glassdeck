@@ -26,7 +26,7 @@ function Expand-Download([string]$zip, [string]$to) {
 }
 
 # A double-click, and somebody who answers. install.cmd may ask about extras: no to all of them.
-function Open-Cmd([string]$file, [string[]]$answers = (@('no') * 20), [switch]$AnyCode) {
+function Open-Cmd([string]$file, [string[]]$answers = (@('no') * 20), [switch]$Fails) {
     Write-Host "--- $file"
     $in = "$Work\answers.txt"; $out = "$Work\out.txt"; $err = "$Work\err.txt"
     Set-Content $in $answers
@@ -37,7 +37,7 @@ function Open-Cmd([string]$file, [string[]]$answers = (@('no') * 20), [switch]$A
     $ended = $p.WaitForExit(300000)
     Get-Content $out, $err | ForEach-Object { Write-Host "    $_" }
     if (-not $ended) { & taskkill /t /f /pid $p.Id | Out-Null; throw "FAILED: $file didn't end within 5 minutes" }
-    if ($p.ExitCode -and -not $AnyCode) { throw "FAILED: $file ended with $($p.ExitCode)" }
+    if ([bool]$p.ExitCode -ne [bool]$Fails) { throw "FAILED: $file ended with $($p.ExitCode)" }
 }
 
 # A double-click, and somebody who closes the window at the first question about extras.
@@ -146,7 +146,7 @@ function Test-Kept($before, [string]$when) {
 # the speaker from before VB-CABLE, with no restart since. GlassDeck keeps both.
 function Add-SoundNotes([string]$pc) {
     $id = '{0.0.0.00000000}.{6f0c1d5e-0b7a-4c38-9a51-2f5f3c7be001}'
-    [IO.File]::WriteAllLines("$pc\app-volumes.txt", [string[]]@("0.7`t0.4`t1`t$id|glassdeck-test-app"))
+    [IO.File]::WriteAllLines("$pc\app-volumes.txt", [string[]]@("0.6`t0.5`t1`t$id|spotify"))
     $boot = (Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToUniversalTime().ToString('s')
     ConvertTo-Json -InputObject ([ordered]@{ boot = $boot; defaults = @([ordered]@{ flow = 0; role = 0; id = $id; name = 'Headset' }) }) -Depth 5 | Set-Content -LiteralPath "$pc\sound-before.json" -Encoding UTF8
     $script:notes = @{}
@@ -304,6 +304,7 @@ Open-Cmd "$backup\$goBack" 'no', ''
 Check ((Ask GET '/hello').version -eq $newVersion -and -not @(Get-Lost $after (Read-Json $config)).Count) 'answering no changes nothing'
 Open-Cmd "$backup\$goBack" 'yes', ''
 Check ([IO.File]::ReadAllText("$Work\out.txt") -match "PIN $pin and tap Connect") 'it says how to connect the tablet again'
+Check ([IO.File]::ReadAllText("$Work\out.txt") -match 'spotify: 60') 'and which closed app may be too quiet'
 $h = Wait-Hello
 Check ($h.version -eq '0.1.0') '0.1.0 runs again'
 Test-One $oldPc 'after going back'
@@ -356,7 +357,7 @@ $files = Get-Hashes $halfPc
 Expand-Download $NewZip $newRoot
 $held = [IO.File]::Open("$halfPc\GlassDeck.Audio.cs", 'Open', 'Read', 'Read')     # can be read, not replaced
 try {
-    Open-Cmd "$newPc\install.cmd" -AnyCode        # nobody sees the code after a double-click; what it says and leaves counts
+    Open-Cmd "$newPc\install.cmd" -Fails
     Check ([IO.File]::ReadAllText("$Work\out.txt") -match 'so the old version stays') 'it says that the old version stays'
     $now = Get-Hashes $halfPc
     $differ = @($files.Keys | Where-Object { $now[$_] -ne $files[$_] })
