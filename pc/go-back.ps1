@@ -26,15 +26,14 @@ try {
     if ($a -match '^n') { $code = 0; return }
 
     Stop-GlassDeck $pc
-    # Apps that PC audio turned down get their own volume back, as in uninstall.ps1:
-    # the old version can't do that. The file stays while some of them are closed.
-    $volumes = Join-Path $pc 'app-volumes.txt'
-    if (Test-Path -LiteralPath $volumes) {
+    # Apps that PC audio turned down get their own volume back: the old version can't
+    # do that. app-volumes.txt stays while some of them are closed.
+    $sound = Join-Path $pc 'install.sound.ps1'
+    if (Test-Path -LiteralPath $sound) {
         try {
-            Add-Type -Path (Join-Path $pc 'GlassDeck.Audio.cs'), (Join-Path $pc 'GlassDeck.Mix.cs') -IgnoreWarnings
-            (New-Object GlassDeckPcLevel (New-Object GlassDeckWindowsApps), $volumes).Tick()
-        } catch { }
-        if (Test-Path -LiteralPath $volumes) { Write-Host '  Some apps were closed and may still be quiet: turn them up in Settings > System > Sound > Volume mixer.' -ForegroundColor DarkYellow }
+            . $sound
+            if (Get-Command Restore-AppVolumes -ErrorAction SilentlyContinue) { Restore-AppVolumes $pc }
+        } catch { Write-Warning "Some apps may still be too quiet: $($_.Exception.Message)" }
     }
     $display = Join-Path $pc 'install.display.ps1'
     if (Test-Path -LiteralPath $display) {
@@ -67,6 +66,7 @@ try {
     if ($cable) {
         Write-Host '  VB-CABLE stays installed, but the old version does not use it. In Discord, pick your own'
         Write-Host '  microphone as the input device again, or friends will not hear you.'
+        Write-Host '  If you hear nothing after a restart, pick your headset in Settings > System > Sound.'
     }
     if (Wait-GlassDeck $pc) {
         Write-Host "  GlassDeck $was is running again." -ForegroundColor Green
