@@ -25,8 +25,11 @@ After that, don't start Extra Display again, and tell Tada. To remove it, run `i
 
 ## 1. Set it up on the PC (once)
 
-- [ ] Extract the new ZIP into a new folder, not over the old one.
-- [ ] Open its `pc` folder and double-click `install.cmd`. It finds your old GlassDeck and updates it; your PIN, layout, fans and sounds stay.
+Is GlassDeck on your PC still the old version? Then do [the update](TAO-UPDATE.md) first and come back here. If you already answered **yes** to Extra Display there, go on to step 2.
+
+- [ ] In the folder you extracted for the update, open `pc` and double-click `install.cmd` again. Your PIN, layout, fans and sounds stay.
+- [ ] Windows asks if it may make changes. Choose **Yes**.
+- [ ] If it asks about VB-CABLE, that's for the soundboard, not for this. Press **Enter** to skip it.
 - [ ] It asks about Extra Display and explains the driver it needs. Type **yes**. With **no**, nothing is installed and the rest of GlassDeck works as before.
 - [ ] If Windows asks about device software, choose **Install**.
 - [ ] Wait for "Extra Display is ready." It downloads about 120 MB, so this can take a few minutes.
