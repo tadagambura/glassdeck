@@ -275,6 +275,70 @@ function Set-Looks($parts, [string]$effect, [string]$color, [int]$brightness, [i
     Send-Looks
 }
 
+function Get-SavedLooks {
+    $c = $script:Config.controls
+    if ($c.PSObject.Properties['lights'] -and $c.lights.PSObject.Properties['looks']) { @($c.lights.looks) | Where-Object { $_ } }
+}
+
+function Get-LightProfiles {
+    $c = $script:Config.controls
+    if ($c.PSObject.Properties['lights'] -and $c.lights.PSObject.Properties['profiles']) { @($c.lights.profiles) | Where-Object { $_ -and $_.name } }
+}
+
+function Get-LookKey($l) { "$($l.device)|$($l.zone)|$($l.effect)|$($l.color)|$($l.brightness)|$($l.speed)" }
+
+# The profile whose looks are all showing right now, or ''.
+function Get-ActiveProfile {
+    $now = @(Get-SavedLooks | ForEach-Object { Get-LookKey $_ })
+    foreach ($p in @(Get-LightProfiles)) {
+        $looks = @(@($p.looks) | Where-Object { $_ })
+        if ($looks.Count -and -not @($looks | Where-Object { $now -notcontains (Get-LookKey $_) }).Count) { return [string]$p.name }
+    }
+    ''
+}
+
+# op 'profile': {do: save, use or delete, name}. Saving under a name that
+# exists replaces that profile.
+function Invoke-LightProfile($b) {
+    $name = ([string]$b.name).Trim()
+    if ($name.Length -gt 24) { $name = $name.Substring(0, 24).Trim() }
+    if (-not $name) { throw 'Give it a name.' }
+    $all = @(Get-LightProfiles)
+    $old = $all | Where-Object { $_.name -eq $name } | Select-Object -First 1
+    $k = Get-LightsConfig
+    switch ([string]$b.do) {
+        'save' {
+            $looks = @(Get-SavedLooks | ForEach-Object { $_.PSObject.Copy() })
+            if (-not $looks.Count) { throw 'Pick an effect first, then save it.' }
+            if ($old) { $old.looks = $looks; $old.name = $name }
+            else {
+                if ($all.Count -ge 12) { throw 'That''s 12 profiles already. Delete one first.' }
+                $all += [pscustomobject]@{ name = $name; looks = $looks }
+            }
+            $k | Add-Member -Force -NotePropertyName profiles -NotePropertyValue @($all)
+            Save-Config
+            return "Saved $name"
+        }
+        'use' {
+            if (-not $old) { throw "There's no profile called $name." }
+            $new = @(@($old.looks) | Where-Object { $_ } | ForEach-Object { $_.PSObject.Copy() })
+            # lights the profile doesn't know keep what they have
+            $keep = @(Get-SavedLooks | Where-Object { $l = $_; -not @($new | Where-Object { $_.device -eq $l.device -and $_.zone -eq $l.zone }).Count })
+            $k | Add-Member -Force -NotePropertyName looks -NotePropertyValue @($keep + $new)
+            Save-Config
+            Send-Looks
+            return $old.name
+        }
+        'delete' {
+            if (-not $old) { throw "There's no profile called $name." }
+            $k | Add-Member -Force -NotePropertyName profiles -NotePropertyValue @($all | Where-Object { $_.name -ne $name })
+            Save-Config
+            return "Deleted $name"
+        }
+        default { throw 'Unknown lighting action.' }
+    }
+}
+
 # The card's colour wheel: one colour on everything. $false if OpenRGB's SDK
 # isn't there, and the caller has to use its command line.
 function Set-AllLights([string]$hex) {
@@ -295,6 +359,7 @@ function Get-Lights([bool]$fresh) {
         ready = [bool]$scan; ok = [bool]($scan -and [string]$scan.Fault -eq 'None'); busy = $busy
         error = [GlassDeckLights]::Error; room = [GlassDeckLights]::MarkerRoom; headers = @(Get-LightHeaders)
         effects = [RgbEffects]::All; parts = @(Get-LightParts)
+        profiles = @(Get-LightProfiles | ForEach-Object { [string]$_.name }); profile = Get-ActiveProfile
     }
 }
 
@@ -307,6 +372,7 @@ function Get-LightsState {
     $showing = @($p | ForEach-Object { if ($_.look) { $_.look.effect } else { '' } } | Select-Object -Unique)
     [ordered]@{
         parts     = $p.Count
+        profile   = Get-ActiveProfile
         effect    = $(if ($showing.Count -gt 1) { 'mixed' } else { [string]$showing[0] })
         headers   = $h.Count
         dark      = @($h | Where-Object { $_.leds -eq 0 -and -not $_.empty }).Count
@@ -319,6 +385,7 @@ function Invoke-Lights($b) {
     $op = [string]$b.op
     if ($op -eq 'cancel') { [GlassDeckLights]::CancelMarker($script:RgbPort); return '' }
     if ($op -eq 'look') { return (Invoke-Look $b) }
+    if ($op -eq 'profile') { return (Invoke-LightProfile $b) }
     $device = [string]$b.device; $zone = [string]$b.zone
     $h = @(Get-LightHeaders) | Where-Object { $_.device -eq $device -and $_.zone -eq $zone } | Select-Object -First 1
     if (-not $h) { throw "OpenRGB can't see that header right now." }

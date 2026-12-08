@@ -41,10 +41,34 @@ function Save-SoundDefaults([string]$file) {
     foreach ($flow in 0, 1) { foreach ($d in [GlassDeckAudio]::Devices($flow)) { $names[$d.Id] = $d.Name } }
     $list = @(foreach ($flow in 0, 1) { foreach ($role in 0, 1, 2) {
         $id = [GlassDeckAudio]::DefaultId($flow, $role)
-        if ($id -and -not [GlassDeckMixPick]::IsVirtual($names[$id])) { [ordered]@{ flow = $flow; role = $role; id = $id; name = $names[$id] } }
+        # VoiceMeeter counts: whoever uses it wants it back, not the cable
+        if ($id -and -not [GlassDeckMixPick]::IsCable($names[$id])) { [ordered]@{ flow = $flow; role = $role; id = $id; name = $names[$id] } }
     } })
     $boot = (Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToUniversalTime().ToString('s')
     ConvertTo-Json -InputObject ([ordered]@{ boot = $boot; defaults = $list }) -Depth 5 | Set-Content $file -Encoding UTF8
+}
+
+# PC audio turns apps down in Windows, and a GlassDeck that was stopped from
+# outside had no chance to turn them up again. For uninstall.ps1 and
+# go-back.ps1: call it after GlassDeck stopped and before its files go.
+# Windows only lets us reach apps that are open, so it names the others.
+function Restore-AppVolumes([string]$pc) {
+    $file = Join-Path $pc 'app-volumes.txt'
+    if (-not (Test-Path -LiteralPath $file)) { return }
+    try {
+        if (-not ('GlassDeckPcLevel' -as [type])) { Add-Type -LiteralPath (Join-Path $pc 'GlassDeck.Audio.cs'), (Join-Path $pc 'GlassDeck.Mix.cs') -IgnoreWarnings }
+        (New-Object GlassDeckPcLevel (New-Object GlassDeckWindowsApps), $file).Tick()
+    } catch { Write-Warning "Couldn't put the apps' volumes back: $($_.Exception.Message)" }
+    if (-not (Test-Path -LiteralPath $file)) { return }
+    $left = @{}
+    foreach ($line in [IO.File]::ReadAllLines($file)) {
+        $p = $line.Split([char[]]"`t", 4)
+        if ($p.Count -eq 4) { $left[$p[3].Substring($p[3].LastIndexOf('|') + 1)] = [int][math]::Round(100 * [double]::Parse($p[0], [Globalization.CultureInfo]::InvariantCulture)) }
+    }
+    if (-not $left.Count) { return }
+    Write-Host '  These apps are closed and may be too quiet when you open them. Set them in' -ForegroundColor DarkYellow
+    Write-Host '  Settings > System > Sound > Volume mixer:' -ForegroundColor DarkYellow
+    foreach ($a in $left.Keys | Sort-Object) { Write-Host "    ${a}: $($left[$a])" -ForegroundColor DarkYellow }
 }
 
 function Install-SoundCable([string]$here, $notes) {
