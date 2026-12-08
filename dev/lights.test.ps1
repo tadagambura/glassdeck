@@ -307,6 +307,19 @@ $p = Start-Fake 'sized' 6
 try {
     Assert (Wait-Change '^1051 D_LED1 n=60 ' 15) 'the software effect starts again'
     Assert ((Changes) -contains "1101 $kb mode=Rainbow Wave speed=3" -and @((Changes) -match '^1103 LED_C1 mode=Color Cycle').Count) 'so do the built-in ones'
+
+    # the PC wakes up: once now, and once more for devices that were late
+    Start-Sleep -Seconds 2
+    Clear-Content $log
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    Show-LightsAgain
+    Assert ($sw.ElapsedMilliseconds -lt 500) 'asking for it returns at once'
+    Assert (Wait-Change '^1103 LED_C1 mode=Color Cycle' 5) 'everything is sent again after a wake'
+    Assert (Wait-Change '^1051 D_LED1 n=60 ' 5) 'the software effect goes on'
+    Clear-Content $log
+    Assert (Wait-Change '^1103 LED_C1 mode=Color Cycle' 15) 'and a second time'
+    Clear-Content $log; Start-Sleep -Seconds 12
+    Assert (-not @((Changes) -match '^110').Count -and @((Changes) -match '^1051').Count) "then it's quiet again, apart from the software effect"
 } finally { Stop-Fake $p }
 Write-Host 'ok  shown again after OpenRGB restarts'
 
@@ -335,6 +348,11 @@ try {
 } finally { Stop-Fake $p }
 [GlassDeckLights]::SetLooks($port, @()); [void](Wait-Lights)
 Write-Host 'ok  effects, protocol 5'
+
+# nobody ever chose a look: a wake changes nothing
+$p = Start-Fake 'sized' 6
+try { Show-LightsAgain; Start-Sleep -Seconds 3; Assert (-not (Test-Path $log) -or -not (Changes).Count) 'without looks nothing is sent after a wake' } finally { Stop-Fake $p }
+Write-Host 'ok  after a wake'
 
 [void](Send @{ op = 'cancel' }); $l = Wait-Lights
 Assert ($l.error) 'OpenRGB gone: an error, not a hang'

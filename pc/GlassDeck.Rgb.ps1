@@ -438,6 +438,9 @@ function Invoke-Look($b) {
     ''
 }
 
+# For whoever notices that the PC woke up. Only tells the lighting thread.
+function Show-LightsAgain { [GlassDeckLights]::ShowAgain() }
+
 $script:LooksSent = $false
 $script:LightsSeen = $null
 $script:LightsRepairs = 0       # gives up after a few, so it never argues with OpenRGB for ever

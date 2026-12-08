@@ -195,6 +195,7 @@ public static class GlassDeckLights
     public const int MarkerRoom = 256;
     const int MarkerIdleMs = 60000;
     const int FrameMs = 50, RetryMs = 5000, SettleMs = 1500;
+    const int SecondTryMs = 10000;  // after a wake, for USB devices that are late
     const int MaxMissed = 40;       // pictures in a row OpenRGB may leave unanswered
 
     const uint Red = 0x000000FF, DimBlue = 0x00400000;
@@ -214,6 +215,7 @@ public static class GlassDeckLights
     static string error = "";
     static volatile Before counting;
     static int port = 6742;
+    static bool again;
 
     // only the worker touches these
     static RgbLook[] wanted = new RgbLook[0];
@@ -221,7 +223,7 @@ public static class GlassDeckLights
     static OpenRgbClient live;
     static int livePort, missed;
     static bool showAll;            // everything has to be shown again
-    static DateTime nextTry, changedAt, awake = DateTime.UtcNow;
+    static DateTime nextTry, changedAt, secondTry = DateTime.MaxValue, awake = DateTime.UtcNow;
     static readonly DateTime epoch = DateTime.UtcNow;
 
     public static bool Busy { get { lock (gate) return working || jobs.Count > 0; } }
@@ -259,6 +261,13 @@ public static class GlassDeckLights
         Add(sdkPort, j);
     }
 
+    // Sends every look once more, for lights that may have lost theirs, as after
+    // sleep. Returns at once, and does nothing if there are no looks.
+    public static void ShowAgain()
+    {
+        lock (gate) { again = true; Monitor.Pulse(gate); }
+    }
+
     static void Add(int sdkPort, Job j)
     {
         lock (gate)
@@ -284,10 +293,10 @@ public static class GlassDeckLights
         DateTime due = DateTime.UtcNow;
         while (true)
         {
-            Job j = null; int p;
+            Job j = null; int p; bool woke;
             lock (gate)
             {
-                if (jobs.Count == 0)
+                if (jobs.Count == 0 && !again)
                 {
                     int wait = 1000;
                     if (streams.Count > 0 && live != null) wait = (int)Math.Max(1, Math.Min(FrameMs, (due - DateTime.UtcNow).TotalMilliseconds));
@@ -300,11 +309,15 @@ public static class GlassDeckLights
                     jobs.AddLast(c);
                 }
                 if (jobs.Count > 0) { j = jobs.First.Value; jobs.RemoveFirst(); working = true; }
-                p = port;
+                p = port; woke = again; again = false;
             }
             // the PC slept: the lights may have lost everything since
             DateTime now = DateTime.UtcNow;
-            if ((now - awake).TotalSeconds > 30 && wanted.Length > 0) { Drop(); showAll = true; }
+            if ((woke || (now - awake).TotalSeconds > 30) && wanted.Length > 0)
+            {
+                Drop();
+                showAll = true; nextTry = now; secondTry = now.AddMilliseconds(SecondTryMs);
+            }
             if (j != null) RunJob(j, p);
             else if (wanted.Length > 0 && (streams.Count == 0 || live == null || now >= due))
             {
@@ -413,6 +426,7 @@ public static class GlassDeckLights
                 GlassDeckRgb.StartScan(p);
             }
             live.Pump();
+            if (now >= secondTry) { secondTry = DateTime.MaxValue; showAll = true; }
             if (live.ListChanged) { live.ListChanged = false; showAll = true; changedAt = now; }
             if (showAll && !live.Detecting && (now - changedAt).TotalMilliseconds >= SettleMs)
             {
