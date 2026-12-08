@@ -518,7 +518,7 @@ jobs:
   pc-update:
     name: PC server, update from 0.1.0 (Windows)
     runs-on: windows-latest
-    timeout-minutes: 25
+    timeout-minutes: 30
     defaults:
       run:
         shell: powershell

@@ -26,7 +26,7 @@ function Expand-Download([string]$zip, [string]$to) {
 }
 
 # A double-click, and somebody who answers. install.cmd may ask about extras: no to all of them.
-function Open-Cmd([string]$file, [string[]]$answers = (@('no') * 20)) {
+function Open-Cmd([string]$file, [string[]]$answers = (@('no') * 20), [int]$code = 0) {
     Write-Host "--- $file"
     $in = "$Work\answers.txt"; $out = "$Work\out.txt"; $err = "$Work\err.txt"
     Set-Content $in $answers
@@ -37,7 +37,7 @@ function Open-Cmd([string]$file, [string[]]$answers = (@('no') * 20)) {
     $ended = $p.WaitForExit(300000)
     Get-Content $out, $err | ForEach-Object { Write-Host "    $_" }
     if (-not $ended) { & taskkill /t /f /pid $p.Id | Out-Null; throw "FAILED: $file didn't end within 5 minutes" }
-    if ($p.ExitCode) { throw "FAILED: $file ended with $($p.ExitCode)" }
+    if ($p.ExitCode -ne $code) { throw "FAILED: $file ended with $($p.ExitCode), not $code" }
 }
 
 function Ask([string]$method, [string]$path, $body, [string]$with = $pin) {
@@ -226,6 +226,8 @@ function Test-Outside([string]$when) {
     Check (-not $bad.Count) "$when the sensor program and OpenRGB's settings are unchanged"
 }
 Test-Outside 'after the update'
+$infs = @(Get-ChildItem "$env:windir\INF\oem*.inf" | Where-Object { [IO.File]::ReadAllText($_.FullName) -match 'MttVDD' })
+Check (-not $infs.Count -and -not (Get-ScheduledTask -TaskName 'GlassDeck Display' -ErrorAction SilentlyContinue) -and -not (Test-Path "$env:ProgramFiles\GlassDeck Display")) 'answering no to Extra Display installs none of it'
 $null = Ask POST '/sound' @{ op = 'volume'; value = 61 }
 Check ((Read-Json $config).soundboard.volume -eq 61) 'the new version can save its settings'
 $null = Ask POST '/sound' @{ op = 'volume'; value = 55 }
@@ -272,12 +274,43 @@ $h = Wait-Hello
 Check ($h.version -eq $newVersion) 'it starts without the download'
 Test-Kept $before 'without the download'
 
+# Another PC, as far as GlassDeck can tell.
+function Clear-GlassDeck {
+    Stop-GlassDeck
+    Unregister-ScheduledTask -TaskName GlassDeck -Confirm:$false
+    Get-Process LibreHardwareMonitor -ErrorAction SilentlyContinue | Stop-Process -Force
+    Remove-Item -LiteralPath (Join-Path ([Environment]::GetFolderPath('MyMusic')) 'GlassDeck Sounds') -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+Write-Host "`n=== an update that fails halfway"
+Clear-GlassDeck
+$halfRoot = Join-Path $Work 'Half'
+$halfPc = "$halfRoot\glassdeck-main\pc"
+Install-Old $halfRoot
+$config = "$halfPc\config.json"
+$before = Read-Json $config
+$files = Get-Hashes $halfPc
+Expand-Download $NewZip $newRoot
+$held = [IO.File]::Open("$halfPc\GlassDeck.Audio.cs", 'Open', 'Read', 'Read')     # can be read, not replaced
+try {
+    Open-Cmd "$newPc\install.cmd" -code 1
+    Check ([IO.File]::ReadAllText("$Work\out.txt") -match 'so the old version stays') 'it says that the old version stays'
+    $now = Get-Hashes $halfPc
+    $differ = @($files.Keys | Where-Object { $now[$_] -ne $files[$_] })
+    if ($differ.Count) { Write-Host "    differ: $($differ -join ', ')" }
+    Check (-not $differ.Count) 'every old file is as it was'
+    Check ((Wait-Hello).version -eq '0.1.0') '0.1.0 runs again by itself'
+    Test-One $halfPc 'after the failed update'
+    Test-Kept $before 'after the failed update'
+} finally { $held.Close() }
+Open-Cmd "$newPc\install.cmd"
+Check ((Wait-Hello).version -eq $newVersion) 'the second try works'
+Test-One $halfPc 'after the second try'
+Test-Kept $before 'after the second try'
+
 Write-Host "`n=== the new ZIP extracted over the old folder"
-Stop-GlassDeck
-Unregister-ScheduledTask -TaskName GlassDeck -Confirm:$false
-Get-Process LibreHardwareMonitor -ErrorAction SilentlyContinue | Stop-Process -Force
+Clear-GlassDeck
 $overRoot = Join-Path $Work 'Over'
-Remove-Item -LiteralPath (Join-Path ([Environment]::GetFolderPath('MyMusic')) 'GlassDeck Sounds') -Recurse -Force -ErrorAction SilentlyContinue
 Install-Old $overRoot
 $config = "$overRoot\glassdeck-main\pc\config.json"
 $before = Read-Json $config
