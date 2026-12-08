@@ -137,15 +137,24 @@ test('an available PC can start', () => {
   assert.doesNotMatch(html, /data-start disabled/);
 });
 
-test('stats carry decode backlog and arrival jitter for adaptive bitrate', () => {
+test('stats carry decode backlog and how unevenly frames travelled', () => {
   const { d } = load();
-  assert.equal(d.constructor.jitter([0, 16, 33]), 0.5);
-  assert.equal(d.constructor.jitter([0, 16, 32, 48, 64]), 0, 'even frames: no jitter');
-  assert.ok(d.constructor.jitter([0, 5, 60, 65, 120]) > 20, 'bursty arrivals');
-  d.arrivals = [100, 116, 132, 3000];
+  const uneven = (...f) => d.constructor.unevenTravel(f.map(([sent, took]) => ({ sent, at: 5e6 + sent + took })));
+  assert.equal(uneven([0, 3], [16, 3], [33, 3]), 0, 'even frames');
+  assert.equal(uneven([0, 3], [5, 3], [400, 3], [410, 3], [1900, 3]), 0, 'a screen that changes now and then is not a bad link');
+  assert.equal(uneven([0, 3], [16, 43], [33, 3], [50, 43]), 40, 'frames held up on the way');
+  assert.equal(uneven([0, 3], [16, 20], [33, 37], [50, 54]), 17, 'each one later than the last: a queue is growing');
+  assert.equal(uneven([0, 3], [16, 90]), 0, 'too few to say');
+  d.arrivals = [100, 116, 190, 3000].map((at) => ({ at, sent: 0 }));
   const r = d.report(3100);
   assert.equal(r.t, 'stats');
   assert.equal(r.backlog, 0);
-  assert.equal(r.jitter_ms, 0, 'only the last 2 s counts');
-  assert.deepEqual(d.arrivals, [3000]);
+  assert.equal(r.travel_ms, 0, 'only the last 2 s counts');
+  assert.equal(d.arrivals.length, 1);
+});
+
+test('a frame is noted with the time the PC sent it', () => {
+  const { d } = load();
+  d.feed(frame(true, 2_500_000));
+  assert.equal(d.arrivals[0].sent, 2500);
 });

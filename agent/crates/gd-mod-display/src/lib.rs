@@ -696,6 +696,7 @@ async fn stream(
     let mut buf = vec![0u8; 256 * 1024];
     let mut heard = Instant::now();
     let mut sent = 0u64;
+    let mut held = 0u64;
     let mut tick = tokio::time::interval(Duration::from_secs(1));
     let reason = loop {
         let mut aus = Vec::new();
@@ -723,12 +724,12 @@ async fn stream(
                 Some(text) => {
                     heard = Instant::now();
                     if let Some(r) = input.handle(vm, &text).await
-                        && let Some(kbps) = abr.report(r, Instant::now())
+                        && let Some(kbps) = abr.report(abr::Report { held, ..r }, Instant::now())
                     {
                             // a new encoder at the new rate; its first frame is a key frame
                             match encoder::Encoder::spawn(kind, vm.node, width, height, q.max_fps, kbps) {
                                 Ok(e) => {
-                                    tracing::info!(kbps, ?r, "extra display: new bitrate");
+                                    tracing::info!(kbps, held, ?r, "extra display: new bitrate");
                                     enc = e;
                                     split = h264::AuSplitter::default();
                                     need_key = true;
@@ -770,7 +771,10 @@ async fn stream(
                     live.cancel();
                 }
                 // the deck is behind: drop frames until the next key frame
-                Err(tokio::sync::mpsc::error::TrySendError::Full(_)) => need_key = true,
+                Err(tokio::sync::mpsc::error::TrySendError::Full(_)) => {
+                    held += 1;
+                    need_key = true;
+                }
                 Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) => {
                     tracing::info!("extra display stream: the connection's sender closed");
                     return;
@@ -778,7 +782,7 @@ async fn stream(
             }
         }
     };
-    tracing::info!(frames = sent, seconds = t0.elapsed().as_secs(), "extra display: video sent");
+    tracing::info!(frames = sent, held, seconds = t0.elapsed().as_secs(), "extra display: video sent");
     if let Some(r) = reason {
         tracing::info!(reason = r, "extra display stream ended");
         let _ = tokio::time::timeout(Duration::from_secs(1), conn.out.send(bye(r))).await;

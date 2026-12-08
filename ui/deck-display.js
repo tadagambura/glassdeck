@@ -25,7 +25,7 @@ class DeckDisplay {
     this.cursorAt = null;
     this.state = 'waiting';
     this.closed = false;
-    this.arrivals = []; // when frames arrived (ms), for jitter
+    this.arrivals = []; // {at, sent} of each frame in ms, by this screen's clock and the PC's
     this.statsTimer = setInterval(() => this.send(this.report()), 2000);
   }
 
@@ -37,21 +37,23 @@ class DeckDisplay {
 
   /** The 2-second stats the PC adapts its bitrate to. */
   report(now = DeckDisplay.now()) {
-    this.arrivals = this.arrivals.filter((t) => now - t <= 2000);
+    this.arrivals = this.arrivals.filter((f) => now - f.at <= 2000);
     return {
       t: 'stats', decoded: this.stats.decoded, dropped: this.stats.dropped, rtt_ms: null,
       backlog: this.decoder ? this.decoder.decodeQueueSize || 0 : 0,
-      jitter_ms: DeckDisplay.jitter(this.arrivals),
+      travel_ms: DeckDisplay.unevenTravel(this.arrivals),
     };
   }
 
-  /** How unevenly frames arrived: the mean distance of each gap from the
-      average gap, in ms (0 with fewer than 3 frames). */
-  static jitter(times) {
-    if (times.length < 3) return 0;
-    const gaps = times.slice(1).map((t, i) => t - times[i]);
-    const mean = gaps.reduce((a, g) => a + g, 0) / gaps.length;
-    return +(gaps.reduce((a, g) => a + Math.abs(g - mean), 0) / gaps.length).toFixed(1);
+  /** How unevenly frames travelled: how much longer or shorter each one took
+      than the one before it, on average, in ms (0 with fewer than 3 frames).
+      When they were sent doesn't matter: the PC only sends one when its screen
+      changes. Only differences count, so the two clocks needn't agree. */
+  static unevenTravel(frames) {
+    if (frames.length < 3) return 0;
+    const took = frames.map((f) => f.at - f.sent);
+    const diffs = took.slice(1).map((t, i) => Math.abs(t - took[i]));
+    return +(diffs.reduce((a, d) => a + d, 0) / diffs.length).toFixed(1);
   }
 
   static now() { return typeof performance !== 'undefined' ? performance.now() : Date.now(); }
@@ -107,7 +109,8 @@ class DeckDisplay {
   }
 
   frame(isKey, body) {
-    this.arrivals.push(DeckDisplay.now());
+    const ts = Number(new DataView(body.buffer, body.byteOffset, 8).getBigUint64(0)); // µs, when the PC sent it
+    this.arrivals.push({ at: DeckDisplay.now(), sent: ts / 1000 });
     if (this.arrivals.length > 400) this.arrivals.splice(0, 200);
     if (!this.decoder || this.decoder.state !== 'configured') {
       this.stats.dropped++;
@@ -121,7 +124,6 @@ class DeckDisplay {
       if (!this.needKey) { this.needKey = true; this.send({ t: 'keyframe' }); }
       return;
     }
-    const ts = Number(new DataView(body.buffer, body.byteOffset, 8).getBigUint64(0));
     try {
       this.decoder.decode(new EncodedVideoChunk({ type: isKey ? 'key' : 'delta', timestamp: ts, data: body.subarray(8) }));
       if (isKey) this.needKey = false;
