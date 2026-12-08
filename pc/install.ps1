@@ -7,7 +7,8 @@
   - installs and starts the free helpers the tablet uses, bound to this PC only:
       LibreHardwareMonitor  temperatures, fan speeds, fan modes and the AIO pump
       OpenRGB               lighting (fans, RAM, motherboard, graphics card)
-    Pass -NoExtras to skip them.
+  - offers Extra Display (the tablet as one more monitor), which needs a driver
+  Pass -NoExtras to skip the helpers and Extra Display.
 #>
 param([switch]$NoExtras)
 $ErrorActionPreference = 'Stop'
@@ -145,6 +146,14 @@ if (-not $NoExtras) {
     $gcc = @("$env:ProgramFiles\GIGABYTE\Control Center", "${env:ProgramFiles(x86)}\GIGABYTE\Control Center") | Where-Object { Test-Path $_ }
     if ($gcc) {
         [void]$notes.Add('GIGABYTE Control Center is installed. Both can stay: whoever changed the fans or lights last is in charge, and the tablet backs off when Control Center changes a fan. GIGABYTE mode on the tablet uses your Smart Fan profiles.')
+    }
+
+    # Extra Display: asks first, because it needs a driver
+    try {
+        . (Join-Path $here 'install.display.ps1')
+        foreach ($n in @(Install-GlassDeckDisplay -Here $here -User $user)) { [void]$notes.Add($n) }
+    } catch {
+        [void]$notes.Add("Couldn't set up Extra Display: $($_.Exception.Message)")
     }
 }
 
