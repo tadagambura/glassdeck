@@ -27,6 +27,9 @@ if (Test-Path $volumes) {
     } catch { }
     if (Test-Path $volumes) { Write-Host 'Some apps were closed and may still be quiet: turn them up in Settings > System > Sound > Volume mixer.' -ForegroundColor DarkYellow }
 }
+# Extra Display: its driver, task, helper and firewall rule
+. (Join-Path $PSScriptRoot 'install.display.ps1')
+try { Remove-GlassDeckDisplay } catch { Write-Warning "Extra Display wasn't removed completely: $($_.Exception.Message)" }
 # fans go back to the BIOS curves when LibreHardwareMonitor closes
 Get-Process LibreHardwareMonitor, OpenRGB -ErrorAction SilentlyContinue | Stop-Process -Force
 Write-Host 'GlassDeck removed. OpenRGB stays installed; remove it in Settings > Apps if you like.' -ForegroundColor Green
