@@ -137,6 +137,11 @@ pub fn from_origin(mut l: Vec<ApplyLogical>) -> Vec<ApplyLogical> {
     l
 }
 
+/// The virtual monitors in use, by connector.
+pub fn virtual_connectors(st: &State) -> Vec<String> {
+    st.2.iter().flat_map(|l| &l.5).map(|m| m.0.clone()).filter(|c| is_virtual(c)).collect()
+}
+
 /// Whether a virtual monitor (Extra Display, remote desktop) is in use.
 pub fn has_virtual(st: &State) -> bool {
     st.2.iter().any(|l| l.5.iter().any(|m| is_virtual(&m.0)))
@@ -470,6 +475,7 @@ mod tests {
         assert_eq!(d["monitors"][0]["modes"][0]["refresh"], 99.93);
         assert_eq!(d["monitors"][0]["modes"][1]["current"], true);
         assert_eq!(d["monitors"][2]["virtual"], true);
+        assert_eq!(virtual_connectors(&scrambled()), ["Meta-0"]);
         assert_eq!(d["logical"][1]["monitors"][0], json!({ "connector": "HDMI-1", "mode": "1920x1080@60.000" }));
         assert_eq!(d["layout_mode"], 1);
         assert_eq!(d["revert_after_s"], 15);
