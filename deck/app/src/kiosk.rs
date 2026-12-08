@@ -32,13 +32,21 @@ pub fn focus_changed(app: &AppHandle, focused: bool) {
     apply(app);
 }
 
+/// Launched again before the app could find its own window.
+static SHOW_WHEN_READY: AtomicBool = AtomicBool::new(false);
+
 /// GlassDeck was launched again while it's already running: show the window
-/// that's there. Each step is best effort; the window may still be starting.
+/// that's there. Each step is best effort.
 pub fn bring_to_front(app: &AppHandle) {
+    // Tauri only knows the window once its webview has started. On a PC that
+    // starts it for the first time the window is on screen seconds before that.
+    // Noted before looking, so `window_ready` can't miss it.
+    SHOW_WHEN_READY.store(true, Ordering::SeqCst);
     let Some(w) = app.get_webview_window("main") else {
-        eprintln!("launched again: there is no window yet");
+        eprintln!("launched again: still loading, so the window is shown after that");
         return;
     };
+    SHOW_WHEN_READY.store(false, Ordering::SeqCst);
     let was = w.is_minimized();
     for (step, done) in [("unminimize", w.unminimize()), ("show", w.show()), ("focus", w.set_focus())] {
         if let Err(e) = done {
@@ -46,6 +54,13 @@ pub fn bring_to_front(app: &AppHandle) {
         }
     }
     eprintln!("launched again: minimised before {was:?}, after {:?}", w.is_minimized());
+}
+
+/// Called once the window can be found: does what `bring_to_front` couldn't yet.
+pub fn window_ready(app: &AppHandle) {
+    if SHOW_WHEN_READY.swap(false, Ordering::SeqCst) {
+        bring_to_front(app);
+    }
 }
 
 /// Full screen on or off. Returns whether it's full screen now.

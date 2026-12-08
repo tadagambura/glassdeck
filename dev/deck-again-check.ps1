@@ -1,6 +1,8 @@
 # Launching the deck app again has to show the window that's open, not start a
 # second copy. Says what both sides did when it doesn't.
-param([string]$App, [int]$Times = 1)
+# -Early does it while the app is still loading: its window is there, but the app
+# can't find it before its browser part has started (seconds, on a fresh PC).
+param([string]$App, [int]$Times = 1, [switch]$Early)
 $ErrorActionPreference = 'Stop'
 Add-Type -Namespace W -Name U -MemberDefinition @'
 [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
@@ -41,16 +43,21 @@ for ($n = 1; $n -le $Times; $n++) {
   New-Item -ItemType Directory $logs | Out-Null
   $h = [IntPtr]::Zero; $took = 'not launched'; $start = ''
   try {
-    # five quick taps, like during a slow login
-    1..5 | ForEach-Object { Start-Process $App -RedirectStandardError "$logs\$_.txt" }
-    WaitFor 'one copy with a window' { $r = Running; $r.Count -eq 1 -and $r[0].MainWindowHandle -ne 0 }
-    Start-Sleep 3
-    $first = Running
-    if ($first.Count -ne 1) { throw "$($first.Count) copies are running" }
-    WaitFor 'the GlassDeck window' { (DeckWindow $first[0].Id) -ne [IntPtr]::Zero }
-    $h = DeckWindow $first[0].Id
-    # this check used to minimise MainWindowHandle, and failed in 1 of 25 runs
-    if ($first[0].MainWindowHandle -ne $h) { Write-Host "   MainWindowHandle is another one: $(Describe $first[0].MainWindowHandle)" }
+    if ($Early) {
+      Remove-Item "$env:LOCALAPPDATA\org.glassdeck.deck" -Recurse -Force -ErrorAction SilentlyContinue   # loads slower
+      $first = @(Start-Process $App -PassThru -RedirectStandardError "$logs\1.txt")
+      for ($i = 0; $i -lt 6000 -and $h -eq [IntPtr]::Zero; $i++) { $h = DeckWindow $first[0].Id; Start-Sleep -Milliseconds 5 }
+      if ($h -eq [IntPtr]::Zero) { throw 'The GlassDeck window never came' }
+    } else {
+      # five quick taps, like during a slow login
+      1..5 | ForEach-Object { Start-Process $App -RedirectStandardError "$logs\$_.txt" }
+      WaitFor 'one copy with a window' { $r = Running; $r.Count -eq 1 -and $r[0].MainWindowHandle -ne 0 }
+      Start-Sleep 3
+      $first = Running
+      if ($first.Count -ne 1) { throw "$($first.Count) copies are running" }
+      WaitFor 'the GlassDeck window' { (DeckWindow $first[0].Id) -ne [IntPtr]::Zero }
+      $h = DeckWindow $first[0].Id
+    }
     $start = Describe $h
     [W.U]::ShowWindow($h, 6) | Out-Null
     WaitFor 'the window to minimise' { [W.U]::IsIconic($h) }
