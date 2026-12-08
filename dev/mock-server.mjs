@@ -170,6 +170,16 @@ if (display) display.listen().catch((e) => console.log('no Extra Display:', e.me
 // voice chat: MIX=none has no virtual cable, MIX=old is a PC without /mix
 const cableOut = { id: 'c1', name: 'CABLE Input (VB-Audio Virtual Cable)' };
 const mix = { on: process.env.MIX === 'on', levels: { mic: 100, friends: 80, pc: 100 }, chosen: { mic: '', headset: '', cable: '' } };
+let checkAt = 0;
+function mixCheck() {
+  if (!checkAt) return null;
+  const t = Date.now() - checkAt, bad = process.env.CHECK === 'bad';
+  const line = (key, after, ok, no) => ({ key, state: t < after ? 'wait' : no ? 'bad' : 'ok', text: t < after ? (key === 'mic' ? 'Say something into your mic' : '') : no || ok });
+  return { done: t > 1200, lines: [
+    line('mic', 600, 'Your mic is heard: Microphone (HyperX Cloud II)', bad && 'Microphone (HyperX Cloud II) is on but silent. Check the mute button on the mic or headset, and Microphone in the mixer.'),
+    line('cable', 1200, 'The beep came out of CABLE Output (VB-Audio Virtual Cable). Pick that one in Discord.'),
+    line('head', 1200, "Sound is playing on Headset (HyperX Cloud II). If you didn't hear a beep, pick another headset above.")] };
+}
 const mixDevices = { mic: () => mixer.input.devices, headset: () => mixer.output.devices, cable: () => (process.env.MIX === 'none' ? [] : [cableOut]) };
 function mixState() {
   const side = (k) => {
@@ -180,7 +190,7 @@ function mixState() {
   };
   return { ok: true, installed: mixDevices.cable().length > 0, on: mix.on, ready: mix.on, levels: { ...mix.levels, headset: sounds.volume },
     peaks: mix.on ? { mic: Math.round(Math.random() * 60), friends: Math.round(Math.random() * 70) } : { mic: 0, friends: 0 }, gaps: { mic: 0, headset: 0 },
-    cable: side('cable'), mic: side('mic'), headset: side('headset') };
+    check: mixCheck(), cable: side('cable'), mic: side('mic'), headset: side('headset') };
 }
 
 function send(res, status, obj, type = 'application/json') {
@@ -294,6 +304,9 @@ http.createServer(async (req, res) => {
       if (b.op === 'on') {
         if (b.value && !mixState().installed) return send(res, 400, { error: 'There is no virtual microphone on this PC yet. Run install.cmd on the PC to add VB-CABLE.' });
         mix.on = b.value === true; playing.clear(); message = mix.on ? 'Friends can hear the soundboard' : 'Voice chat sound is off';
+      } else if (b.op === 'check') {
+        if (!mix.on) return send(res, 400, { error: 'Turn it on first.' });
+        checkAt = Date.now();
       } else if (b.op === 'level' && b.key === 'headset') sounds.volume = b.value;
       else if (b.op === 'level' && b.key in mix.levels) mix.levels[b.key] = b.value;
       else if (b.op === 'device' && b.key in mix.chosen) { mix.chosen[b.key] = b.id; message = (mixDevices[b.key]().find((d) => d.id === b.id) || { name: 'Follows Windows' }).name; }

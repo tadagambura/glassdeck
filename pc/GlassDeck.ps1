@@ -687,7 +687,6 @@ function Get-SoundList {
 }
 
 function Update-Sounds {
-    Save-PcApps
     Stop-LostHolds
     foreach ($f in @($script:Playing.Keys)) {
         $a = $script:Playing[$f].alias
@@ -871,7 +870,7 @@ function Get-Mixer {
             }
         }
         $out.apps = @([GlassDeckAudio]::Apps() | Sort-Object { $_.Key -eq 'system' }, Name | ForEach-Object {
-            [ordered]@{ key = $_.Key; name = $_.Name; volume = [int][math]::Round(100 * $_.Volume); muted = $_.Muted; active = $_.Active }
+            [ordered]@{ key = $_.Key; name = $_.Name; volume = [int][math]::Round(100 * (Get-AppLevel $_.Key $_.Volume)); muted = $_.Muted; active = $_.Active }
         })
     } catch {
         $out.ok = $false; $out.error = $_.Exception.Message
@@ -886,7 +885,7 @@ function Invoke-Mixer($b) {
     switch ([string]$b.op) {
         'volume' { [GlassDeckAudio]::SetVolume($flow, $level); return '' }
         'mute' { [GlassDeckAudio]::SetMute($flow, $on); return '' }
-        'appvolume' { if (-not [GlassDeckAudio]::SetAppVolume([string]$b.key, $level)) { throw "That app isn't playing sound any more." }; return '' }
+        'appvolume' { if (-not (Set-AppLevel ([string]$b.key) $level)) { throw "That app isn't playing sound any more." }; return '' }
         'appmute' { if (-not [GlassDeckAudio]::SetAppMute([string]$b.key, $on)) { throw "That app isn't playing sound any more." }; return '' }
         'device' {
             $d = @([GlassDeckAudio]::Devices($flow)) | Where-Object { $_.Id -eq [string]$b.id } | Select-Object -First 1
@@ -1548,6 +1547,6 @@ try {
     Stop-HeatGuard
     Reset-Cooling
     Stop-AllSounds
-    [GlassDeckMix]::Shutdown()
+    Stop-Mix
     Stop-Display
 }

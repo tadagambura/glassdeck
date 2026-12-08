@@ -121,7 +121,8 @@ function drawMixer() {
       rows.push({ key: 'mix:friends', level: 'friends', name: 'Soundboard', sub: 'To friends', volume: x.levels.friends, icon: SND_ICON.friends, group: 1 });
     }
     rows.push({ key: 'mix:headset', level: 'headset', name: 'Soundboard', sub: 'In my headset', volume: x.levels.headset, icon: SND_ICON.headset, group: x.on ? 1 : 2 });
-    rows.push({ key: 'mix:pc', level: 'pc', name: 'PC audio', sub: 'All apps below', volume: x.levels.pc, icon: SND_ICON.pc, group: x.on ? 1 : 2 });
+    // only with voice chat on: turning it off gives every app its own level back
+    if (x.on) rows.push({ key: 'mix:pc', level: 'pc', name: 'PC audio', sub: 'All apps below', volume: x.levels.pc, icon: SND_ICON.pc, group: 1 });
   }
   const fr = sec.querySelector('[data-friends]');
   fr.hidden = !x;
@@ -268,15 +269,32 @@ function friendsSheet() {
   const sh = openSheet(`<h2>Friends</h2>
     <label class="switch"><span>Friends hear my mic and the soundboard</span><input type="checkbox" data-on></label>
     <div data-sides></div>
+    <div class="mix-side" data-check hidden><div class="top"><b>Does it work?</b><button class="btn ghost" type="button" data-run>Check</button></div><div data-lines></div></div>
     <p class="hint">In Discord, open Settings, Voice & Video, and pick <b>CABLE Output</b> as the input device. You only do this once. While this is on, GlassDeck keeps your mic open.</p>
     <p class="hint">${VB_CREDIT}</p>`, { wide: true, onClose: () => clearInterval(timer) });
   const on = sh.querySelector('[data-on]');
   on.addEventListener('change', async () => { on.disabled = true; await mixOp({ op: 'on', value: on.checked }); on.disabled = false; draw(); });
+  sh.querySelector('[data-run]').addEventListener('click', async () => { checking = true; await mixOp({ op: 'check' }); draw(); });
+  let checking = false;
+  const names = { mic: 'Mic', cable: 'Friends', head: 'Headset' };
+  const drawCheck = (m) => {
+    const box = sh.querySelector('[data-check]');
+    box.hidden = !m.on || !('check' in m);
+    const run = box.querySelector('[data-run]');
+    const busy = checking && !!m.check && !m.check.done;
+    run.disabled = busy;
+    run.textContent = busy ? 'Listening…' : 'Check';
+    // a result from before this sheet was opened may no longer be true
+    box.querySelector('[data-lines]').innerHTML = checking && m.check
+      ? m.check.lines.map((l) => `<div class="check ${esc(l.state)}"><b>${names[l.key]}</b><span>${esc(l.text || 'Waiting…')}</span></div>`).join('')
+      : '<p class="hint">It listens to your mic and plays one short beep. Friends in a call hear the beep too.</p>';
+  };
   const sides = [['mic', 'Microphone', 'microphone', 1], ['headset', 'Headset', 'headset', 1], ['cable', 'Virtual microphone', 'virtual microphone', 0]];
   const draw = () => {
     const m = SND.mix;
     if (!m) return;
     on.checked = m.on;
+    drawCheck(m);
     const box = sh.querySelector('[data-sides]');
     const sig = JSON.stringify(sides.map(([k]) => [m[k].chosen, m[k].devices]));
     if (box.dataset.sig !== sig) {
