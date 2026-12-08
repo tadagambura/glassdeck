@@ -10,6 +10,17 @@ using System.Text;
 
 public static class GlassDeckNative
 {
+    [DllImport("kernel32.dll")] static extern ulong GetTickCount64();
+    [DllImport("kernel32.dll")] static extern bool QueryUnbiasedInterruptTime(out ulong t);
+
+    /// How long this PC has been asleep since it started: one clock counts sleep, the other doesn't.
+    public static double SleptSeconds()
+    {
+        ulong awake;
+        if (!QueryUnbiasedInterruptTime(out awake)) return 0;
+        return GetTickCount64() / 1000.0 - awake / 10000000.0;
+    }
+
     // ---------------------------------------------------------------- keys
     [DllImport("user32.dll")]
     static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
