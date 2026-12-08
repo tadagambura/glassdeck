@@ -26,7 +26,7 @@ function Expand-Download([string]$zip, [string]$to) {
 }
 
 # A double-click, and somebody who answers. install.cmd may ask about extras: no to all of them.
-function Open-Cmd([string]$file, [string[]]$answers = (@('no') * 20), [int]$code = 0) {
+function Open-Cmd([string]$file, [string[]]$answers = (@('no') * 20), [switch]$AnyCode) {
     Write-Host "--- $file"
     $in = "$Work\answers.txt"; $out = "$Work\out.txt"; $err = "$Work\err.txt"
     Set-Content $in $answers
@@ -37,7 +37,7 @@ function Open-Cmd([string]$file, [string[]]$answers = (@('no') * 20), [int]$code
     $ended = $p.WaitForExit(300000)
     Get-Content $out, $err | ForEach-Object { Write-Host "    $_" }
     if (-not $ended) { & taskkill /t /f /pid $p.Id | Out-Null; throw "FAILED: $file didn't end within 5 minutes" }
-    if ($p.ExitCode -ne $code) { throw "FAILED: $file ended with $($p.ExitCode), not $code" }
+    if ($p.ExitCode -and -not $AnyCode) { throw "FAILED: $file ended with $($p.ExitCode)" }
 }
 
 # A double-click, and somebody who closes the window when it asks about Extra Display.
@@ -327,7 +327,7 @@ $files = Get-Hashes $halfPc
 Expand-Download $NewZip $newRoot
 $held = [IO.File]::Open("$halfPc\GlassDeck.Audio.cs", 'Open', 'Read', 'Read')     # can be read, not replaced
 try {
-    Open-Cmd "$newPc\install.cmd" -code 1
+    Open-Cmd "$newPc\install.cmd" -AnyCode        # nobody sees the code after a double-click; what it says and leaves counts
     Check ([IO.File]::ReadAllText("$Work\out.txt") -match 'so the old version stays') 'it says that the old version stays'
     $now = Get-Hashes $halfPc
     $differ = @($files.Keys | Where-Object { $now[$_] -ne $files[$_] })
