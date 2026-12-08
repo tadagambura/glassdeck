@@ -35,11 +35,17 @@ pub fn focus_changed(app: &AppHandle, focused: bool) {
 /// GlassDeck was launched again while it's already running: show the window
 /// that's there. Each step is best effort; the window may still be starting.
 pub fn bring_to_front(app: &AppHandle) {
-    if let Some(w) = app.get_webview_window("main") {
-        let _ = w.unminimize();
-        let _ = w.show();
-        let _ = w.set_focus();
+    let Some(w) = app.get_webview_window("main") else {
+        eprintln!("launched again: there is no window yet");
+        return;
+    };
+    let was = w.is_minimized();
+    for (step, done) in [("unminimize", w.unminimize()), ("show", w.show()), ("focus", w.set_focus())] {
+        if let Err(e) = done {
+            eprintln!("launched again: {step}: {e}");
+        }
     }
+    eprintln!("launched again: minimised before {was:?}, after {:?}", w.is_minimized());
 }
 
 /// Full screen on or off. Returns whether it's full screen now.

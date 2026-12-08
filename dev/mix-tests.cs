@@ -231,7 +231,10 @@ public static class GlassDeckMixTests
         That(GlassDeckMixPick.Undo(outs, "ci", "hs", "") == "hs", "the cable became the default: back to the headset");
         That(GlassDeckMixPick.Undo(outs, "ci", "old", "Headphones (HyperX Cloud II)") == "hs", "also under a new id");
         That(GlassDeckMixPick.Undo(outs, "hs", "other", "") == null, "a real default is left alone");
-        That(GlassDeckMixPick.Undo(outs, "ci", "gone", "Gone") == null && GlassDeckMixPick.Undo(outs, "ci", "vm", "") == null, "nothing better: leave it");
+        That(GlassDeckMixPick.Undo(outs, "ci", "gone", "Gone") == null && GlassDeckMixPick.Undo(outs, "ci", "ci", "") == null, "nothing better: leave it");
+        That(GlassDeckMixPick.Undo(outs, "ci", "vm", "") == "vm", "VoiceMeeter was the default: back to VoiceMeeter");
+        That(GlassDeckMixPick.Undo(outs, "vm", "hs", "") == null, "VoiceMeeter chosen since: left alone");
+        Voicemeeter();
         Say("devices: picks and refusals");
     }
 
@@ -289,6 +292,18 @@ public static class GlassDeckMixTests
         pc = new GlassDeckPcLevel(w, file); w.Closed.Clear(); pc.Tick();
         That(w.Text() == "o|discord 1.00, o|spotify 0.80, o|game 0.40" && !File.Exists(file), "and repaired later: " + w.Text());
 
+        // moved in Windows, then killed: the new level is on disk
+        w = new FakeApps(); w.Volumes["a"] = 0.8f;
+        pc = new GlassDeckPcLevel(w, file); pc.Set(0.5f); pc.Tick();
+        w.Volumes["a"] = 0.3f; pc.Tick();
+        pc = new GlassDeckPcLevel(w, file); pc.Tick();
+        That(w.Text() == "a 0.60" && !File.Exists(file), "moved, then killed: " + w.Text());
+        // an old note, and the person fixed the volume while GlassDeck was away
+        pc = new GlassDeckPcLevel(w, file); pc.Set(0.5f); pc.Tick();
+        w.Volumes["a"] = 0.45f;
+        pc = new GlassDeckPcLevel(w, file); pc.Tick();
+        That(w.Text() == "a 0.45" && !File.Exists(file), "an old note doesn't make it louder: " + w.Text());
+
         // killed at every possible moment, from every level to every level
         float[] levels = { 1, 0.5f, 0.2f, 0.01f };
         int deaths = 0;
@@ -330,6 +345,24 @@ public static class GlassDeckMixTests
         public Spy(FakeApps apps, Action first) { this.apps = apps; this.first = first; }
         public Dictionary<string, float> Read() { return apps.Read(); }
         public void Write(string app, float volume) { if (!seen) first(); seen = true; apps.Write(app, volume); }
+    }
+
+    static void Voicemeeter()
+    {
+        GlassDeckAudioDevice lg = Dev("lg", "LG ULTRAGEAR (NVIDIA High Definition Audio)", false), hs = Dev("hs", "Headset (USB)", false);
+        GlassDeckAudioDevice vm = Dev("vm", "Voicemeeter Input (VB-Audio Voicemeeter VAIO)", true), ci = Dev("ci", "CABLE Input (VB-Audio Virtual Cable)", true);
+        That(GlassDeckMixPick.Guessed(new[] { lg, hs, vm }, "") == vm.Name, "two real ones and VoiceMeeter is the default: a guess");
+        That(GlassDeckMixPick.Guessed(new[] { lg, hs, vm }, "hs") == null && GlassDeckMixPick.Guessed(new[] { hs, vm }, "") == null, "chosen, or only one: no guess");
+        That(GlassDeckMixPick.Guessed(new[] { lg, Dev("h2", "Headset", true) }, "") == null, "a real default: no guess");
+        That(GlassDeckMixPick.Speaker(new[] { hs, vm }, true) == null, "VoiceMeeter runs: the PC has sound");
+        That(GlassDeckMixPick.Speaker(new[] { hs, vm }, false).Contains("VoiceMeeter, which is closed"), "VoiceMeeter closed: the PC is silent");
+        That(GlassDeckMixPick.Speaker(new[] { hs, ci }, true).Contains("friends hear your whole PC"), "the cable is the speaker");
+        foreach (string p in new[] { "voicemeeter", "voicemeeterpro", "voicemeeter8", "voicemeeter8x64", "voicemeeter_x64", "VoicemeeterPro_x64" }) That(GlassDeckBusy.IsVoicemeeter(p), p);
+        That(!GlassDeckBusy.IsVoicemeeter("VoicemeeterMacroButtons") && !GlassDeckBusy.IsVoicemeeter("discord"), "not the mixer itself");
+        int inUse = unchecked((int)0x8889000A), failed = unchecked((int)0x8889000F), gone = unchecked((int)0x88890004);
+        That(GlassDeckBusy.Why(inUse, true) == GlassDeckBusy.Voicemeeter && GlassDeckBusy.Why(failed, true) == GlassDeckBusy.Voicemeeter, "VoiceMeeter holds it");
+        That(GlassDeckBusy.Why(inUse, false) == GlassDeckBusy.Other && GlassDeckBusy.Why(failed, false) == null && GlassDeckBusy.Why(gone, true) == null, "VoiceMeeter isn't blamed for the rest");
+        That(GlassDeckMix.Trouble("headset", GlassDeckBusy.Voicemeeter).StartsWith("VoiceMeeter keeps the headset for itself"), "and the check says so");
     }
 
     static void Beep()
