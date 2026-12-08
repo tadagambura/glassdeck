@@ -59,6 +59,7 @@ try {
   ok(st.supported && st.driver, `GET /display: ${JSON.stringify(st)}`);
 
   let t = await open();
+  ok(t.busy > 0, `the tablet hears from the PC while Windows adds the monitor (${t.busy} times)`);
   const now = screens();
   console.log(`while it runs:\n   ${now.all.join('\n   ')}`);
   ok(now.ours.length === 1 && now.ours[0].includes(' 1280x800@'), 'the monitor is there, with the tablet\'s size');
