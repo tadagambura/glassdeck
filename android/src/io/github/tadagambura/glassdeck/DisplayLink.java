@@ -33,7 +33,7 @@ final class DisplayLink {
         /** H.264, Annex-B. The buffer is only valid during the call. */
         void onFrame(boolean key, byte[] buf, int off, int end);
 
-        /** The connection dropped; trying again. */
+        /** The picture was there and the connection dropped; trying again. */
         void onLost();
 
         /** Over, and why, in words for the screen. Not called after stop(). */
@@ -46,7 +46,7 @@ final class DisplayLink {
     static final int STATS_MS = 2000;
     /** The PC sends a frame at least every 2 s, so this much silence means it's gone. */
     int silentMs = 10000;
-    /** How long to keep trying after a drop. */
+    /** How long to keep trying after a drop, and to wait for the first picture. */
     int giveUpMs = 45000;
     int retryMs = 1000;
 
@@ -98,6 +98,7 @@ final class DisplayLink {
         boolean tellPc = true;
         long lostAt = 0;       // when the picture was last lost; 0 before the first one
         int noPicture = 0;     // tries in a row that brought none
+        long began = now();
         while (why == null && !isStopped()) {
             String reply;
             try {
@@ -114,25 +115,32 @@ final class DisplayLink {
                 continue;
             }
             if (isStopped()) break;
-            boolean[] picture = {false};
+            boolean[] picture = {false}, reached = {false};
             try {
-                why = stream(reply, picture);
+                why = stream(reply, picture, reached);
                 tellPc = false;
                 break;
             } catch (IOException e) {
                 if (isStopped()) break;
             }
+            noPicture++;
             if (picture[0]) {
                 noPicture = 0;
                 lostAt = now();
-            } else if (++noPicture >= TRIES_WITHOUT_PICTURE && lostAt == 0) {
+            } else if (lostAt == 0 && reached[0]) {
+                // Windows may need a while to add the monitor
+                if (now() - began > giveUpMs) {
+                    why = pcName + " is connected, but sends no picture. Try again, or restart the PC.";
+                    break;
+                }
+            } else if (noPicture >= TRIES_WITHOUT_PICTURE && lostAt == 0) {
                 why = pcName + " answers, but no picture arrives. Its firewall may be blocking GlassDeck's port " + Wire.number(reply, "port", 8789) + ".";
                 break;
             } else if (lostAt != 0 && now() - lostAt > giveUpMs) {
                 why = "Lost the connection to " + pcName + ".";
                 break;
             }
-            on.onLost();
+            if (lostAt != 0) on.onLost();
             pause();
         }
         // also when a start was still on its way as stop() came
@@ -152,7 +160,7 @@ final class DisplayLink {
     }
 
     /** Shows the stream until the PC says bye; returns its reason. Throws when the connection drops. */
-    private String stream(String reply, boolean[] picture) throws IOException {
+    private String stream(String reply, boolean[] picture, boolean[] reached) throws IOException {
         String token = Wire.field(reply, "token");
         if (token == null) throw new IOException("no token");
         Socket s = new Socket();
@@ -166,6 +174,7 @@ final class DisplayLink {
             s.setReceiveBufferSize(512 * 1024); // a key frame or two; more would only add delay
             s.setSoTimeout(silentMs);
             s.connect(new InetSocketAddress(host, Wire.number(reply, "port", 8789)), 5000);
+            reached[0] = true;
             OutputStream to = s.getOutputStream();
             to.write(("{\"token\":\"" + token + "\"}\n").getBytes(StandardCharsets.UTF_8));
             out.clear();

@@ -138,6 +138,12 @@ public static class GlassDeckAudio
         [PreserveSig] int GetMute([MarshalAs(UnmanagedType.Bool)] out bool mute);
     }
 
+    [Guid("C02216F6-8C67-4B5B-9D00-D008E73E0064"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IAudioMeterInformation
+    {
+        [PreserveSig] int GetPeakValue(out float peak);
+    }
+
     // Not in the Windows SDK, but how every "switch audio device" tool does it.
     [Guid("f8679f50-850a-41cf-9c72-430f290290c8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     interface IPolicyConfig
@@ -303,10 +309,48 @@ public static class GlassDeckAudio
 
     internal delegate void SessionVisitor(string key, string name, ISimpleAudioVolume vol, bool active);
 
-    internal static void EachSession(SessionVisitor visit)
+    static void EachSession(SessionVisitor visit)
     {
         IMMDevice d = DefaultDevice(0);
-        if (d == null) return;
+        if (d != null) EachSession(d, visit);
+    }
+
+    // For GlassDeck.Mix.cs: the apps playing on one output.
+    internal static void EachSession(string deviceId, SessionVisitor visit)
+    {
+        IMMDevice d;
+        if (Enumerator().GetDevice(deviceId, out d) >= 0 && d != null) EachSession(d, visit);
+    }
+
+    public static string DefaultId(int flow)
+    {
+        IMMDevice d = DefaultDevice(flow);
+        return d == null ? null : IdOf(d);
+    }
+
+    // role: 0 = games and system sounds, 1 = music and films, 2 = calls
+    public static string DefaultId(int flow, int role)
+    {
+        IMMDevice d;
+        return Enumerator().GetDefaultAudioEndpoint(flow, role, out d) < 0 || d == null ? null : IdOf(d);
+    }
+
+    public static void SetDefault(string id, int role)
+    {
+        Check(((IPolicyConfig)new PolicyConfigCom()).SetDefaultEndpoint(id, role), "SetDefaultEndpoint");
+    }
+
+    // How loud an output is right now, its volume and its mute.
+    internal static void OutputNow(string deviceId, out float peak, out float volume, out bool muted)
+    {
+        IAudioEndpointVolume v = Open<IAudioEndpointVolume>(deviceId);
+        Check(v.GetMasterVolumeLevelScalar(out volume), "GetVolume");
+        Check(v.GetMute(out muted), "GetMute");
+        Check(Open<IAudioMeterInformation>(deviceId).GetPeakValue(out peak), "GetPeakValue");
+    }
+
+    static void EachSession(IMMDevice d, SessionVisitor visit)
+    {
         IAudioSessionManager2 mgr = Activate<IAudioSessionManager2>(d);
         IAudioSessionEnumerator en;
         if (mgr.GetSessionEnumerator(out en) < 0 || en == null) return;

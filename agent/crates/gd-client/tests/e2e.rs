@@ -373,6 +373,9 @@ async fn a_session_cut_off_silently_ends() {
     assert!(!c.closed().is_cancelled(), "answered pings keep it");
     assert!(c.check(Duration::from_secs(2)).await);
     cut.cancel();
+    // asked as the network goes: the PC never refused, so the deck may ask again
+    let asked = c.subscribe("demo.tick", json!({})).await;
+    assert!(matches!(asked, Err(gd_client::ClientError::Closed)), "{:?}", asked.err());
     tokio::time::timeout(Duration::from_secs(3), c.closed().cancelled()).await.expect("noticed");
     assert!(!c.check(Duration::from_secs(2)).await);
 }

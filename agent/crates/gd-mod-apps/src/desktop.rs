@@ -74,7 +74,14 @@ pub fn parse(id: &str, path: &Path, text: &str, desktops: &[String]) -> Option<E
     })
 }
 
-fn walk(dir: &Path, prefix: &str, out: &mut Vec<(String, PathBuf)>) {
+/// `above`: the real paths of `dir`'s parents. A link back to one of them would
+/// list every app again for each turn of the loop, so it isn't followed.
+fn walk(dir: &Path, prefix: &str, above: &[PathBuf], out: &mut Vec<(String, PathBuf)>) {
+    let Ok(real) = fs::canonicalize(dir) else { return };
+    if above.contains(&real) {
+        return;
+    }
+    let above = [above, &[real]].concat();
     let Ok(rd) = fs::read_dir(dir) else { return };
     let mut items: Vec<_> = rd.flatten().collect();
     items.sort_by_key(|e| e.file_name());
@@ -82,7 +89,7 @@ fn walk(dir: &Path, prefix: &str, out: &mut Vec<(String, PathBuf)>) {
         let name = e.file_name().to_string_lossy().to_string();
         let path = e.path();
         if path.is_dir() {
-            walk(&path, &format!("{prefix}{name}-"), out);
+            walk(&path, &format!("{prefix}{name}-"), &above, out);
         } else if name.ends_with(".desktop") {
             out.push((format!("{prefix}{name}"), path));
         }
@@ -97,7 +104,7 @@ pub fn scan(data_dirs: &[PathBuf], desktops: &[String]) -> Vec<Entry> {
     let mut out = Vec::new();
     for dir in data_dirs {
         let mut files = Vec::new();
-        walk(&dir.join("applications"), "", &mut files);
+        walk(&dir.join("applications"), "", &[], &mut files);
         for (id, path) in files {
             if !valid_id(&id) || !seen.insert(id.clone()) {
                 continue;

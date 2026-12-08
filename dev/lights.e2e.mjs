@@ -66,7 +66,7 @@ test('dark headers: the card says so, and both can be set up', { skip }, async (
   await p.click('[data-empty]');
   await p.waitForFunction(() => !document.querySelector('[data-empty]'));
   await p.click('#sheet [data-close]');
-  await p.waitForFunction(() => /Headers/.test(document.querySelector('[data-headers]').textContent), null, { timeout: 15000 });
+  await p.waitForFunction(() => document.querySelector('[data-headers]').hidden, null, { timeout: 15000 });
   assert.equal(sent.filter((b) => b.op === 'cancel').length, 0, 'saving ends the marker by itself');
   assert.deepEqual(errors, []);
   await p.close();
@@ -86,9 +86,11 @@ test('closing the sheet while counting puts the header back', { skip }, async (t
 
 test('sizes typed into OpenRGB are kept and questioned, not replaced', { skip }, async (t) => {
   const { p, errors, sent } = await tablet(t, 'unchecked');
-  assert.match(await card(p).textContent(), /Headers/);
+  assert.equal(await card(p).isVisible(), false);
   await shot(p, 'card-unchecked');
-  await card(p).click();
+  await p.click('[data-effects]');
+  await p.click('.lx-parts button:has-text("D_LED1")');
+  await p.click('[data-count]');
   await p.waitForSelector('[data-save]');
   assert.match(await p.textContent('.lh-state'), /Set to 2 .*number of fans/);
   assert.equal(await p.inputValue('[data-n]'), '2');
@@ -100,9 +102,94 @@ test('sizes typed into OpenRGB are kept and questioned, not replaced', { skip },
   await p.close();
 });
 
+test('effects: one for everything, then one for a single device', { skip }, async (t) => {
+  const { p, errors, sent } = await tablet(t, 'unchecked');
+  const on = () => p.$$eval('#sheet .chips .on', (b) => b.map((x) => x.textContent));
+  const settled = () => p.waitForTimeout(900);
+  await p.click('[data-effects]');
+  await p.waitForSelector('[data-e]');
+  assert.deepEqual(await p.$$eval('.lx-parts button', (b) => b.map((x) => x.textContent)), ['All', 'Logitech G915', 'D_LED1', 'D_LED2', 'Board', 'GeForce RTX 4070']);
+  await p.click('[data-e="breathing"]'); await settled();
+  assert.deepEqual(sent.at(-1), { op: 'look', all: true, effect: 'breathing', color: '64D2FF', brightness: 100, speed: 50 });
+  await shot(p, 'effects-all');
+
+  // the wheel, bottom right, then the brightness slider
+  const w = await p.locator('#sheet .wheel').boundingBox();
+  await p.mouse.click(w.x + w.width * 0.8, w.y + w.height * 0.7); await settled();
+  assert.notEqual(sent.at(-1).color, '64D2FF');
+  await p.locator('[data-k="brightness"]').focus(); await p.keyboard.press('ArrowLeft'); await settled();
+  assert.equal(sent.at(-1).brightness, 95);
+
+  await p.click('.lx-parts button:has-text("G915")');
+  assert.deepEqual(await on(), ['Breathing']);
+  await p.click('[data-e="rainbow"]'); await settled();
+  assert.equal(sent.at(-1).device, 'Logitech G915'); assert.equal(sent.at(-1).effect, 'rainbow');
+  assert.equal(await p.isDisabled('#sheet .hexin'), true, 'rainbow takes no colour');
+  await p.click('.lx-parts button:has-text("Board")');
+  assert.equal(await p.locator('[data-e="rainbow"]').count(), 0);
+  assert.deepEqual(await on(), ['Breathing']);
+  await p.click('.lx-parts button:has-text("All")');
+  assert.deepEqual(await on(), [], 'different effects: none is chosen for all');
+
+  // a moving effect on a header whose count is a guess: asks first, sends nothing
+  await p.click('.lx-parts button:has-text("D_LED1")');
+  const n = sent.length;
+  await p.click('[data-e="wave"]');
+  assert.match(await p.textContent('[data-ask]'), /Wave moves along the LEDs.*D_LED1 is set to 2/);
+  await shot(p, 'effects-ask');
+  assert.equal(sent.length, n);
+  await p.click('[data-ask] button');
+  await p.waitForSelector('[data-save]');
+  await p.fill('#lhN', '60'); await p.fill('#lhName', 'Case fans');
+  await p.click('[data-save]');
+  // and back to the effects of that header
+  await p.waitForSelector('[data-e="wave"]');
+  assert.equal(await p.textContent('.lx-parts .on'), 'Case fans');
+  await p.click('[data-e="wave"]'); await settled();
+  assert.equal(sent.at(-1).effect, 'wave'); assert.equal(sent.at(-1).zone, 'D_LED1');
+  await shot(p, 'effects-header');
+  await p.click('#sheet [data-close]');
+  await p.waitForFunction(() => /not checked/.test(document.querySelector('[data-effects]').closest('.c-row').textContent), null, { timeout: 15000 });
+  assert.deepEqual(errors, []);
+  await p.close();
+});
+
+test('profiles: save, switch, delete', { skip }, async (t) => {
+  const { p, errors, sent } = await tablet(t, 'unchecked');
+  const chips = () => p.$$eval('.lx-prof [data-p]', (b) => b.map((x) => x.textContent + (x.classList.contains('on') ? '*' : '')));
+  const save = async (name) => { await p.click('[data-new]'); await p.fill('.lx-prof input', name); await p.click('.lx-prof .btn >> nth=0'); await p.waitForSelector(`.lx-prof [data-p].on:has-text("${name}")`); };
+  await p.click('[data-effects]');
+  await p.click('[data-new]'); await p.fill('.lx-prof input', 'Too soon'); await p.keyboard.press('Enter');
+  await p.waitForSelector('[data-why]:not([hidden])');
+  assert.match(await p.textContent('[data-why]'), /Pick an effect first/);
+  await p.click('.lx-prof .btn.ghost');
+  await p.click('[data-e="breathing"]'); await p.waitForTimeout(900);
+  await save('Gaming');
+  await p.click('[data-e="cycle"]'); await p.waitForTimeout(900);
+  assert.deepEqual(await chips(), ['Gaming'], 'after a change no profile is showing');
+  await save('Movie night');
+  await shot(p, 'profiles');
+  await p.click('.lx-prof [data-p="0"]');
+  await p.waitForSelector('[data-e="breathing"].on');
+  assert.deepEqual(sent.at(-1), { op: 'profile', do: 'use', name: 'Gaming' });
+  assert.deepEqual(await chips(), ['Gaming*', 'Movie night']);
+
+  // hold for more, and deleting leaves the lights alone
+  const b = await p.locator('.lx-prof [data-p="1"]').boundingBox();
+  await p.mouse.move(b.x + 20, b.y + 15); await p.mouse.down(); await p.waitForTimeout(800); await p.mouse.up();
+  await p.waitForSelector('.lx-prof .danger');
+  await shot(p, 'profiles-hold');
+  await p.click('.lx-prof .danger');
+  await p.waitForFunction(() => document.querySelectorAll('.lx-prof [data-p]').length === 1);
+  assert.deepEqual(await chips(), ['Gaming*']);
+  assert.deepEqual(errors, []);
+  await p.close();
+});
+
 test('an older PC server: the Lighting card looks as it did', { skip }, async (t) => {
   const { p, errors } = await tablet(t, 'old');
   assert.equal(await card(p).isVisible(), false);
+  assert.equal(await p.isVisible('[data-effects]'), false);
   await shot(p, 'card-old');
   assert.deepEqual(errors, []);
   await p.close();

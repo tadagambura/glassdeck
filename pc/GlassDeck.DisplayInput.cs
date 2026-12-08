@@ -68,7 +68,8 @@ public sealed class GlassDeckInput
     sealed class Finger { public uint Slot; public int X, Y; }
 
     readonly object gate = new object();
-    readonly int left, top, width, height;
+    int left, top, width = 2, height = 2;
+    bool ready;                 // no input before there is a monitor
     readonly Dictionary<int, Finger> fingers = new Dictionary<int, Finger>();
     readonly HashSet<int> keys = new HashSet<int>();
     readonly bool touch;
@@ -76,10 +77,15 @@ public sealed class GlassDeckInput
     int? mouseFinger;           // without touch injection, the finger that is the mouse
     double restX, restY, wheelX, wheelY;
 
-    public GlassDeckInput(int x, int y, int w, int h)
+    public GlassDeckInput()
     {
-        left = x; top = y; width = w; height = h;
         try { touch = InitializeTouchInjection(MaxTouches, 1); } catch (EntryPointNotFoundException) { }
+    }
+
+    /// Where the monitor is now.
+    public void SetArea(int x, int y, int w, int h)
+    {
+        lock (gate) { left = x; top = y; width = w; height = h; ready = true; }
     }
 
     static bool Finite(double v) { return !double.IsNaN(v) && !double.IsInfinity(v); }
@@ -204,6 +210,7 @@ public sealed class GlassDeckInput
     {
         lock (gate)
         {
+            if (!ready) return;
             switch (m.T)
             {
                 case "pointer":

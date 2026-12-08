@@ -22,8 +22,8 @@ $Version = '0.2.0'
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
 Add-Type -Path (Join-Path $PSScriptRoot 'GlassDeck.Native.cs') -ReferencedAssemblies System.Drawing -IgnoreWarnings
 Add-Type -Path (Join-Path $PSScriptRoot 'GlassDeck.Audio.cs'), (Join-Path $PSScriptRoot 'GlassDeck.Mix.cs') -IgnoreWarnings
-Add-Type -Path (Join-Path $PSScriptRoot 'GlassDeck.Rgb.cs') -IgnoreWarnings
-Add-Type -Path (Join-Path $PSScriptRoot 'GlassDeck.Display.cs'), (Join-Path $PSScriptRoot 'GlassDeck.DisplayInput.cs') -ReferencedAssemblies System.Runtime.Serialization, System.Xml -IgnoreWarnings
+Add-Type -Path (Join-Path $PSScriptRoot 'GlassDeck.Rgb.cs'), (Join-Path $PSScriptRoot 'GlassDeck.Lights.cs') -IgnoreWarnings
+Add-Type -Path (Join-Path $PSScriptRoot 'GlassDeck.Display.cs'), (Join-Path $PSScriptRoot 'GlassDeck.DisplayInput.cs'), (Join-Path $PSScriptRoot 'GlassDeck.VirtualMonitor.cs') -ReferencedAssemblies System.Core, System.Runtime.Serialization, System.Xml -IgnoreWarnings
 Add-Type -AssemblyName Microsoft.VisualBasic
 [GlassDeckNative]::MakeDpiAware()
 . (Join-Path $PSScriptRoot 'GlassDeck.Rgb.ps1')
@@ -638,6 +638,7 @@ function Get-SoundConfig {
     if (-not $c.PSObject.Properties['soundboard']) {
         $c | Add-Member -NotePropertyName soundboard -NotePropertyValue ([pscustomobject]@{ volume = 80; items = @() })
     }
+    Add-PadDefaults $c.soundboard
     $c.soundboard
 }
 
@@ -679,21 +680,24 @@ function Get-SoundList {
         volume = [int](Get-SoundConfig).volume
         items  = @(Get-SoundItems | ForEach-Object {
             $len = try { (Get-Item -LiteralPath (Join-Path $dir $_.file)).Length } catch { 0 }
-            [ordered]@{ file = $_.file; name = $_.name; volume = [int]$_.volume; color = [string]$_.color; kb = [int]($len / 1KB) }
+            [ordered]@{ file = $_.file; name = $_.name; volume = [int]$_.volume; color = [string]$_.color; kb = [int]($len / 1KB); hold = [bool]$_.hold; cat = [string]$_.cat }
         })
+        categories = @((Get-SoundConfig).categories)
     }
 }
 
 function Update-Sounds {
-    Save-PcApps
+    try { Repair-SoundDefaults } catch { }
+    Stop-LostHolds
     foreach ($f in @($script:Playing.Keys)) {
         $a = $script:Playing[$f].alias
         $mode = try { [GlassDeckAudio]::Mci("status $a mode") } catch { 'gone' }
-        if ($mode -ne 'playing' -and $mode -ne 'seeking') { Stop-Sound $f }
+        if ($mode -notin 'playing', 'seeking', 'paused') { Stop-Sound $f }
     }
 }
 
 function Stop-Sound([string]$file) {
+    $script:Holds.Remove($file)
     [GlassDeckMix]::Stop($file)
     $p = $script:Playing[$file]
     if (-not $p) { return }
@@ -733,7 +737,7 @@ function Get-SoundsPlaying {
     @($script:Playing.Keys | ForEach-Object {
         $p = $script:Playing[$_]
         $pos = 0; try { [void][int]::TryParse([GlassDeckAudio]::Mci("status $($p.alias) position"), [ref]$pos) } catch { }
-        [ordered]@{ file = $_; pos = $pos; len = $p.len }
+        [ordered]@{ file = $_; pos = $pos; len = $p.len; paused = [bool]$p.paused }
     })
 }
 
@@ -818,7 +822,7 @@ function Invoke-Sound($b) {
                 if ([string]$b.color -notmatch '^(#[0-9A-Fa-f]{6})?$') { throw 'Bad colour.' }
                 $it.color = [string]$b.color
             }
-            [GlassDeckMix]::Gain($it.file, [float]($it.volume / 100))
+            Set-PadOptions $it $b
             Save-Config; return 'Saved'
         }
         'move' {
@@ -846,9 +850,11 @@ function Invoke-Sound($b) {
         }
         'import' { return Import-SoundUrl ([string]$b.url) ([string]$b.name) }
     }
-    throw 'Unknown sound action.'
+    Invoke-Pad $b
 }
 
+# pause, replay, hold-to-play and categories
+. (Join-Path $PSScriptRoot 'GlassDeck.Pads.ps1')
 # voice chat: mic + soundboard into a virtual microphone
 . (Join-Path $PSScriptRoot 'GlassDeck.Mix.ps1')
 
@@ -865,7 +871,7 @@ function Get-Mixer {
             }
         }
         $out.apps = @([GlassDeckAudio]::Apps() | Sort-Object { $_.Key -eq 'system' }, Name | ForEach-Object {
-            [ordered]@{ key = $_.Key; name = $_.Name; volume = [int][math]::Round(100 * $_.Volume); muted = $_.Muted; active = $_.Active }
+            [ordered]@{ key = $_.Key; name = $_.Name; volume = [int][math]::Round(100 * (Get-AppLevel $_.Key $_.Volume)); muted = $_.Muted; active = $_.Active }
         })
     } catch {
         $out.ok = $false; $out.error = $_.Exception.Message
@@ -880,7 +886,7 @@ function Invoke-Mixer($b) {
     switch ([string]$b.op) {
         'volume' { [GlassDeckAudio]::SetVolume($flow, $level); return '' }
         'mute' { [GlassDeckAudio]::SetMute($flow, $on); return '' }
-        'appvolume' { if (-not [GlassDeckAudio]::SetAppVolume([string]$b.key, $level)) { throw "That app isn't playing sound any more." }; return '' }
+        'appvolume' { if (-not (Set-AppLevel ([string]$b.key) $level)) { throw "That app isn't playing sound any more." }; return '' }
         'appmute' { if (-not [GlassDeckAudio]::SetAppMute([string]$b.key, $on)) { throw "That app isn't playing sound any more." }; return '' }
         'device' {
             $d = @([GlassDeckAudio]::Devices($flow)) | Where-Object { $_.Id -eq [string]$b.id } | Select-Object -First 1
@@ -1203,7 +1209,7 @@ function Invoke-Control([string]$type, [string]$value) {
         }
         'rgb' {
             if ($value -notmatch '^[0-9A-Fa-f]{6}$') { throw "Bad colour." }
-            Invoke-External $c.rgb.exe ($c.rgb.args -replace '\{hex\}', $value.ToUpper()) 'OpenRGB' -Quiet
+            if (-not (Set-AllLights $value)) { Invoke-External $c.rgb.exe ($c.rgb.args -replace '\{hex\}', $value.ToUpper()) 'OpenRGB' -Quiet }
             $script:RgbColor = $value.ToUpper(); return ''
         }
         'power' {
@@ -1550,6 +1556,6 @@ try {
     Stop-HeatGuard
     Reset-Cooling
     Stop-AllSounds
-    [GlassDeckMix]::Shutdown()
+    Stop-Mix
     Stop-Display
 }

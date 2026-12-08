@@ -21,7 +21,7 @@ export async function until(f, ms, what) {
 
 export class Tablet {
   constructor(port, token, host = '127.0.0.1') {
-    this.messages = []; this.closed = false; this.raw = 0;
+    this.messages = []; this.busy = 0; this.closed = false; this.raw = 0;
     let buf = Buffer.alloc(0);
     this.s = net.connect(port, host, () => this.s.write(JSON.stringify({ token }) + '\n'));
     this.s.setNoDelay(true);
@@ -30,7 +30,9 @@ export class Tablet {
       buf = Buffer.concat([buf, d]);
       while (buf.length >= 4 && buf.length >= 4 + buf.readUInt32BE(0)) {
         const n = buf.readUInt32BE(0);
-        this.messages.push({ type: buf[4], body: Buffer.from(buf.subarray(5, 4 + n)), at: Date.now() });
+        // type 0: the PC is still working on the first picture
+        if (buf[4] === 0) this.busy++;
+        else this.messages.push({ type: buf[4], body: Buffer.from(buf.subarray(5, 4 + n)), at: Date.now() });
         buf = buf.subarray(4 + n);
       }
     });

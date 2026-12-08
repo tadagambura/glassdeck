@@ -22,8 +22,18 @@ let rgb = '64D2FF';
 const LIGHTS = process.env.LIGHTS || 'dark';
 const lightHeaders = ['D_LED1', 'D_LED2'].map((zone, i) => ({ device: 'B550M GAMING X WIFI6', type: 'motherboard', zone, name: '', leds: LIGHTS === 'unchecked' ? [2, 7][i] : 0, max: 1024, checked: false, empty: false }));
 let lightsBusyUntil = 0;
-const lights = () => ({ ready: true, ok: true, busy: Date.now() < lightsBusyUntil, error: '', room: 256, headers: lightHeaders });
-const lightsState = () => ({ headers: lightHeaders.length, dark: lightHeaders.filter((h) => !h.leds && !h.empty).length, unchecked: lightHeaders.filter((h) => h.leds && !h.checked).length });
+const lights = () => ({ ready: true, ok: true, busy: Date.now() < lightsBusyUntil, error: '', room: 256, headers: lightHeaders, effects: LIGHT_EFFECTS, parts: lightParts(), profiles: lightProfiles.map((p) => p.name), profile: lightProfile() });
+const LIGHT_EFFECTS = ['off', 'static', 'breathing', 'cycle', 'rainbow', 'wave'];
+const lightLooks = {}, lightProfiles = [];
+const lightProfile = () => (lightProfiles.find((p) => JSON.stringify(p.looks) === JSON.stringify(lightLooks)) || { name: '' }).name;
+const lightParts = () => [
+  { device: 'Logitech G915', zone: '', type: 'keyboard', name: 'Logitech G915', leds: 117, effects: LIGHT_EFFECTS, count: [] },
+  ...lightHeaders.filter((h) => h.leds).map((h) => ({ device: h.device, zone: h.zone, type: h.type, name: h.name || h.zone, leds: h.leds, effects: LIGHT_EFFECTS, count: h.checked ? [] : ['rainbow', 'wave'] })),
+  { device: 'B550M GAMING X WIFI6', zone: '*', type: 'motherboard', name: 'Board', leds: 3, effects: LIGHT_EFFECTS.slice(0, 4), count: [] },
+  { device: 'GeForce RTX 4070', zone: '', type: 'gpu', name: 'GeForce RTX 4070', leds: 1, effects: LIGHT_EFFECTS.slice(0, 4), count: [] },
+].map((p) => ({ ...p, look: lightLooks[`${p.device}/${p.zone}`] || null }));
+const lightsShown = () => { const e = [...new Set(lightParts().map((p) => (p.look ? p.look.effect : '')))]; return e.length > 1 ? 'mixed' : e[0]; };
+const lightsState = () => ({ parts: lightParts().length, profile: lightProfile(), effect: lightsShown(), headers: lightHeaders.length, dark: lightHeaders.filter((h) => !h.leds && !h.empty).length, unchecked: lightHeaders.filter((h) => h.leds && !h.checked).length });
 const t0 = Date.now();
 
 const wave = (base, amp, period) => base + amp * Math.sin((Date.now() - t0) / period);
@@ -150,14 +160,17 @@ const sounds = { volume: 80, items: [
   ['Airhorn.mp3', 'Airhorn', '#ff6b6b', 3200], ['Bruh.mp3', 'Bruh', '', 900], ['Vine boom.mp3', 'Vine boom', '#5865f2', 1400],
   ['Sad trombone.mp3', 'Sad trombone', '#ffb689', 4100], ['Applause.wav', 'Applause', '#23a55a', 6000], ['Emotional damage.mp3', 'Emotional damage', '', 1800],
   ['Rizz.mp3', 'Rizz', '#c77dff', 1200],
-].map(([file, name, color, len]) => ({ file, name, color, volume: 100, kb: 40 + len / 50, len })) };
+].map(([file, name, color, len], i) => ({ file, name, color, volume: 100, kb: 40 + len / 50, len, hold: name === 'Applause', cat: ['Memes', 'Memes', 'Memes', 'Reactions', 'Reactions', '', 'Memes'][i] })),
+categories: ['Memes', 'Reactions', 'Gaming', 'Anime', 'Custom'] };
 const playing = new Map(); // file -> started at
-const soundList = () => ({ folder: 'C:\\Users\\Tao\\Music\\GlassDeck Sounds', volume: sounds.volume, items: sounds.items.map(({ len, ...i }) => i) });
+const paused = new Map(); // file -> where it stands
+const soundList = () => ({ folder: 'C:\\Users\\Tao\\Music\\GlassDeck Sounds', volume: sounds.volume, items: sounds.items.map(({ len, ...i }) => i),
+  ...(process.env.MIX === 'old' ? {} : { categories: sounds.categories }) });
 const nowPlaying = () => [...playing].flatMap(([file, t]) => {
   const it = sounds.items.find((i) => i.file === file);
-  const pos = Date.now() - t;
+  const pos = paused.has(file) ? paused.get(file) : Date.now() - t;
   if (!it || pos > it.len) { playing.delete(file); return []; }
-  return [{ file, pos, len: it.len }];
+  return [{ file, pos, len: it.len, paused: paused.has(file) }];
 });
 const mixer = {
   output: { devices: [{ id: 'o1', name: 'Speakers (Realtek(R) Audio)', default: true }, { id: 'o2', name: 'Headset (HyperX Cloud II)', default: false }, { id: 'o3', name: 'LG ULTRAGEAR (NVIDIA High Definition Audio)', default: false }], volume: 42, muted: false },
@@ -173,6 +186,16 @@ if (display) display.listen().catch((e) => console.log('no Extra Display:', e.me
 // voice chat: MIX=none has no virtual cable, MIX=old is a PC without /mix
 const cableOut = { id: 'c1', name: 'CABLE Input (VB-Audio Virtual Cable)' };
 const mix = { on: process.env.MIX === 'on', levels: { mic: 100, friends: 80, pc: 100 }, chosen: { mic: '', headset: '', cable: '' } };
+let checkAt = 0;
+function mixCheck() {
+  if (!checkAt) return null;
+  const t = Date.now() - checkAt, bad = process.env.CHECK === 'bad';
+  const line = (key, after, ok, no) => ({ key, state: t < after ? 'wait' : no ? 'bad' : 'ok', text: t < after ? (key === 'mic' ? 'Say something into your mic' : '') : no || ok });
+  return { done: t > 1200, lines: [
+    line('mic', 600, 'Your mic is heard: Microphone (HyperX Cloud II)', bad && 'Microphone (HyperX Cloud II) is on but silent. Check the mute button on the mic or headset, and Microphone in the mixer.'),
+    line('cable', 1200, 'The beep came out of CABLE Output (VB-Audio Virtual Cable). Pick that one in Discord.'),
+    line('head', 1200, "Sound is playing on Headset (HyperX Cloud II). If you didn't hear a beep, pick another headset above.")] };
+}
 const mixDevices = { mic: () => mixer.input.devices, headset: () => mixer.output.devices, cable: () => (process.env.MIX === 'none' ? [] : [cableOut]) };
 function mixState() {
   const side = (k) => {
@@ -183,7 +206,7 @@ function mixState() {
   };
   return { ok: true, installed: mixDevices.cable().length > 0, on: mix.on, ready: mix.on, levels: { ...mix.levels, headset: sounds.volume },
     peaks: mix.on ? { mic: Math.round(Math.random() * 60), friends: Math.round(Math.random() * 70) } : { mic: 0, friends: 0 }, gaps: { mic: 0, headset: 0 },
-    cable: side('cable'), mic: side('mic'), headset: side('headset') };
+    check: mixCheck(), cable: side('cable'), mic: side('mic'), headset: side('headset') };
 }
 
 function send(res, status, obj, type = 'application/json') {
@@ -240,9 +263,19 @@ http.createServer(async (req, res) => {
       console.log('sound', b.op, b.file || b.url || b.value || '');
       const it = sounds.items.find((i) => i.file === b.file);
       let message = '';
-      if (b.op === 'play') { if (playing.has(b.file)) playing.delete(b.file); else playing.set(b.file, Date.now()); }
+      if (['play', 'start', 'stop'].includes(b.op)) { if (b.file) paused.delete(b.file); else paused.clear(); }
+      if (b.op === 'start' && it) playing.set(b.file, Date.now());
+      else if (b.op === 'holding') message = '';
+      else if ((b.op === 'pause' || b.op === 'resume') && playing.has(b.file)) {
+        if (b.op === 'pause') paused.set(b.file, Date.now() - playing.get(b.file));
+        else { playing.set(b.file, Date.now() - paused.get(b.file)); paused.delete(b.file); }
+      } else if (b.op === 'category') {
+        if (!b.name) sounds.categories.push(b.to);
+        else sounds.categories = sounds.categories.flatMap((c) => (c !== b.name ? [c] : b.to ? [b.to] : []));
+        sounds.items.forEach((i) => { if (b.name && i.cat === b.name) i.cat = b.to || ''; });
+      } else if (b.op === 'play') { if (playing.has(b.file)) playing.delete(b.file); else playing.set(b.file, Date.now()); }
       else if (b.op === 'stop') { if (b.file) playing.delete(b.file); else playing.clear(); }
-      else if (b.op === 'update' && it) { if (b.name) it.name = b.name; if (b.volume != null) it.volume = b.volume; if (b.color != null) it.color = b.color; message = 'Saved'; }
+      else if (b.op === 'update' && it) { if (b.name) it.name = b.name; if (b.volume != null) it.volume = b.volume; if (b.color != null) it.color = b.color; if (b.hold != null) it.hold = b.hold; if (b.cat != null) it.cat = b.cat; message = 'Saved'; }
       else if (b.op === 'move' && it) { sounds.items.splice(sounds.items.indexOf(it), 1); sounds.items.splice(b.index, 0, it); }
       else if (b.op === 'delete' && it) { sounds.items.splice(sounds.items.indexOf(it), 1); message = `Moved ${it.name} to the Recycle Bin`; }
       else if (b.op === 'volume') sounds.volume = b.value;
@@ -265,6 +298,23 @@ http.createServer(async (req, res) => {
     if (key === 'POST /lights' && LIGHTS !== 'old') {
       const b = await body(req);
       console.log('lights', b.op, b.zone || '', b.at || b.leds || '', b.name || '');
+      if (b.op === 'profile') {
+        const i = lightProfiles.findIndex((p) => p.name.toLowerCase() === b.name.toLowerCase());
+        if (b.do !== 'save' && i < 0) return send(res, 400, { error: `There's no profile called ${b.name}.` });
+        if (b.do === 'save' && !Object.keys(lightLooks).length) return send(res, 400, { error: 'Pick an effect first, then save it.' });
+        if (b.do === 'save') lightProfiles.splice(i < 0 ? lightProfiles.length : i, 1, { name: b.name, looks: structuredClone(lightLooks) });
+        if (b.do === 'use') Object.assign(lightLooks, structuredClone(lightProfiles[i].looks));
+        if (b.do === 'delete') lightProfiles.splice(i, 1);
+        return send(res, 200, { ok: true, message: b.do === 'use' ? b.name : `${b.do === 'save' ? 'Saved' : 'Deleted'} ${b.name}`, lights: lights() });
+      }
+      if (b.op === 'look') {
+        const to = lightParts().filter((p) => b.all || (p.device === b.device && p.zone === b.zone));
+        const guess = to.find((p) => p.count.includes(b.effect));
+        if (guess) return send(res, 400, { error: `Check the number of LEDs on ${guess.name} first.` });
+        for (const p of to) lightLooks[`${p.device}/${p.zone}`] = { effect: p.effects.includes(b.effect) ? b.effect : b.effect === 'rainbow' ? 'cycle' : 'breathing', color: b.color, brightness: b.brightness, speed: b.speed };
+        lightsBusyUntil = Date.now() + 200;
+        return send(res, 200, { ok: true, message: '', lights: lights() });
+      }
       const h = lightHeaders.find((x) => x.device === b.device && x.zone === b.zone);
       if (b.op !== 'cancel' && !h) return send(res, 400, { error: "OpenRGB can't see that header right now." });
       if (b.op === 'set') Object.assign(h, { leds: b.leds, name: b.name || '', checked: true, empty: false });
@@ -298,6 +348,9 @@ http.createServer(async (req, res) => {
       if (b.op === 'on') {
         if (b.value && !mixState().installed) return send(res, 400, { error: 'There is no virtual microphone on this PC yet. Run install.cmd on the PC to add VB-CABLE.' });
         mix.on = b.value === true; playing.clear(); message = mix.on ? 'Friends can hear the soundboard' : 'Voice chat sound is off';
+      } else if (b.op === 'check') {
+        if (!mix.on) return send(res, 400, { error: 'Turn it on first.' });
+        checkAt = Date.now();
       } else if (b.op === 'level' && b.key === 'headset') sounds.volume = b.value;
       else if (b.op === 'level' && b.key in mix.levels) mix.levels[b.key] = b.value;
       else if (b.op === 'device' && b.key in mix.chosen) { mix.chosen[b.key] = b.id; message = (mixDevices[b.key]().find((d) => d.id === b.id) || { name: 'Follows Windows' }).name; }

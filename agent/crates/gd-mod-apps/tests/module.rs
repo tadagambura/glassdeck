@@ -88,6 +88,28 @@ async fn list_follows_the_xdg_rules() {
     assert_eq!(v["apps"][3]["running"], false);
 }
 
+/// Archie, 2026-12-08: `applications/applications` linked to its own folder,
+/// and My Apps showed Canva 16 times.
+#[cfg(unix)]
+#[test]
+fn a_link_back_to_the_folder_lists_nothing_twice() {
+    use std::os::unix::fs::symlink;
+    let tmp = std::env::temp_dir().join(format!("gd-apps-loop-{}", std::process::id()));
+    let (apps, other) = (tmp.join("share/applications"), tmp.join("other"));
+    std::fs::create_dir_all(apps.join("vendor")).unwrap();
+    std::fs::create_dir_all(&other).unwrap();
+    let app = |name: &str| format!("[Desktop Entry]\nType=Application\nName={name}\nExec=true\n");
+    std::fs::write(apps.join("canva.desktop"), app("Canva")).unwrap();
+    std::fs::write(apps.join("vendor/tool.desktop"), app("Tool")).unwrap();
+    std::fs::write(other.join("linked.desktop"), app("Linked")).unwrap();
+    symlink(&apps, apps.join("applications")).unwrap();
+    symlink(&apps, apps.join("vendor/up")).unwrap();
+    symlink(&other, apps.join("other")).unwrap();
+    let ids: Vec<String> = desktop::scan(&[tmp.join("share")], &[]).into_iter().map(|e| e.id).collect();
+    std::fs::remove_dir_all(&tmp).unwrap();
+    assert_eq!(ids, ["canva.desktop", "other-linked.desktop", "vendor-tool.desktop"], "other links still count");
+}
+
 #[tokio::test]
 async fn launch_uses_the_listed_file_only() {
     let f = Arc::new(Fake::default());

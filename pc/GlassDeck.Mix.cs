@@ -323,13 +323,14 @@ public class GlassDeckMixCore
     readonly float[] mic = new float[Block * 2], snd = new float[Block * 2], head = new float[Block * 2], cable = new float[Block * 2];
     volatile float micLevel = 1, friendsLevel = 0.8f, headLevel = 0.8f;
     float micNow = 1, friendsNow = 0.8f, headNow = 0.8f;
-    volatile float micPeak, cablePeak;
+    volatile float micPeak, cablePeak, micRaw;
 
     public float MicLevel { get { return micLevel; } set { micLevel = value; } }
     public float FriendsLevel { get { return friendsLevel; } set { friendsLevel = value; } }
     public float HeadLevel { get { return headLevel; } set { headLevel = value; } }
     public float MicPeak { get { return micPeak; } }
     public float CablePeak { get { return cablePeak; } }
+    public float MicRaw { get { return micRaw; } }       // before the mic level
 
     public void Add(GlassDeckVoice v) { lock (voices) voices.Add(v); }
 
@@ -366,12 +367,13 @@ public class GlassDeckMixCore
             Mic.Pull(mic, n);
             float m = micLevel, f = friendsLevel, h = headLevel;
             float dm = (m - micNow) / n, df = (f - friendsNow) / n, dh = (h - headNow) / n;
-            float mp = 0, cp = 0;
+            float mp = 0, cp = 0, raw = 0;
             for (int i = 0; i < n * 2; i++)
             {
                 if ((i & 1) == 0) { micNow += dm; friendsNow += df; headNow += dh; }
                 float v = mic[i] * micNow;
                 mp = Math.Max(mp, Math.Abs(v));
+                raw = Math.Max(raw, Math.Abs(mic[i]));
                 cable[i] = v + snd[i] * friendsNow;
                 head[i] = snd[i] * headNow;
             }
@@ -381,6 +383,7 @@ public class GlassDeckMixCore
             for (int i = 0; i < n * 2; i++) cp = Math.Max(cp, Math.Abs(cable[i]));
             micPeak = Math.Max(mp, micPeak * 0.97f);
             cablePeak = Math.Max(cp, cablePeak * 0.97f);
+            micRaw = Math.Max(raw, micRaw * 0.97f);
             Head.Push(head, n);
             Array.Copy(cable, 0, dst, at * 2, n * 2);
             at += n;
@@ -394,6 +397,39 @@ public static class GlassDeckMixPick
     static readonly Regex Virtual = new Regex(@"VB-Audio|\bCABLE\b|Voicemeeter|Virtual (Audio )?Cable", RegexOptions.IgnoreCase);
 
     public static bool IsVirtual(string name) { return name != null && Virtual.IsMatch(name); }
+
+    // The one install.sound.ps1 adds; VoiceMeeter's devices are not this.
+    public static bool IsCable(string name) { return name != null && name.IndexOf("VB-Audio Virtual Cable", StringComparison.OrdinalIgnoreCase) >= 0; }
+
+    public static bool IsVoicemeeter(string name) { return name != null && name.IndexOf("Voicemeeter", StringComparison.OrdinalIgnoreCase) >= 0; }
+
+    static GlassDeckAudioDevice Default(IList<GlassDeckAudioDevice> list)
+    {
+        foreach (GlassDeckAudioDevice d in list) if (d.IsDefault) return d;
+        return null;
+    }
+
+    // "Same as Windows" while Windows uses a virtual device: Real() took the
+    // first real one, and with several of those that is only a guess. The name
+    // of the virtual one, or null when nothing was guessed.
+    public static string Guessed(IList<GlassDeckAudioDevice> list, string chosenId)
+    {
+        GlassDeckAudioDevice d = Default(list);
+        if (!string.IsNullOrEmpty(chosenId) || d == null || !IsVirtual(d.Name)) return null;
+        int real = 0;
+        foreach (GlassDeckAudioDevice x in list) if (!IsVirtual(x.Name)) real++;
+        return real > 1 ? d.Name : null;
+    }
+
+    // What is wrong with the speaker Windows itself uses, or null.
+    public static string Speaker(IList<GlassDeckAudioDevice> outputs, bool voicemeeterRuns)
+    {
+        GlassDeckAudioDevice d = Default(outputs);
+        if (d == null) return null;
+        if (IsCable(d.Name)) return "Windows plays everything into " + d.Name + ", so friends hear your whole PC and you don't. On the PC, pick your headset in Settings, System, Sound.";
+        if (IsVoicemeeter(d.Name) && !voicemeeterRuns) return "Windows plays everything into VoiceMeeter, which is closed, so you hear no games or friends. On the PC, pick your headset in Settings, System, Sound.";
+        return null;
+    }
 
     static GlassDeckAudioDevice Saved(IList<GlassDeckAudioDevice> list, string id, string name)
     {
@@ -417,6 +453,28 @@ public static class GlassDeckMixPick
         return null;
     }
 
+    // Installing a cable can make it the default device. The id to go back
+    // to, or null when the default is fine or the old device isn't there.
+    public static string Undo(IList<GlassDeckAudioDevice> list, string nowId, string beforeId, string beforeName)
+    {
+        foreach (GlassDeckAudioDevice d in list)
+        {
+            if (d.Id != nowId || !IsCable(d.Name)) continue;
+            GlassDeckAudioDevice b = Saved(list, beforeId, beforeName);
+            return b == null || IsCable(b.Name) ? null : b.Id;
+        }
+        return null;
+    }
+
+    // Where the cable comes out: what friends' apps record from.
+    public static GlassDeckAudioDevice OtherEnd(IList<GlassDeckAudioDevice> inputs, string cable)
+    {
+        int at = cable == null ? -1 : cable.IndexOf('(');
+        if (at < 0) return null;
+        foreach (GlassDeckAudioDevice d in inputs) if (IsVirtual(d.Name) && d.Name.EndsWith(cable.Substring(at), StringComparison.OrdinalIgnoreCase)) return d;
+        return null;
+    }
+
     // The real mic or headset. With nothing chosen it follows Windows, but
     // never to a virtual device: the cable feeding itself would howl.
     // A chosen one that is unplugged gives null: wait for it.
@@ -430,6 +488,39 @@ public static class GlassDeckMixPick
         foreach (GlassDeckAudioDevice d in list) if (d.IsDefault && !IsVirtual(d.Name)) return d;
         foreach (GlassDeckAudioDevice d in list) if (!IsVirtual(d.Name)) return d;
         return null;
+    }
+}
+
+// A device that another app keeps for itself. VoiceMeeter does that with the
+// headset on its A1 button, and with a mic only when told to.
+public static class GlassDeckBusy
+{
+    public const string Other = "Another app is using it on its own";
+    public const string Voicemeeter = "VoiceMeeter is using it on its own";
+
+    static readonly Regex App = new Regex(@"^voicemeeter(pro|8)?(_?x64)?$", RegexOptions.IgnoreCase);
+
+    public static bool IsVoicemeeter(string process) { return App.IsMatch(process); }
+
+    public static bool VoicemeeterRuns()
+    {
+        bool found = false;
+        foreach (System.Diagnostics.Process p in System.Diagnostics.Process.GetProcesses())
+        {
+            try { if (IsVoicemeeter(p.ProcessName)) found = true; } catch { }
+            p.Dispose();
+        }
+        return found;
+    }
+
+    // What a refusal to open means, or null when it isn't about sharing.
+    // 0x8889000A: in use. 0x8889000F and 0x800700AA: what some drivers say
+    // instead, so those only count when VoiceMeeter is there to blame.
+    public static string Why(int hr, bool voicemeeterRuns)
+    {
+        bool sure = hr == unchecked((int)0x8889000A);
+        if (!sure && hr != unchecked((int)0x8889000F) && hr != unchecked((int)0x800700AA)) return null;
+        return voicemeeterRuns ? Voicemeeter : sure ? Other : null;
     }
 }
 
@@ -701,7 +792,8 @@ public class GlassDeckEndpoint
         if (hr >= 0) return;
         if (hr == unchecked((int)0x80070005)) throw new UnauthorizedAccessException();
         if (hr == unchecked((int)0x88890004)) throw new DeviceGone("The device was unplugged.");
-        if (hr == unchecked((int)0x8889000A)) throw new DeviceGone("Another app is using the device on its own.");
+        string busy = GlassDeckBusy.Why(hr, GlassDeckBusy.VoicemeeterRuns());
+        if (busy != null) throw new DeviceGone(busy);
         throw new DeviceGone(what + " (0x" + hr.ToString("X8") + ")");
     }
 
@@ -805,99 +897,274 @@ public class GlassDeckMixStatus
 }
 
 // "PC audio": one level for every app except GlassDeck, so the soundboard
-// stays as loud as it was. It scales each app's own volume in Windows.
-// Windows remembers those volumes for apps that are closed, so this remembers
-// which level each app was scaled by, also across restarts.
-public static class GlassDeckPcLevel
+// stays as loud as it was. It turns down each app's own volume in Windows, and
+// Windows remembers those volumes. So the level an app had is written to disk
+// before it is touched, and put back when voice chat is turned off, when
+// GlassDeck stops, or at the next start after a crash. An app that is closed
+// at that moment gets its level back when it next plays something.
+public interface IGlassDeckApps
 {
-    const float Least = 0.01f;      // never 0: the way back up would be lost
-    static readonly object gate = new object();
-    static readonly AutoResetEvent wake = new AutoResetEvent(false);
-    static readonly Dictionary<string, float> applied = new Dictionary<string, float>();
-    static readonly string self = System.Diagnostics.Process.GetCurrentProcess().ProcessName.ToLowerInvariant();
-    static float level = 1;
-    static bool changed;
-    static Thread thread;
+    Dictionary<string, float> Read();           // app -> volume in Windows now
+    void Write(string app, float volume);
+}
 
-    // What an app's volume becomes when the level it was scaled by changes.
-    public static float Rescale(float volume, float from, float to)
+public class GlassDeckPcLevel
+{
+    class Entry
     {
-        return Math.Max(0, Math.Min(1, volume * Math.Max(Least, to) / Math.Max(Least, from)));
+        public float Own, Scale, Before;        // Before: the scale until the last change
+        public bool FromDisk;                   // we don't know yet if that change got done
     }
 
-    // "discord=0.4;spotify=0.4": what Changed() gave last time.
-    public static void Restore(string saved)
+    const float Least = 0.01f;
+    readonly object gate = new object();
+    readonly AutoResetEvent wake = new AutoResetEvent(false);
+    readonly Dictionary<string, Entry> known = new Dictionary<string, Entry>();
+    readonly IGlassDeckApps apps;
+    readonly string file;
+    float level = 1;
+    bool quit;
+    Thread thread;
+
+    public GlassDeckPcLevel(IGlassDeckApps apps, string file)
     {
-        lock (gate)
-        {
-            applied.Clear();
-            foreach (string part in (saved ?? "").Split(';'))
-            {
-                int eq = part.LastIndexOf('=');
-                float f;
-                if (eq > 0 && float.TryParse(part.Substring(eq + 1), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out f) && f > 0 && f <= 1)
-                    applied[part.Substring(0, eq)] = f;
-            }
-        }
+        this.apps = apps;
+        this.file = file;
+        Load();
     }
 
-    // The new text to save, or null when nothing changed since the last call.
-    public static string Changed()
-    {
-        lock (gate)
-        {
-            if (!changed) return null;
-            changed = false;
-            List<string> parts = new List<string>();
-            foreach (KeyValuePair<string, float> a in applied)
-                if (a.Value != 1) parts.Add(a.Key + "=" + a.Value.ToString("0.####", System.Globalization.CultureInfo.InvariantCulture));
-            return string.Join(";", parts.ToArray());
-        }
-    }
+    static bool Near(float a, float b) { return Math.Abs(a - b) < 0.004f; }
 
-    public static void Set(float to)
+    // 1 puts every app back.
+    public void Set(float to)
     {
-        lock (gate)
-        {
-            level = Math.Max(Least, Math.Min(1, to));
-            if (thread == null && (level != 1 || applied.Count > 0))
-            {
-                thread = new Thread(Run);
-                thread.IsBackground = true;
-                thread.Name = "GlassDeck PC audio";
-                thread.SetApartmentState(ApartmentState.MTA);
-                thread.Start();
-            }
-        }
+        lock (gate) level = Math.Max(Least, Math.Min(1, to));
         wake.Set();
     }
 
-    // Apps come and go, so look again every two seconds.
-    static void Run()
+    public void Start()
+    {
+        thread = new Thread(Run);
+        thread.IsBackground = true;
+        thread.Name = "GlassDeck PC audio";
+        thread.SetApartmentState(ApartmentState.MTA);
+        thread.Start();
+    }
+
+    // Puts everything back before it returns.
+    public void Stop()
+    {
+        lock (gate) { level = 1; quit = true; }
+        wake.Set();
+        if (thread != null) thread.Join(3000);
+    }
+
+    void Run()
     {
         while (true)
         {
-            try
-            {
-                Dictionary<string, float> before;
-                float to;
-                lock (gate) { before = new Dictionary<string, float>(applied); to = level; }
-                HashSet<string> done = new HashSet<string>();
-                GlassDeckAudio.EachSession(delegate (string key, string name, GlassDeckAudio.ISimpleAudioVolume vol, bool active)
-                {
-                    float from, v;
-                    if (key == self) return;
-                    if (!before.TryGetValue(key, out from)) from = 1;
-                    if (from == to || vol.GetMasterVolume(out v) < 0) return;
-                    Guid none = Guid.Empty;
-                    if (vol.SetMasterVolume(Rescale(v, from, to), ref none) >= 0) done.Add(key);
-                });
-                if (done.Count > 0) lock (gate) { foreach (string k in done) applied[k] = to; changed = true; }
-            }
-            catch { }   // no output device right now
-            wake.WaitOne(2000);
+            bool last;
+            lock (gate) last = quit;
+            try { Tick(); } catch { }           // no output device right now: try again
+            if (last) return;
+            wake.WaitOne(2000);                 // apps that start later
         }
     }
+
+    // The app's own level: what its slider shows and sets.
+    public float Own(string app, float inWindows)
+    {
+        lock (gate)
+        {
+            Entry e;
+            if (!known.TryGetValue(app, out e)) return inWindows;
+            if (Settle(e, inWindows)) Save();
+            return e.Own;
+        }
+    }
+
+    public void SetOwn(string app, float own)
+    {
+        lock (gate)
+        {
+            own = Math.Max(0, Math.Min(1, own));
+            Entry e;
+            if (!known.TryGetValue(app, out e)) { apps.Write(app, own); return; }
+            e.Own = own;
+            e.FromDisk = false;
+            Save();
+            apps.Write(app, own * e.Scale);
+        }
+    }
+
+    // Compares what we believe with what Windows says.
+    // True when the note on disk is out of date now.
+    static bool Settle(Entry e, float v)
+    {
+        if (Near(v, e.Own * e.Scale)) { e.FromDisk = false; return false; }
+        if (e.FromDisk)
+        {
+            // GlassDeck died between writing the plan and doing it
+            e.FromDisk = false;
+            if (Near(v, e.Own * e.Before)) { e.Scale = e.Before; return false; }
+            // moved while GlassDeck wasn't there to turn it down, maybe long
+            // ago with an older version: what it is now is what they want
+            e.Own = v;
+            e.Scale = e.Before = 1;
+            return true;
+        }
+        // somebody moved it in Windows: that is the app's own level now
+        e.Own = Math.Min(1, v / e.Scale);
+        return true;
+    }
+
+    public void Tick()
+    {
+        lock (gate)
+        {
+            if (level == 1 && known.Count == 0) return;
+            List<string> change = new List<string>(), back = new List<string>();
+            bool stale = false;
+            foreach (KeyValuePair<string, float> a in apps.Read())
+            {
+                Entry e;
+                if (known.TryGetValue(a.Key, out e)) stale |= Settle(e, a.Value);
+                else if (level == 1) continue;
+                else known[a.Key] = e = new Entry { Own = a.Value, Scale = 1, Before = 1 };
+                if (e.Scale == level)
+                {
+                    // already at its own level: an old note could only mislead
+                    if (level == 1) { known.Remove(a.Key); stale = true; }
+                    continue;
+                }
+                e.Before = e.Scale;
+                e.Scale = level;
+                change.Add(a.Key);
+                if (level == 1) back.Add(a.Key);
+            }
+            if (change.Count == 0) { if (stale) Save(); return; }
+            Save();                             // first the note, then the volume
+            foreach (string k in change)
+            {
+                try { apps.Write(k, known[k].Own * known[k].Scale); }
+                catch { known[k].Scale = known[k].Before; back.Remove(k); }     // gone: next time
+            }
+            foreach (string k in back) known.Remove(k);
+            Save();
+        }
+    }
+
+    static string Num(float f) { return f.ToString("0.#####", System.Globalization.CultureInfo.InvariantCulture); }
+
+    void Save()
+    {
+        List<string> lines = new List<string>();
+        foreach (KeyValuePair<string, Entry> k in known) lines.Add(Num(k.Value.Own) + "\t" + Num(k.Value.Scale) + "\t" + Num(k.Value.Before) + "\t" + k.Key);
+        if (lines.Count == 0) { System.IO.File.Delete(file); return; }
+        // never half a file: a crash leaves the old one or the new one
+        string next = file + ".new";
+        System.IO.File.WriteAllLines(next, lines.ToArray());
+        if (System.IO.File.Exists(file)) System.IO.File.Replace(next, file, null); else System.IO.File.Move(next, file);
+    }
+
+    void Load()
+    {
+        if (!System.IO.File.Exists(file)) return;
+        foreach (string line in System.IO.File.ReadAllLines(file))
+        {
+            string[] p = line.Split(new char[] { '\t' }, 4);
+            float own, scale, before;
+            if (p.Length < 4 || !Parse(p[0], out own) || !Parse(p[1], out scale) || !Parse(p[2], out before) || scale <= 0 || before <= 0) continue;
+            known[p[3]] = new Entry { Own = own, Scale = scale, Before = before, FromDisk = true };
+        }
+    }
+
+    static bool Parse(string s, out float f)
+    {
+        return float.TryParse(s, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out f) && f >= 0 && f <= 1;
+    }
+}
+
+// The real apps: "output id|process", on every output except virtual ones.
+public class GlassDeckWindowsApps : IGlassDeckApps
+{
+    static readonly string self = System.Diagnostics.Process.GetCurrentProcess().ProcessName.ToLowerInvariant();
+
+    public static string Key(string device, string app) { return device + "|" + app; }
+
+    public Dictionary<string, float> Read()
+    {
+        Dictionary<string, float> all = new Dictionary<string, float>();
+        foreach (GlassDeckAudioDevice d in GlassDeckAudio.Devices(0))
+        {
+            if (GlassDeckMixPick.IsVirtual(d.Name)) continue;
+            string id = d.Id;
+            GlassDeckAudio.EachSession(id, delegate (string app, string name, GlassDeckAudio.ISimpleAudioVolume vol, bool active)
+            {
+                float v;
+                if (app != self && !all.ContainsKey(Key(id, app)) && vol.GetMasterVolume(out v) >= 0) all[Key(id, app)] = v;
+            });
+        }
+        return all;
+    }
+
+    public void Write(string key, float volume)
+    {
+        int bar = key.LastIndexOf('|');
+        string want = key.Substring(bar + 1);
+        int n = 0;
+        Guid none = Guid.Empty;
+        GlassDeckAudio.EachSession(key.Substring(0, bar), delegate (string app, string name, GlassDeckAudio.ISimpleAudioVolume vol, bool active)
+        {
+            if (app == want && vol.SetMasterVolume(volume, ref none) >= 0) n++;
+        });
+        if (n == 0) throw new InvalidOperationException("That app isn't playing sound any more.");
+    }
+}
+
+// A quiet beep, and an ear that hears only that beep.
+public class GlassDeckBeep : IGlassDeckSource
+{
+    public const double Hz = 880;
+    readonly int total;
+    int at;
+    public GlassDeckBeep(int ms) { total = ms * 48; }
+    public long LengthMs { get { return total / 48; } }
+    public int Read(float[] dst, int frames)
+    {
+        int n = Math.Min(frames, total - at);
+        for (int i = 0; i < n; i++, at++)
+        {
+            double edge = Math.Min(1, Math.Min(at, total - at) / 960.0);
+            dst[i * 2] = dst[i * 2 + 1] = (float)(0.4 * edge * Math.Sin(2 * Math.PI * Hz * at / 48000));
+        }
+        return n;
+    }
+    public void Dispose() { }
+
+    // The level of the beep in this stretch (0..1), whatever else is in it.
+    public static float Hear(float[] x, int frames)
+    {
+        double re = 0, im = 0;
+        for (int i = 0; i < frames; i++)
+        {
+            double w = 2 * Math.PI * Hz * i / 48000;
+            re += x[i * 2] * Math.Cos(w);
+            im += x[i * 2] * Math.Sin(w);
+        }
+        return frames == 0 ? 0 : (float)(2 * Math.Sqrt(re * re + im * im) / frames);
+    }
+}
+
+public class GlassDeckCheckLine { public string State, Text; public GlassDeckCheckLine(string s, string t) { State = s; Text = t; } }
+
+// Listens to each step of the way and says in plain words what works.
+// State: "wait", "ok" or "bad".
+public class GlassDeckCheck
+{
+    public volatile GlassDeckCheckLine Mic = new GlassDeckCheckLine("wait", "Say something into your mic"),
+        Cable = new GlassDeckCheckLine("wait", ""), Head = new GlassDeckCheckLine("wait", "");
+    public volatile bool Done;
 }
 
 public class GlassDeckPlaying { public string Key; public long Position, Length; public bool Paused; }
@@ -1022,6 +1289,143 @@ public static class GlassDeckMix
         }
     }
 
+    // ----------------------------------------------------------- self-check
+    const string BeepKey = "|check|";       // no file can have this name
+    static volatile GlassDeckCheck check;
+
+    public static GlassDeckCheck LastCheck { get { return check; } }
+
+    public static void StartCheck()
+    {
+        GlassDeckCheck running = check;
+        if (running != null && !running.Done) return;
+        GlassDeckCheck c = new GlassDeckCheck();
+        check = c;
+        Thread t = new Thread(delegate ()
+        {
+            try { RunCheck(c); }
+            catch (Exception e)
+            {
+                GlassDeckCheckLine bad = new GlassDeckCheckLine("bad", "The check itself failed: " + e.Message);
+                if (c.Mic.State == "wait") c.Mic = bad;
+                if (c.Cable.State == "wait") c.Cable = bad;
+                if (c.Head.State == "wait") c.Head = bad;
+            }
+            c.Done = true;
+        });
+        t.IsBackground = true;
+        t.Name = "GlassDeck check";
+        t.SetApartmentState(ApartmentState.MTA);
+        t.Start();
+    }
+
+    // What a device that isn't running means, in words.
+    public static string Trouble(string what, string state)
+    {
+        if (state == "ok") return null;
+        if (state == "missing") return "Windows doesn't see the " + what + ". Is it plugged in, and is the right one picked above?";
+        if (state == "blocked") return "Windows blocks the " + what + ". On the PC, open Settings, Privacy & security, Microphone, and let desktop apps use it.";
+        if (state == "opening") return "The " + what + " doesn't start. Unplug it, plug it in again and check once more.";
+        if (state == GlassDeckBusy.Voicemeeter) return "VoiceMeeter keeps the " + what + " for itself, so GlassDeck can't use it. On the PC, open VoiceMeeter, click Menu and shut it down. Then check again.";
+        if (state == GlassDeckBusy.Other) return "Another app keeps the " + what + " for itself, so GlassDeck can't use it. Close music, recording and streaming apps on the PC, then check again.";
+        return "The " + what + " doesn't work: " + state;
+    }
+
+    // Another app that is sending sound into the cable right now, or null.
+    static string AlsoPlaying(string cable)
+    {
+        string self = System.Diagnostics.Process.GetCurrentProcess().ProcessName.ToLowerInvariant(), found = null;
+        try
+        {
+            GlassDeckAudio.EachSession(cable, delegate (string app, string name, GlassDeckAudio.ISimpleAudioVolume vol, bool active)
+            {
+                if (active && app != self && app != "system") found = name;
+            });
+        }
+        catch { }
+        return found;
+    }
+
+    static void RunCheck(GlassDeckCheck c)
+    {
+        for (int i = 0; i < 30; i++)        // it may have been turned on just now
+        {
+            GlassDeckMixStatus w = Status();
+            if (w.CableState == "ok" && w.MicState == "ok" && w.HeadState == "ok") break;
+            Thread.Sleep(100);
+        }
+        GlassDeckMixStatus s = Status();
+        string no = Trouble("virtual microphone", s.CableState);
+        if (no != null)
+        {
+            c.Cable = new GlassDeckCheckLine("bad", no);
+            c.Mic = c.Head = new GlassDeckCheckLine("bad", "Not checked: the virtual microphone has to work first.");
+            return;
+        }
+
+        List<GlassDeckAudioDevice> outs = GlassDeckAudio.Devices(0), ins = GlassDeckAudio.Devices(1);
+        string chosenMic, chosenHead;
+        lock (gate) { chosenMic = micId; chosenHead = headId; }
+        string micGuess = GlassDeckMixPick.Guessed(ins, chosenMic), headGuess = GlassDeckMixPick.Guessed(outs, chosenHead);
+        string speaker = GlassDeckMixPick.Speaker(outs, GlassDeckBusy.VoicemeeterRuns());
+
+        no = Trouble("microphone", s.MicState);
+        if (no != null) c.Mic = new GlassDeckCheckLine("bad", no);
+        else
+        {
+            bool heard = false;
+            for (int i = 0; i < 80 && !heard; i++) { heard = core.MicRaw > 0.02f; if (!heard) Thread.Sleep(100); }
+            c.Mic = micGuess != null ? new GlassDeckCheckLine("bad", "Windows uses " + micGuess + " as its microphone, so GlassDeck had to guess and took " + s.MicName + ". Pick your own microphone above.")
+                : !heard ? new GlassDeckCheckLine("bad", s.MicName + " is on but silent. Check the mute button on the mic or headset, and Microphone in the mixer.")
+                : core.MicLevel < 0.01f ? new GlassDeckCheckLine("bad", "Your mic works, but My mic in the mixer is at 0, so friends can't hear it.")
+                : new GlassDeckCheckLine("ok", "Your mic is heard: " + s.MicName);
+        }
+
+        // one beep, listened for at the far end of the cable and at the headset
+        GlassDeckAudioDevice end = GlassDeckMixPick.OtherEnd(ins, s.CableName);
+        float atEnd = 0, atHead = 0, volume = 1;
+        bool muted = false;
+        object hear = new object();
+        GlassDeckEndpoint ear = null;
+        if (end != null)
+        {
+            ear = new GlassDeckEndpoint("check", true, delegate (float[] x, int n) { float h = GlassDeckBeep.Hear(x, n); lock (hear) atEnd = Math.Max(atEnd, h); }, delegate { });
+            ear.Want(end.Id);
+            for (int i = 0; i < 20 && !ear.Running; i++) Thread.Sleep(100);
+        }
+        string earState = ear == null ? "missing" : ear.State;
+        string headNo = Trouble("headset", s.HeadState);
+        GlassDeckVoice beep = new GlassDeckVoice(BeepKey, delegate { return new GlassDeckBeep(800); }, 1);
+        beep.WaitOpen(1000);
+        lock (hear) atEnd = 0;
+        core.Add(beep);
+        for (int i = 0; i < 24; i++)
+        {
+            Thread.Sleep(50);
+            if (headNo != null) continue;
+            float p;
+            try { GlassDeckAudio.OutputNow(s.HeadId, out p, out volume, out muted); atHead = Math.Max(atHead, p); } catch { }
+        }
+        if (ear != null) { ear.Quit(); ear.Join(1000); }
+        float end2;
+        lock (hear) end2 = atEnd;
+
+        string also = AlsoPlaying(s.CableId);
+        c.Cable = also != null ? new GlassDeckCheckLine("bad", also + " also plays into the virtual microphone, so friends hear that too. Pick your headset as the speaker in that app.")
+            : end2 > 0.002f ? new GlassDeckCheckLine("ok", "The beep came out of " + end.Name + ". Pick that one in Discord.")
+            : core.FriendsLevel < 0.01f ? new GlassDeckCheckLine("bad", "Soundboard to friends is at 0 in the mixer, so friends hear no sounds.")
+            : end == null ? new GlassDeckCheckLine("bad", "The recording side of the virtual microphone is missing. Restart the PC, or run install.cmd again.")
+            : earState != "ok" ? new GlassDeckCheckLine("bad", Trouble("recording side of the virtual microphone", earState))
+            : new GlassDeckCheckLine("bad", "The beep went into the virtual microphone but didn't come out. Restart the PC and check again.");
+        c.Head = headNo != null ? new GlassDeckCheckLine("bad", headNo)
+            : speaker != null ? new GlassDeckCheckLine("bad", speaker)
+            : headGuess != null ? new GlassDeckCheckLine("bad", "Windows uses " + headGuess + " as its speaker, so GlassDeck had to guess and took " + s.HeadName + ". Pick your own headset above.")
+            : muted || volume < 0.01f ? new GlassDeckCheckLine("bad", s.HeadName + " is muted or at 0 in Windows.")
+            : core.HeadLevel < 0.01f ? new GlassDeckCheckLine("bad", "Soundboard in my headset is at 0 in the mixer.")
+            : atHead > 0.001f ? new GlassDeckCheckLine("ok", "Sound is playing on " + s.HeadName + ". If you didn't hear a beep, pick another headset above.")
+            : new GlassDeckCheckLine("bad", "The beep didn't reach " + s.HeadName + ". Pick another headset above, or unplug it and plug it in again.");
+    }
+
     // ---------------------------------------------------------------- pads
     public static void Play(string key, string path, float gain)
     {
@@ -1067,6 +1471,7 @@ public static class GlassDeckMix
         if (!Ready) { StopAll(); return list; }
         foreach (GlassDeckVoice v in core.Voices())
         {
+            if (v.Key == BeepKey) continue;
             GlassDeckPlaying p = new GlassDeckPlaying();
             p.Key = v.Key; p.Position = v.PositionMs; p.Length = v.LengthMs; p.Paused = v.Paused;
             list.Add(p);

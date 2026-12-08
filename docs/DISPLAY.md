@@ -181,14 +181,25 @@ Tao's PC runs the PowerShell server, not the agent, so the same idea has its own
 - **Stream:** TCP port 8789. The tablet sends `{"token":"…"}` and a newline. From then on each message, both ways, is a big-endian u32 length and then that many bytes. PC → tablet: the type byte and payload of section 2 (config, key, delta, bye). Tablet → PC: the JSON of section 2, at most 4096 bytes.
 - A wrong, used or expired token is closed without an answer. Every other ending sends `bye`.
 - **Starting again with the same size and rate** keeps the display and gives a new token; the new connection replaces the old one. Another size starts over.
-- **The tablet has to be heard every 10 s** (it sends `stats` every 2 s). A silent one is dropped and the display ends. After a connection drops, the display waits 10 s for the tablet to come back.
+- **The tablet has to be heard every 10 s** (it sends `stats` every 2 s). A silent one is dropped and the display ends, unless it has just asked for a new token: then only the old connection ends. After a connection drops, the display waits 10 s for the tablet to come back.
 - **Capture and encoding:** ffmpeg, the first of these that works: Desktop Duplication with NVENC, Desktop Duplication with x264, GDI capture with x264 (at most 30 fps). The pointer is in the picture, so there are no `cursor` messages. ffmpeg writes FLV, which gives each frame's length, so a frame goes out when it's complete.
 - ffmpeg can't make a key frame on request or change its bitrate, so both restart it. Every connection has its own encoder, which is why each one starts with a key frame. Bitrate tiers and rules are those of `abr.rs`.
-- If capturing stops for a moment (Windows asks for permission, the resolution changes), the last key frame is repeated every 1.5 s until it works again, for up to a minute.
+- If capturing stops for a moment (Windows asks for permission, the resolution changes), the last key frame is repeated every 1.5 s until it works again, for up to a minute. Before the first picture, an empty message of type 0 goes out instead, so a slow start doesn't look like a lost connection. The tablet ignores types it doesn't know.
+- A way of capturing that has worked gets 15 s to recover before the next one is tried. On a fallback, the best one is tried again after 30 s, then after twice as long each time.
 - **Input** (`pc/GlassDeck.DisplayInput.cs`): `pointer`, `move`, `wheel` and `key` through SendInput, `touch` through Windows' touch injection with up to 10 fingers. If Windows refuses touch, the first finger is the mouse. `move` starts from where the pointer is, so it crosses onto the other monitors. Keys go as scan codes, so the PC's keyboard layout applies. Everything held is released when the connection ends, or after 5 s of silence. Windows ignores all of it over windows that run as administrator.
 - Like the rest of this server, the stream isn't encrypted: it's for the home network, and the installer's firewall rule has to keep it there.
 
-**Tested in CI only**, with GDI capture and x264 on a normal monitor (`dev/display-pc-check.mjs`, `dev/display-input-check.mjs`). Desktop Duplication, NVENC and the virtual monitor haven't run on real hardware yet.
+**The virtual monitor** is [Virtual Display Driver](https://github.com/VirtualDrivers/Virtual-Display-Driver) 25.7.23 (MIT, signed by SignPath Foundation), pinned by SHA-256 in `pc/install.display.ps1`. It exists only while the tablet uses it:
+
+- The server has no admin rights, and adding a device needs them. So it starts the task "GlassDeck Display", which runs the helper (`pc/GlassDeck.DisplayHelper.cs`, compiled into Program Files by the installer) as admin without asking each time.
+- The server owns a named pipe that only this user can open. The helper reads one line from it, size and rate, and checks them. It connects without letting the pipe's owner use its identity.
+- The helper adds the monitor as a software device and holds it. When the pipe closes, it lets go. When the helper is killed, Windows removes the monitor. After a restart it's always gone.
+- `SwDeviceCreate` needs a callback inside a loaded DLL; a C# delegate gives 0x8007007E.
+- `pc/GlassDeck.VirtualMonitor.cs` sets the size, and leaves the place to Windows, which remembers it. Real monitors are never arranged or switched off. If Windows itself changed them when the display came or went, they're put back as they were.
+- `start` answers at once; the first picture comes when the monitor is up.
+- **Known bug in the driver** (their issue #531): it can crash when a virtual and a real monitor are switched, and on one PC the real one stayed black. Fixed on their master, not in a signed release on 2026-12-07. The installer says so before it asks, and saves "If a screen stays black.txt".
+
+**Tested in CI:** the stream and input on a normal monitor (`dev/display-pc-check.mjs`, `dev/display-input-check.mjs`), and the real driver from installing to removing (`dev/display-driver-check.mjs`, its own workflow). **Not tested:** Desktop Duplication and NVENC (CI has no Direct3D, so it uses GDI capture and x264), an RTX card, more than one real monitor, and Windows 11 itself. GitHub's machine is Windows Server in test mode with the driver's signer trusted beforehand, so it doesn't show that a normal PC accepts the driver.
 
 ## 12. Extra Display on Tao's tablet (the Android app)
 
