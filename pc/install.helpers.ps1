@@ -14,6 +14,16 @@ $HelperFiles = @{
     }
 }
 
+# A new folder only administrators can change, so nobody can swap a file
+# between the check and its use. Whoever asked for it deletes it.
+function New-HelperFolder {
+    $dir = Join-Path $env:SystemRoot "Temp\GlassDeck-$([guid]::NewGuid().ToString('N'))"
+    New-Item -ItemType Directory $dir | Out-Null
+    & icacls.exe $dir /inheritance:r /grant '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' | Out-Null
+    if ($LASTEXITCODE) { Remove-Item -LiteralPath $dir -Force -ErrorAction SilentlyContinue; throw "couldn't protect the download folder" }
+    $dir
+}
+
 function Get-HelperFile([string]$which, [string]$to) {
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
     $ProgressPreference = 'SilentlyContinue'

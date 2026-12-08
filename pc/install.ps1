@@ -109,10 +109,12 @@ if (-not $NoExtras) {
         }
         if (-not (Test-Path $lhmExe)) {
             New-Item -ItemType Directory -Force $lhmDir | Out-Null
-            $zip = Join-Path $env:TEMP 'LibreHardwareMonitor.zip'
-            Get-HelperFile LibreHardwareMonitor $zip
-            Expand-Archive $zip $lhmDir -Force
-            Remove-Item $zip
+            $dl = New-HelperFolder
+            try {
+                $zip = Join-Path $dl 'LibreHardwareMonitor.zip'
+                Get-HelperFile LibreHardwareMonitor $zip
+                Expand-Archive $zip $lhmDir -Force
+            } finally { Remove-Item -LiteralPath $dl -Recurse -Force -ErrorAction SilentlyContinue }
             Get-ChildItem $lhmDir -Recurse -File | Unblock-File -ErrorAction SilentlyContinue
         }
         $want = [ordered]@{
@@ -148,10 +150,12 @@ if (-not $NoExtras) {
     try {
         $orgbExe = Join-Path $env:ProgramFiles 'OpenRGB\OpenRGB.exe'
         if (-not (Test-Path $orgbExe)) {
-            $msi = Join-Path $env:TEMP 'OpenRGB.msi'
-            Get-HelperFile OpenRGB $msi
-            Start-Process msiexec.exe -ArgumentList "/i `"$msi`" /qn /norestart" -Wait
-            Remove-Item $msi -ErrorAction SilentlyContinue
+            $dl = New-HelperFolder
+            try {
+                $msi = Join-Path $dl 'OpenRGB.msi'
+                Get-HelperFile OpenRGB $msi
+                Start-Process msiexec.exe -ArgumentList "/i `"$msi`" /qn /norestart" -Wait
+            } finally { Remove-Item -LiteralPath $dl -Recurse -Force -ErrorAction SilentlyContinue }
         }
         $orgbArgs = '--server --server-host 127.0.0.1 --startminimized'
         if (Test-LightingRunning $orgbExe $orgbArgs) {
