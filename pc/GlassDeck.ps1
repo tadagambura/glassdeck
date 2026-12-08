@@ -685,6 +685,7 @@ function Get-SoundList {
 }
 
 function Update-Sounds {
+    Save-PcApps
     foreach ($f in @($script:Playing.Keys)) {
         $a = $script:Playing[$f].alias
         $mode = try { [GlassDeckAudio]::Mci("status $a mode") } catch { 'gone' }
@@ -1507,7 +1508,7 @@ if ($SelfTest) {
     return
 }
 
-try { Update-Mix } catch { Write-Warning "Voice chat sound: $($_.Exception.Message)" }
+try { Start-Mix } catch { Write-Warning "Voice chat sound: $($_.Exception.Message)" }
 
 $port = [int]$script:Config.port
 $listener = New-Object System.Net.HttpListener

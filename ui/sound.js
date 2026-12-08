@@ -8,6 +8,9 @@ const SND_ICON = {
   speakerOff: '<svg viewBox="0 0 24 24"><path d="M16.5 12A4.5 4.5 0 0 0 14 8v2.2l2.5 2.5V12Zm2.5 0c0 .9-.2 1.8-.5 2.6l1.5 1.5A9 9 0 0 0 14 3.2v2.1a7 7 0 0 1 5 6.7ZM4.3 3 3 4.3 7.7 9H3v6h4l5 5v-6.7l4.3 4.3a7 7 0 0 1-2.3 1.2v2.1a9 9 0 0 0 3.7-1.8l2 2 1.3-1.3-9-9L4.3 3ZM12 4 9.9 6.1 12 8.2V4Z"/></svg>',
   mic: '<svg viewBox="0 0 24 24"><path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3Zm5.3-3A5.3 5.3 0 0 1 12 16.1 5.3 5.3 0 0 1 6.7 11H5a7 7 0 0 0 6 6.7V21h2v-3.3a7 7 0 0 0 6-6.7h-1.7Z"/></svg>',
   micOff: '<svg viewBox="0 0 24 24"><path d="M19 11h-1.7c0 .7-.2 1.4-.4 2l1.2 1.2c.6-.9.9-2 .9-3.2Zm-4 .2V5a3 3 0 0 0-5.9-.6L15 10.2v1ZM4.3 3 3 4.3l6 6v.7a3 3 0 0 0 3 3l.7-.1 1.6 1.6A5.3 5.3 0 0 1 6.7 11H5a7 7 0 0 0 6 6.7V21h2v-3.3c.9-.1 1.8-.4 2.6-.9l4.2 4.2 1.3-1.3L4.3 3Z"/></svg>',
+  friends: '<svg viewBox="0 0 24 24"><path d="M9 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm0 2c-3.3 0-7 1.7-7 4.3V20h14v-1.7C16 15.7 12.3 14 9 14Zm7.5-9.5v2a3 3 0 0 1 0 3v2a5 5 0 0 0 0-7Zm3-2.5v2a7 7 0 0 1 0 8v2a9 9 0 0 0 0-12Z"/></svg>',
+  headset: '<svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 0 0-9 9v6a3 3 0 0 0 3 3h3v-8H5v-1a7 7 0 0 1 14 0v1h-4v8h3a3 3 0 0 0 3-3v-6a9 9 0 0 0-9-9Z"/></svg>',
+  pc: '<svg viewBox="0 0 24 24"><path d="M3 4h18a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1h-7v2h3v2H7v-2h3v-2H3a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1Zm1 2v9h16V6H4Z"/></svg>',
   plus: '<svg viewBox="0 0 24 24"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2Z"/></svg>',
   stop: '<svg viewBox="0 0 24 24"><path d="M6 6h12v12H6z"/></svg>',
   folder: '<svg viewBox="0 0 24 24"><path d="M10 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-8l-2-2Z"/></svg>',
@@ -24,7 +27,7 @@ const SOUND_SITES = [
 const PAD_COLORS = ['', '#5865f2', '#23a55a', '#ffb689', '#ff6b6b', '#c77dff', '#3ec6e0', '#f5d547'];
 const SOUND_MAX = 8 * 1024 * 1024;
 
-const SND = { list: null, mixer: null, held: {}, sent: {}, timer: 0, tick: 0 };
+const SND = { list: null, mixer: null, mix: null, noMix: 0, held: {}, sent: {}, timer: 0, tick: 0 };
 
 function soundPage() { return document.querySelector('.page[data-kind="sound"]'); }
 function soundVisible() { const p = pagesOf()[S.page]; return !!p && p.kind === 'sound' && S.online; }
@@ -44,6 +47,7 @@ function buildSound(sec) {
       <div class="snd-head"><h3>Soundboard</h3>
         <div class="bctl">
           <label class="bvol" title="Soundboard volume">${SND_ICON.speaker}<input type="range" min="0" max="100" step="1" data-bvol></label>
+          <button class="chip" type="button" data-friends hidden>${SND_ICON.friends}<span>Friends</span></button>
           <button class="chip" type="button" data-stopall>${SND_ICON.stop}<span>Stop</span></button>
         </div>
       </div>
@@ -52,6 +56,7 @@ function buildSound(sec) {
   sec.querySelectorAll('.snd').forEach((p) => p.classList.add('glass', 'card'));
   sec.querySelectorAll('[data-dev]').forEach((b) => attachPress(b, { scale: false, tap: () => deviceMenu(b, +b.dataset.dev) }));
   attachPress(sec.querySelector('[data-stopall]'), { scale: false, tap: () => soundOp({ op: 'stop' }) });
+  attachPress(sec.querySelector('[data-friends]'), { scale: false, tap: friendsSheet });
   const bv = sec.querySelector('[data-bvol]');
   bv.addEventListener('pointerdown', (e) => e.stopPropagation());
   bv.addEventListener('input', () => { bv.style.setProperty('--v', bv.value + '%'); SND.held.board = Date.now(); throttled('board', () => soundOp({ op: 'volume', value: +bv.value }, true)); });
@@ -77,7 +82,11 @@ async function loadSounds() {
 async function loadMixer() {
   if (SND.busyMix) return;
   SND.busyMix = true;
-  try { SND.mixer = await api('/mixer'); drawMixer(); } catch (e) { /* ignore */ } finally { SND.busyMix = false; }
+  try {
+    // a PC with an older GlassDeck has no /mix: ask again only now and then
+    if (Date.now() > SND.noMix) SND.mix = await api('/mix').catch(() => { SND.noMix = Date.now() + 60000; return null; });
+    SND.mixer = await api('/mixer'); drawMixer();
+  } catch (e) { /* ignore */ } finally { SND.busyMix = false; }
 }
 
 // Sliders send while they move, at most every 120 ms, and ignore the PC's
@@ -100,6 +109,20 @@ function drawMixer() {
   const rows = [];
   if (m.output && m.output.volume != null) rows.push({ key: 'out', flow: 0, name: 'Speakers', sub: (m.output.devices.find((d) => d.default) || {}).name, volume: m.output.volume, muted: m.output.muted, icon: SND_ICON.speaker, off: SND_ICON.speakerOff, main: true });
   if (m.input && m.input.volume != null) rows.push({ key: 'in', flow: 1, name: 'Microphone', sub: (m.input.devices.find((d) => d.default) || {}).name, volume: m.input.volume, muted: m.input.muted, icon: SND_ICON.mic, off: SND_ICON.micOff, main: true });
+  const x = SND.mix;
+  if (x) {
+    if (x.on) {
+      rows.push({ key: 'mix:mic', level: 'mic', name: 'My mic', sub: 'To friends', volume: x.levels.mic, icon: SND_ICON.mic, group: 1, active: x.peaks.mic > 3 });
+      rows.push({ key: 'mix:friends', level: 'friends', name: 'Soundboard', sub: 'To friends', volume: x.levels.friends, icon: SND_ICON.friends, group: 1 });
+    }
+    rows.push({ key: 'mix:headset', level: 'headset', name: 'Soundboard', sub: 'In my headset', volume: x.levels.headset, icon: SND_ICON.headset, group: x.on ? 1 : 2 });
+    rows.push({ key: 'mix:pc', level: 'pc', name: 'PC audio', sub: 'All apps below', volume: x.levels.pc, icon: SND_ICON.pc, group: x.on ? 1 : 2 });
+  }
+  const fr = sec.querySelector('[data-friends]');
+  fr.hidden = !x;
+  sec.querySelector('.bvol').hidden = !!x;    // it's in the mixer then, with the other levels
+  fr.classList.toggle('on', !!(x && x.ready));
+  fr.classList.toggle('warn', !!(x && x.on && !mixFine(x)));
   (m.apps || []).forEach((a) => rows.push({ key: 'app:' + a.key, app: a.key, name: a.name, volume: a.volume, muted: a.muted, active: a.active }));
 
   // keep the rows that are still there (a slider may be under his finger)
@@ -108,7 +131,7 @@ function drawMixer() {
     box.dataset.keys = want;
     box.innerHTML = rows.length ? '' : '<div class="hint">No sound devices.</div>';
     rows.forEach((r, i) => {
-      if (i === 2 || (i > 0 && !r.main && rows[i - 1].main)) box.insertAdjacentHTML('beforeend', '<div class="mix-sep"></div>');
+      if (i > 0 && rowGroup(r) !== rowGroup(rows[i - 1])) box.insertAdjacentHTML('beforeend', '<div class="mix-sep"></div>');
       box.appendChild(mixRow(r));
     });
   }
@@ -118,12 +141,12 @@ function drawMixer() {
     el.classList.toggle('muted', !!r.muted);
     el.classList.toggle('live', !!r.active);
     const mb = el.querySelector('.mute');
-    mb.innerHTML = r.muted ? (r.off || SND_ICON.speakerOff) : (r.icon || SND_ICON.speaker);
-    mb.setAttribute('aria-label', r.muted ? `Unmute ${r.name}` : `Mute ${r.name}`);
+    if (mb) mb.innerHTML = r.muted ? (r.off || SND_ICON.speakerOff) : (r.icon || SND_ICON.speaker);
+    if (mb) mb.setAttribute('aria-label', r.muted ? `Unmute ${r.name}` : `Mute ${r.name}`);
     if (r.sub) el.querySelector('.sub').textContent = r.sub;
     if (!isHeld(r.key)) {
       el.querySelector('input').value = r.volume;
-      el.querySelector('.val').textContent = r.volume;
+      showLevel(el, r.volume);
       el.style.setProperty('--v', r.volume + '%');
     }
   });
@@ -134,6 +157,8 @@ function drawMixer() {
   };
   chip(0, m.output); chip(1, m.input);
 }
+
+const rowGroup = (r) => (r.main ? 0 : r.group || 2);
 
 // "Speakers (Realtek(R) Audio)" -> "Speakers"; "Headset (HyperX Cloud II)" stays useful
 function shortDevice(n) {
@@ -146,12 +171,12 @@ function mixRow(r) {
   const el = document.createElement('div');
   el.className = 'mix' + (r.main ? ' main' : '');
   el.dataset.key = r.key;
-  const icon = r.main ? `<span class="mic">${r.icon}</span>`
+  const icon = r.main || r.level ? `<span class="mic">${r.icon}</span>`
     : r.app === 'system' ? `<span class="mic">${SND_ICON.speaker}</span>`
       : `<img class="mic" alt="" src="${iconUrl('proc=' + encodeURIComponent(r.app))}">`;
   el.innerHTML = `${icon}<div class="who"><b>${esc(r.name)}</b><span class="sub">${esc(r.sub || '')}</span></div>
     <input type="range" min="0" max="100" step="1" value="${r.volume}" aria-label="${esc(r.name)} volume">
-    <span class="val">${r.volume}</span><button class="mute round" type="button"></button>`;
+    <span class="val">${r.volume}</span>${r.level ? `<b class="pct">${r.volume}</b>` : '<button class="mute round" type="button"></button>'}`;
   const img = el.querySelector('img.mic');
   if (img) img.addEventListener('error', () => {
     const l = document.createElement('span');
@@ -161,21 +186,25 @@ function mixRow(r) {
   });
   const input = el.querySelector('input');
   input.addEventListener('pointerdown', (e) => e.stopPropagation());
-  const send = () => mixerOp(r.app ? { op: 'appvolume', key: r.app, value: +input.value } : { op: 'volume', flow: r.flow, value: +input.value });
+  const send = () => (r.level ? mixOp({ op: 'level', key: r.level, value: +input.value }) : mixerOp(r.app ? { op: 'appvolume', key: r.app, value: +input.value } : { op: 'volume', flow: r.flow, value: +input.value }));
   input.addEventListener('input', () => {
     SND.held[r.key] = Date.now();
-    el.querySelector('.val').textContent = input.value;
+    showLevel(el, input.value);
     el.style.setProperty('--v', input.value + '%');
     throttled(r.key, send);
   });
   input.addEventListener('change', () => { SND.held[r.key] = Date.now(); send(); });
-  attachPress(el.querySelector('.mute'), { scale: false, tap: () => {
+  if (!r.level) attachPress(el.querySelector('.mute'), { scale: false, tap: () => {
     const muted = !el.classList.contains('muted');
     el.classList.toggle('muted', muted);
     SND.held[r.key] = Date.now();
     mixerOp(r.app ? { op: 'appmute', key: r.app, value: muted } : { op: 'mute', flow: r.flow, value: muted });
   } });
   return el;
+}
+
+function showLevel(el, v) {
+  el.querySelectorAll('.val, .pct').forEach((n) => { n.textContent = v; });
 }
 
 async function mixerOp(body) {
@@ -192,6 +221,78 @@ function deviceMenu(anchor, flow) {
   openMenu(anchor, `<div><b>${flow ? 'Microphone' : 'Play sound on'}</b><small>Changes it for all of Windows</small></div>`,
     devs.length ? devs.map((d) => ({ label: `${d.name}${d.default ? ' ✓' : ''}`, action: () => mixerOp({ op: 'device', flow, id: d.id }) }))
       : [{ label: 'Nothing connected', disabled: true, action: () => {} }]);
+}
+
+// ------------------------------------------------------------ voice chat
+// Friends hear the mic and the soundboard through a virtual microphone.
+const mixFine = (x) => x.ready && x.mic.state === 'ok' && x.headset.state === 'ok';
+
+async function mixOp(body) {
+  try {
+    const r = await api('/mix', { method: 'POST', body });
+    if (r.message) toast(r.message);
+    if (r.mix) SND.mix = r.mix;
+    if (body.op !== 'level') drawMixer();
+    return r;
+  } catch (e) { toast(e.message, true); loadMixer(); return null; }
+}
+
+function mixSays(side, what) {
+  if (side.state === 'ok') return side.name;
+  if (side.state === 'off') return side.chosenName || 'The one Windows uses';
+  if (side.state === 'missing') return side.chosenName ? `Waiting for ${side.chosenName}` : `No ${what} connected`;
+  if (side.state === 'opening') return 'Starting…';
+  if (side.state === 'blocked') return 'Windows blocks it: on the PC, open Settings, Privacy & security, Microphone, and let desktop apps use it';
+  return side.state;
+}
+
+const VB_CREDIT = 'The virtual microphone is VB-CABLE by VB-Audio (www.vb-cable.com). It is donationware: all participations are welcome.';
+
+function friendsSheet() {
+  const x = SND.mix;
+  if (!x) return;
+  if (!x.installed) {
+    const sh = openSheet(`<h2>Let friends hear it</h2>
+      <p class="sub">Your sounds can play into Discord together with your mic. That needs a virtual microphone on ${esc(pcLabel())}.</p>
+      <ol class="steps"><li>On the PC, run <b>install.cmd</b> in the GlassDeck folder and say yes to VB-CABLE.</li><li>Restart the PC.</li><li>Come back here and turn it on.</li></ol>
+      <p class="hint">${VB_CREDIT}</p><div class="row"><button class="btn" data-ok>OK</button></div>`);
+    sh.querySelector('[data-ok]').addEventListener('click', closeSheet);
+    return;
+  }
+  let timer = 0;
+  const sh = openSheet(`<h2>Friends</h2>
+    <label class="switch"><span>Friends hear my mic and the soundboard</span><input type="checkbox" data-on></label>
+    <div data-sides></div>
+    <p class="hint">In Discord, open Settings, Voice & Video, and pick <b>CABLE Output</b> as the input device. You only do this once. While this is on, GlassDeck keeps your mic open.</p>
+    <p class="hint">${VB_CREDIT}</p>`, { wide: true, onClose: () => clearInterval(timer) });
+  const on = sh.querySelector('[data-on]');
+  on.addEventListener('change', async () => { on.disabled = true; await mixOp({ op: 'on', value: on.checked }); on.disabled = false; draw(); });
+  const sides = [['mic', 'Microphone', 'microphone', 1], ['headset', 'Headset', 'headset', 1], ['cable', 'Virtual microphone', 'virtual microphone', 0]];
+  const draw = () => {
+    const m = SND.mix;
+    if (!m) return;
+    on.checked = m.on;
+    const box = sh.querySelector('[data-sides]');
+    const sig = JSON.stringify(sides.map(([k]) => [m[k].chosen, m[k].devices]));
+    if (box.dataset.sig !== sig) {
+      box.dataset.sig = sig;
+      box.innerHTML = sides.map(([k, title, , auto]) => `<div class="mix-side" data-side="${k}"><div class="top"><b>${title}</b><span></span></div>
+        ${k === 'headset' ? '' : '<i class="meter"><i></i></i>'}
+        <div class="chips">${auto ? `<button type="button" data-id="" class="${m[k].chosen ? '' : 'on'}">Same as Windows</button>` : ''}${m[k].devices.map((d, i) => `<button type="button" data-id="${esc(d.id)}" class="${d.id === m[k].chosen || (!auto && !m[k].chosen && (m[k].id ? d.id === m[k].id : i === 0)) ? 'on' : ''}">${esc(d.name)}</button>`).join('')}</div></div>`).join('');
+      box.querySelectorAll('[data-id]').forEach((b) => b.addEventListener('click', async () => {
+        await mixOp({ op: 'device', key: b.closest('[data-side]').dataset.side, id: b.dataset.id }); draw();
+      }));
+    }
+    sides.forEach(([k, , what]) => {
+      const el = box.querySelector(`[data-side="${k}"]`);
+      el.querySelector('.top span').textContent = mixSays(m[k], what);
+      el.classList.toggle('bad', m.on && !['ok', 'opening'].includes(m[k].state));
+      const bar = el.querySelector('.meter i');
+      if (bar) bar.style.width = `${k === 'mic' ? m.peaks.mic : m.peaks.friends}%`;
+    });
+  };
+  draw();
+  timer = setInterval(async () => { try { SND.mix = await api('/mix'); draw(); } catch (e) { /* the offline bar says why */ } }, 500);
 }
 
 // ------------------------------------------------------------ soundboard

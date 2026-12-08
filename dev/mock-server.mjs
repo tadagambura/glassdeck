@@ -170,6 +170,22 @@ const mixer = {
 const display = process.env.DISPLAY_OLD ? null : fromEnv();
 if (display) display.listen().catch((e) => console.log('no Extra Display:', e.message));
 
+// voice chat: MIX=none has no virtual cable, MIX=old is a PC without /mix
+const cableOut = { id: 'c1', name: 'CABLE Input (VB-Audio Virtual Cable)' };
+const mix = { on: process.env.MIX === 'on', levels: { mic: 100, friends: 80, pc: 100 }, chosen: { mic: '', headset: '', cable: '' } };
+const mixDevices = { mic: () => mixer.input.devices, headset: () => mixer.output.devices, cable: () => (process.env.MIX === 'none' ? [] : [cableOut]) };
+function mixState() {
+  const side = (k) => {
+    const list = mixDevices[k]();
+    const now = list.find((d) => d.id === mix.chosen[k]) || list.find((d) => d.default) || list[0];
+    return { chosen: mix.chosen[k], chosenName: mix.chosen[k] && now ? now.name : '', id: mix.on && now ? now.id : '', name: mix.on && now ? now.name : '',
+      state: mix.on ? 'ok' : 'off', devices: list.map(({ id, name }) => ({ id, name })) };
+  };
+  return { ok: true, installed: mixDevices.cable().length > 0, on: mix.on, ready: mix.on, levels: { ...mix.levels, headset: sounds.volume },
+    peaks: mix.on ? { mic: Math.round(Math.random() * 60), friends: Math.round(Math.random() * 70) } : { mic: 0, friends: 0 }, gaps: { mic: 0, headset: 0 },
+    cable: side('cable'), mic: side('mic'), headset: side('headset') };
+}
+
 function send(res, status, obj, type = 'application/json') {
   res.writeHead(status, { 'Content-Type': type, 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store' });
   res.end(type === 'application/json' ? JSON.stringify(obj) : obj);
@@ -273,6 +289,20 @@ http.createServer(async (req, res) => {
         message = `${b.flow === 1 ? 'Mic' : 'Sound'}: ${side.devices.find((d) => d.id === b.id).name}`;
       }
       return send(res, 200, { ok: true, message, mixer: { ok: true, ...mixer } });
+    }
+    if (p === '/mix' && process.env.MIX !== 'old') {
+      if (req.method === 'GET') return send(res, 200, mixState());
+      const b = await body(req);
+      console.log('mix', b.op, b.key || '', b.value ?? b.id ?? '');
+      let message = '';
+      if (b.op === 'on') {
+        if (b.value && !mixState().installed) return send(res, 400, { error: 'There is no virtual microphone on this PC yet. Run install.cmd on the PC to add VB-CABLE.' });
+        mix.on = b.value === true; playing.clear(); message = mix.on ? 'Friends can hear the soundboard' : 'Voice chat sound is off';
+      } else if (b.op === 'level' && b.key === 'headset') sounds.volume = b.value;
+      else if (b.op === 'level' && b.key in mix.levels) mix.levels[b.key] = b.value;
+      else if (b.op === 'device' && b.key in mix.chosen) { mix.chosen[b.key] = b.id; message = (mixDevices[b.key]().find((d) => d.id === b.id) || { name: 'Follows Windows' }).name; }
+      else return send(res, 400, { error: 'Unknown voice chat action.' });
+      return send(res, 200, { ok: true, message, mix: mixState() });
     }
     if (key === 'GET /health') return send(res, 200, health());
     if (key === 'GET /processes') return send(res, 200, procs());

@@ -6,11 +6,13 @@
 
 function Get-MixConfig {
     $c = $script:Config
-    if (-not $c.PSObject.Properties['mix']) {
-        $c | Add-Member -NotePropertyName mix -NotePropertyValue ([pscustomobject]@{
-            on = $false; mic = 100; friends = 80
-            micId = ''; micName = ''; headsetId = ''; headsetName = ''; cableId = ''; cableName = ''
-        })
+    if (-not $c.PSObject.Properties['mix']) { $c | Add-Member -NotePropertyName mix -NotePropertyValue ([pscustomobject]@{}) }
+    $defaults = [ordered]@{
+        on = $false; mic = 100; friends = 80; pc = 100; pcApps = ''
+        micId = ''; micName = ''; headsetId = ''; headsetName = ''; cableId = ''; cableName = ''
+    }
+    foreach ($k in $defaults.Keys) {
+        if (-not $c.mix.PSObject.Properties[$k]) { $c.mix | Add-Member -NotePropertyName $k -NotePropertyValue $defaults[$k] }
     }
     $c.mix
 }
@@ -21,6 +23,20 @@ function Update-Mix {
     $m = Get-MixConfig
     [GlassDeckMix]::Levels([float]($m.mic / 100), [float]($m.friends / 100), [float]((Get-SoundConfig).volume / 100))
     [GlassDeckMix]::Configure([bool]$m.on, [string]$m.cableId, [string]$m.cableName, [string]$m.micId, [string]$m.micName, [string]$m.headsetId, [string]$m.headsetName)
+}
+
+function Start-Mix {
+    $m = Get-MixConfig
+    [GlassDeckPcLevel]::Restore([string]$m.pcApps)
+    [GlassDeckPcLevel]::Set([float]($m.pc / 100))
+    Update-Mix
+}
+
+# Which apps were turned down by PC audio, so they can be turned up again
+# after a restart.
+function Save-PcApps {
+    $now = [GlassDeckPcLevel]::Changed()
+    if ($null -ne $now) { (Get-MixConfig).pcApps = $now; Save-Config }
 }
 
 function Test-MixPlaying([string]$file) { @([GlassDeckMix]::Playing() | Where-Object { $_.Key -eq $file }).Count -gt 0 }
@@ -56,7 +72,7 @@ function Get-Mix {
         installed = $null -ne $cable
         on        = $s.On
         ready     = $s.Ready
-        levels    = [ordered]@{ mic = [int]$m.mic; friends = [int]$m.friends; headset = [int](Get-SoundConfig).volume }
+        levels    = [ordered]@{ mic = [int]$m.mic; friends = [int]$m.friends; headset = [int](Get-SoundConfig).volume; pc = [int]$m.pc }
         peaks     = [ordered]@{ mic = [int](100 * $s.MicPeak); friends = [int](100 * $s.FriendsPeak) }
         gaps      = [ordered]@{ mic = $s.MicGaps; headset = $s.HeadGaps }
         cable     = & $side $outs $true $m.cableId $m.cableName $s.CableId $s.CableName $s.CableState
@@ -84,6 +100,7 @@ function Invoke-Mix($b) {
                 'mic' { $m.mic = $v }
                 'friends' { $m.friends = $v }
                 'headset' { (Get-SoundConfig).volume = $v }
+                'pc' { $m.pc = $v; [GlassDeckPcLevel]::Set([float]($v / 100)) }
                 default { throw 'Unknown level.' }
             }
             Save-Config; Update-Mix
