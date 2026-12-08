@@ -25,7 +25,8 @@ After that, don't start Extra Display again, and tell Tada. To remove it, run `i
 
 ## 1. Set it up on the PC (once)
 
-- [ ] Run `install.cmd` in GlassDeck's `pc` folder.
+- [ ] Extract the new ZIP into a new folder, not over the old one.
+- [ ] Open its `pc` folder and double-click `install.cmd`. It finds your old GlassDeck and updates it; your PIN, layout, fans and sounds stay.
 - [ ] It asks about Extra Display and explains the driver it needs. Type **yes**. With **no**, nothing is installed and the rest of GlassDeck works as before.
 - [ ] If Windows asks about device software, choose **Install**.
 - [ ] Wait for "Extra Display is ready." It downloads about 120 MB, so this can take a few minutes.
