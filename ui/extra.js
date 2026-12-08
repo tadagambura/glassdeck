@@ -68,7 +68,7 @@ function extraSheet() {
     <label>Size</label>
     <div class="chips" data-sizes>${EXTRA_SIZES.map(([k, l]) => `<button type="button" data-k="${k}" class="${k === scale ? 'on' : ''}">${l} · ${extraSize(k)}</button>`).join('')}</div>
     <div class="row"><button class="btn" data-go>Start</button><button class="btn ghost" data-close>Cancel</button></div>
-    <p class="sub">To stop, tap the small line at the top of the screen, then Stop.</p>`);
+    <p class="sub">To stop, tap the small line at the top of the screen, then Stop. Or press Back twice.</p>`);
   s.querySelectorAll('[data-k]').forEach((b) => b.addEventListener('click', () => {
     scale = +b.dataset.k;
     store.set('extraScale', scale);

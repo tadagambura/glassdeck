@@ -266,6 +266,24 @@ public final class DisplayTest {
             open(port, "123456");
             eq(next(events, "end"), "end It needs the driver. That's all.", "a refusal");
             tell.println("accept");
+
+            tell.println("mute"); // Windows takes its time to add the monitor
+            next(pc, "{\"did\":\"mute\"");
+            l = open(port, "123456");
+            next(events, "config");
+            eq(next(events, ""), "start true", "a slow first picture isn't a lost connection: it just asks again");
+            tell.println("unmute");
+            next(events, "frame true true ");
+            l.stop();
+            next(pc, "{\"post\":\"stop\"}");
+            tell.println("mute");
+            next(pc, "{\"did\":\"mute\"");
+            open(port, "123456");
+            next(events, "end GAMING-PC is connected, but sends no picture.");
+            next(pc, "{\"post\":\"stop\"}");
+            tell.println("unmute");
+            next(pc, "{\"did\":\"unmute\"");
+
             tell.println("deaf");
             next(pc, "{\"did\":\"deaf\"");
             open(port, "123456");

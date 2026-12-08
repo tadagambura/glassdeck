@@ -130,7 +130,7 @@ public static class GlassDeckAudio
     }
 
     [Guid("87CE5498-68D6-44E5-9215-6DA47EF883D8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    interface ISimpleAudioVolume
+    internal interface ISimpleAudioVolume
     {
         [PreserveSig] int SetMasterVolume(float level, ref Guid ctx);
         [PreserveSig] int GetMasterVolume(out float level);
@@ -291,19 +291,19 @@ public static class GlassDeckAudio
             Process p = Process.GetProcessById(pid);
             key = p.ProcessName.ToLowerInvariant();
             string name;
-            if (nameCache.TryGetValue(pid, out name)) return name;
+            lock (nameCache) if (nameCache.TryGetValue(pid, out name)) return name;
             name = null;
             try { name = p.MainModule.FileVersionInfo.FileDescription; } catch { }
             if (string.IsNullOrEmpty(name) || name.Length > 40) name = p.ProcessName;
-            nameCache[pid] = name;
+            lock (nameCache) nameCache[pid] = name;
             return name;
         }
         catch { return "App " + pid; }
     }
 
-    delegate void SessionVisitor(string key, string name, ISimpleAudioVolume vol, bool active);
+    internal delegate void SessionVisitor(string key, string name, ISimpleAudioVolume vol, bool active);
 
-    static void EachSession(SessionVisitor visit)
+    internal static void EachSession(SessionVisitor visit)
     {
         IMMDevice d = DefaultDevice(0);
         if (d == null) return;

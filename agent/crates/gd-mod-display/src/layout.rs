@@ -322,6 +322,11 @@ impl DisplayConfig {
         self.proxy.call("GetCurrentState", &()).await
     }
 
+    /// GNOME's signal after every change to the screens, whoever made it.
+    pub async fn changes(&self) -> zbus::Result<zbus::proxy::SignalStream<'static>> {
+        self.proxy.receive_signal("MonitorsChanged").await
+    }
+
     /// Whether GNOME lets a client change the layout (false on some locked-down setups).
     pub async fn can_change(&self) -> bool {
         self.proxy.get_property::<bool>("ApplyMonitorsConfigAllowed").await.unwrap_or(true)

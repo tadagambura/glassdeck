@@ -18,6 +18,12 @@ const config = JSON.parse(fs.readFileSync(path.join(root, 'pc/config.default.jso
 const running = new Set(['spotify', 'discord', 'steam', 'chrome']);
 let fanProfile = 'auto';
 let rgb = '64D2FF';
+// LIGHTS=unchecked: sizes typed into OpenRGB; LIGHTS=old: a PC server without /lights
+const LIGHTS = process.env.LIGHTS || 'dark';
+const lightHeaders = ['D_LED1', 'D_LED2'].map((zone, i) => ({ device: 'B550M GAMING X WIFI6', type: 'motherboard', zone, name: '', leds: LIGHTS === 'unchecked' ? [2, 7][i] : 0, max: 1024, checked: false, empty: false }));
+let lightsBusyUntil = 0;
+const lights = () => ({ ready: true, ok: true, busy: Date.now() < lightsBusyUntil, error: '', room: 256, headers: lightHeaders });
+const lightsState = () => ({ headers: lightHeaders.length, dark: lightHeaders.filter((h) => !h.leds && !h.empty).length, unchecked: lightHeaders.filter((h) => h.leds && !h.checked).length });
 const t0 = Date.now();
 
 const wave = (base, amp, period) => base + amp * Math.sin((Date.now() - t0) / period);
@@ -144,14 +150,17 @@ const sounds = { volume: 80, items: [
   ['Airhorn.mp3', 'Airhorn', '#ff6b6b', 3200], ['Bruh.mp3', 'Bruh', '', 900], ['Vine boom.mp3', 'Vine boom', '#5865f2', 1400],
   ['Sad trombone.mp3', 'Sad trombone', '#ffb689', 4100], ['Applause.wav', 'Applause', '#23a55a', 6000], ['Emotional damage.mp3', 'Emotional damage', '', 1800],
   ['Rizz.mp3', 'Rizz', '#c77dff', 1200],
-].map(([file, name, color, len]) => ({ file, name, color, volume: 100, kb: 40 + len / 50, len })) };
+].map(([file, name, color, len], i) => ({ file, name, color, volume: 100, kb: 40 + len / 50, len, hold: name === 'Applause', cat: ['Memes', 'Memes', 'Memes', 'Reactions', 'Reactions', '', 'Memes'][i] })),
+categories: ['Memes', 'Reactions', 'Gaming', 'Anime', 'Custom'] };
 const playing = new Map(); // file -> started at
-const soundList = () => ({ folder: 'C:\\Users\\Tao\\Music\\GlassDeck Sounds', volume: sounds.volume, items: sounds.items.map(({ len, ...i }) => i) });
+const paused = new Map(); // file -> where it stands
+const soundList = () => ({ folder: 'C:\\Users\\Tao\\Music\\GlassDeck Sounds', volume: sounds.volume, items: sounds.items.map(({ len, ...i }) => i),
+  ...(process.env.MIX === 'old' ? {} : { categories: sounds.categories }) });
 const nowPlaying = () => [...playing].flatMap(([file, t]) => {
   const it = sounds.items.find((i) => i.file === file);
-  const pos = Date.now() - t;
+  const pos = paused.has(file) ? paused.get(file) : Date.now() - t;
   if (!it || pos > it.len) { playing.delete(file); return []; }
-  return [{ file, pos, len: it.len }];
+  return [{ file, pos, len: it.len, paused: paused.has(file) }];
 });
 const mixer = {
   output: { devices: [{ id: 'o1', name: 'Speakers (Realtek(R) Audio)', default: true }, { id: 'o2', name: 'Headset (HyperX Cloud II)', default: false }, { id: 'o3', name: 'LG ULTRAGEAR (NVIDIA High Definition Audio)', default: false }], volume: 42, muted: false },
@@ -163,6 +172,22 @@ const mixer = {
 // Extra Display: the picture itself comes from dev/fake-display.mjs on port 8789
 const display = process.env.DISPLAY_OLD ? null : fromEnv();
 if (display) display.listen().catch((e) => console.log('no Extra Display:', e.message));
+
+// voice chat: MIX=none has no virtual cable, MIX=old is a PC without /mix
+const cableOut = { id: 'c1', name: 'CABLE Input (VB-Audio Virtual Cable)' };
+const mix = { on: process.env.MIX === 'on', levels: { mic: 100, friends: 80, pc: 100 }, chosen: { mic: '', headset: '', cable: '' } };
+const mixDevices = { mic: () => mixer.input.devices, headset: () => mixer.output.devices, cable: () => (process.env.MIX === 'none' ? [] : [cableOut]) };
+function mixState() {
+  const side = (k) => {
+    const list = mixDevices[k]();
+    const now = list.find((d) => d.id === mix.chosen[k]) || list.find((d) => d.default) || list[0];
+    return { chosen: mix.chosen[k], chosenName: mix.chosen[k] && now ? now.name : '', id: mix.on && now ? now.id : '', name: mix.on && now ? now.name : '',
+      state: mix.on ? 'ok' : 'off', devices: list.map(({ id, name }) => ({ id, name })) };
+  };
+  return { ok: true, installed: mixDevices.cable().length > 0, on: mix.on, ready: mix.on, levels: { ...mix.levels, headset: sounds.volume },
+    peaks: mix.on ? { mic: Math.round(Math.random() * 60), friends: Math.round(Math.random() * 70) } : { mic: 0, friends: 0 }, gaps: { mic: 0, headset: 0 },
+    cable: side('cable'), mic: side('mic'), headset: side('headset') };
+}
 
 function send(res, status, obj, type = 'application/json') {
   res.writeHead(status, { 'Content-Type': type, 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store' });
@@ -211,16 +236,26 @@ http.createServer(async (req, res) => {
     const key = `${req.method} ${p}`;
     if (key === 'GET /layout') return send(res, 200, layout());
     if (key === 'GET /pair') return send(res, 200, PAIR);
-    if (key === 'GET /state') return send(res, 200, { playing: nowPlaying(), running: [...running], sensors: sensors(), fanProfile, cooling: cooling(), rgb });
+    if (key === 'GET /state') return send(res, 200, { playing: nowPlaying(), running: [...running], sensors: sensors(), fanProfile, cooling: cooling(), rgb, ...(LIGHTS === 'old' ? {} : { lights: lightsState() }) });
     if (key === 'GET /sounds') return send(res, 200, soundList());
     if (key === 'POST /sound') {
       const b = await body(req);
       console.log('sound', b.op, b.file || b.url || b.value || '');
       const it = sounds.items.find((i) => i.file === b.file);
       let message = '';
-      if (b.op === 'play') { if (playing.has(b.file)) playing.delete(b.file); else playing.set(b.file, Date.now()); }
+      if (['play', 'start', 'stop'].includes(b.op)) { if (b.file) paused.delete(b.file); else paused.clear(); }
+      if (b.op === 'start' && it) playing.set(b.file, Date.now());
+      else if (b.op === 'holding') message = '';
+      else if ((b.op === 'pause' || b.op === 'resume') && playing.has(b.file)) {
+        if (b.op === 'pause') paused.set(b.file, Date.now() - playing.get(b.file));
+        else { playing.set(b.file, Date.now() - paused.get(b.file)); paused.delete(b.file); }
+      } else if (b.op === 'category') {
+        if (!b.name) sounds.categories.push(b.to);
+        else sounds.categories = sounds.categories.flatMap((c) => (c !== b.name ? [c] : b.to ? [b.to] : []));
+        sounds.items.forEach((i) => { if (b.name && i.cat === b.name) i.cat = b.to || ''; });
+      } else if (b.op === 'play') { if (playing.has(b.file)) playing.delete(b.file); else playing.set(b.file, Date.now()); }
       else if (b.op === 'stop') { if (b.file) playing.delete(b.file); else playing.clear(); }
-      else if (b.op === 'update' && it) { if (b.name) it.name = b.name; if (b.volume != null) it.volume = b.volume; if (b.color != null) it.color = b.color; message = 'Saved'; }
+      else if (b.op === 'update' && it) { if (b.name) it.name = b.name; if (b.volume != null) it.volume = b.volume; if (b.color != null) it.color = b.color; if (b.hold != null) it.hold = b.hold; if (b.cat != null) it.cat = b.cat; message = 'Saved'; }
       else if (b.op === 'move' && it) { sounds.items.splice(sounds.items.indexOf(it), 1); sounds.items.splice(b.index, 0, it); }
       else if (b.op === 'delete' && it) { sounds.items.splice(sounds.items.indexOf(it), 1); message = `Moved ${it.name} to the Recycle Bin`; }
       else if (b.op === 'volume') sounds.volume = b.value;
@@ -239,6 +274,17 @@ http.createServer(async (req, res) => {
       sounds.items.push({ file: `${name}.mp3`, name, color: '', volume: 100, kb: Math.round(n / 1024), len: 2500 });
       return send(res, 200, { ok: true, message: `Added ${name}`, file: `${name}.mp3`, sounds: soundList() });
     }
+    if (key === 'GET /lights' && LIGHTS !== 'old') return send(res, 200, lights());
+    if (key === 'POST /lights' && LIGHTS !== 'old') {
+      const b = await body(req);
+      console.log('lights', b.op, b.zone || '', b.at || b.leds || '', b.name || '');
+      const h = lightHeaders.find((x) => x.device === b.device && x.zone === b.zone);
+      if (b.op !== 'cancel' && !h) return send(res, 400, { error: "OpenRGB can't see that header right now." });
+      if (b.op === 'set') Object.assign(h, { leds: b.leds, name: b.name || '', checked: true, empty: false });
+      if (b.op === 'empty') Object.assign(h, { leds: 0, name: b.name || '', checked: false, empty: true });
+      if (b.op !== 'find') lightsBusyUntil = Date.now() + 600;
+      return send(res, 200, { ok: true, message: b.op === 'set' ? `${b.name || b.zone}: ${b.leds} LEDs` : b.op === 'empty' ? `${b.zone}: nothing plugged in` : '', lights: lights() });
+    }
     if (key === 'GET /mixer') return send(res, 200, { ok: true, ...mixer, apps: mixer.apps.map((a) => ({ ...a, active: a.active && Math.random() > 0.1 })) });
     if (key === 'POST /mixer') {
       const b = await body(req);
@@ -256,6 +302,20 @@ http.createServer(async (req, res) => {
         message = `${b.flow === 1 ? 'Mic' : 'Sound'}: ${side.devices.find((d) => d.id === b.id).name}`;
       }
       return send(res, 200, { ok: true, message, mixer: { ok: true, ...mixer } });
+    }
+    if (p === '/mix' && process.env.MIX !== 'old') {
+      if (req.method === 'GET') return send(res, 200, mixState());
+      const b = await body(req);
+      console.log('mix', b.op, b.key || '', b.value ?? b.id ?? '');
+      let message = '';
+      if (b.op === 'on') {
+        if (b.value && !mixState().installed) return send(res, 400, { error: 'There is no virtual microphone on this PC yet. Run install.cmd on the PC to add VB-CABLE.' });
+        mix.on = b.value === true; playing.clear(); message = mix.on ? 'Friends can hear the soundboard' : 'Voice chat sound is off';
+      } else if (b.op === 'level' && b.key === 'headset') sounds.volume = b.value;
+      else if (b.op === 'level' && b.key in mix.levels) mix.levels[b.key] = b.value;
+      else if (b.op === 'device' && b.key in mix.chosen) { mix.chosen[b.key] = b.id; message = (mixDevices[b.key]().find((d) => d.id === b.id) || { name: 'Follows Windows' }).name; }
+      else return send(res, 400, { error: 'Unknown voice chat action.' });
+      return send(res, 200, { ok: true, message, mix: mixState() });
     }
     if (key === 'GET /health') return send(res, 200, health());
     if (key === 'GET /processes') return send(res, 200, procs());
