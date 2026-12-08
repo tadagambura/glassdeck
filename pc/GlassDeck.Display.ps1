@@ -60,13 +60,15 @@ function Invoke-Display($b) {
             # the same size again is a reconnect: keep the monitor and its windows
             if (-not ($script:DisplayStream -and $script:DisplayStream.Running -and $script:DisplayAsked -eq $asked)) {
                 Stop-Display 'The display is starting again.'
-                $script:DisplayStream = if (Test-DisplayTestMode) {
-                    $m = [GlassDeckMonitor]::At([System.Windows.Forms.Screen]::PrimaryScreen.DeviceName)
-                    New-Object GlassDeckStream((Get-DisplayFfmpeg), $m, $fps, $DisplayPort)
-                } else {
-                    # answers at once; the monitor takes a few seconds on its own thread
-                    New-Object GlassDeckStream((Get-DisplayFfmpeg), ($w -band -bnot 1), ($h -band -bnot 1), $fps, $DisplayPort)
-                }
+                try {
+                    $script:DisplayStream = if (Test-DisplayTestMode) {
+                        $m = [GlassDeckMonitor]::At([System.Windows.Forms.Screen]::PrimaryScreen.DeviceName)
+                        New-Object GlassDeckStream((Get-DisplayFfmpeg), $m, $fps, $DisplayPort)
+                    } else {
+                        # doesn't wait for the monitor, which takes a few seconds on its own thread
+                        New-Object GlassDeckStream((Get-DisplayFfmpeg), ($w -band -bnot 1), ($h -band -bnot 1), $fps, $DisplayPort)
+                    }
+                } catch { throw $_.Exception.GetBaseException().Message }   # without 'Exception calling ".ctor"'
                 $script:DisplayAsked = $asked
             }
             $s = $script:DisplayStream
