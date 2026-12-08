@@ -21,6 +21,11 @@ public sealed class RgbMode
     public uint ColorsMin, ColorsMax;
     public uint Direction, ColorMode;
     public uint[] Colors;           // 0x00BBGGRR
+
+    public const uint HasSpeed = 1u << 0, HasBrightness = 1u << 4, HasLedColors = 1u << 5, HasOwnColors = 1u << 6,
+        HasRandom = 1u << 7, SavesItself = 1u << 9, WholeDevice = 1u << 10;
+    public bool Has(uint flag) { return (Flags & flag) != 0; }
+    public RgbMode Copy() { RgbMode m = (RgbMode)MemberwiseClone(); m.Colors = (uint[])Colors.Clone(); return m; }
 }
 
 public sealed class RgbZone
@@ -32,6 +37,8 @@ public sealed class RgbZone
     public int LedsMin, LedsMax, Leds;
     public uint Flags;
     public bool Resizable;
+    public int[] Columns;           // per LED, its column in the keyboard's grid; null if it has none
+    public int Width;
     public int ActiveMode = -1;     // -1: follows the device's mode
     public List<RgbMode> Modes = new List<RgbMode>();
 }
@@ -43,6 +50,7 @@ public sealed class RgbDevice
     public string Name, DisplayName = "", Vendor = "", Description, Version;
     public int ActiveMode;
     public int Leds;
+    public uint[] Colors = new uint[0];     // what OpenRGB last put on each LED; built-in effects don't show here
     public uint Flags;
     public List<RgbMode> Modes = new List<RgbMode>();
     public List<RgbZone> Zones = new List<RgbZone>();
@@ -76,9 +84,9 @@ public sealed class OpenRgbClient : IDisposable
 
     const uint ReqCount = 0, ReqData = 1, Ack = 10, ReqProtocol = 40;
     const uint SetClientName = 50, SetServerName = 51, SetClientFlags = 52, SetServerFlags = 53;
-    const uint RgbResizeZone = 1000, RgbUpdateZoneLeds = 1051, RgbSetCustomMode = 1100, RgbUpdateMode = 1101, RgbUpdateZoneMode = 1103;
+    const uint RgbResizeZone = 1000, RgbUpdateLeds = 1050, RgbUpdateZoneLeds = 1051, RgbSetCustomMode = 1100, RgbUpdateMode = 1101, RgbUpdateZoneMode = 1103;
     const uint NoReply = 0xFFFFFFFF;
-    const uint DetectionStarted = 101, DetectionProgress = 102, DetectionComplete = 103, GetHidInfo = 121;
+    const uint DeviceListUpdated = 100, DetectionStarted = 101, DetectionProgress = 102, DetectionComplete = 103, GetHidInfo = 121;
 
     const uint ClientRgb = 1u << 0, ClientRequestLocal = 1u << 16;
     const uint ServerLocalClient = 1u << 16;
@@ -91,6 +99,8 @@ public sealed class OpenRgbClient : IDisposable
     public string ServerName { get; private set; }
     public bool Detecting { get; private set; }
     public bool LocalClient { get; private set; }
+    // Set when OpenRGB found or lost a device. Whoever acts on it clears it.
+    public bool ListChanged;
     // How long one request may take before it is sent again, and then given up.
     public int ReplyTimeoutMs = 2000;
 
@@ -185,12 +195,41 @@ public sealed class OpenRgbClient : IDisposable
     public void SetCustomMode(RgbDevice d) { Do(d.Id, RgbSetCustomMode, new byte[0]); }
 
     // colours are 0x00BBGGRR, at most as many as the zone has LEDs
-    public void UpdateZoneLeds(RgbDevice d, int zone, uint[] colors)
+    public void UpdateZoneLeds(RgbDevice d, int zone, uint[] colors) { Do(d.Id, RgbUpdateZoneLeds, Sized(Int(zone), ColorBytes(colors))); }
+
+    // every LED of the device, zone after zone
+    public void UpdateLeds(RgbDevice d, uint[] colors) { Do(d.Id, RgbUpdateLeds, Sized(ColorBytes(colors))); }
+
+    // One picture of a moving effect; zone -1 is the whole device. Waits only
+    // briefly and never sends it twice: the next one is already due. False if
+    // OpenRGB didn't confirm it in time.
+    public bool Frame(RgbDevice d, int zone, uint[] colors)
+    {
+        uint id = zone < 0 ? RgbUpdateLeds : RgbUpdateZoneLeds;
+        Send(d.Id, id, zone < 0 ? Sized(ColorBytes(colors)) : Sized(Int(zone), ColorBytes(colors)));
+        if (Protocol < 6) { Pump(); return true; }
+        int until = Deadline(150);
+        while (true)
+        {
+            Packet p = Read(until);
+            if (p == null) return false;
+            if (p.Id == Ack && p.Device == d.Id && new Reader(p.Data).U32() == id) return true;
+        }
+    }
+
+    // Takes in what OpenRGB sent by itself. Throws if the connection is gone.
+    public void Pump()
+    {
+        try { while (sock.Poll(0, SelectMode.SelectRead)) Read(Deadline(ReplyTimeoutMs)); }
+        catch (SocketException) { throw new RgbException(RgbFault.Dropped, "OpenRGB closed the connection."); }
+    }
+
+    static byte[] ColorBytes(uint[] colors)
     {
         byte[] c = new byte[2 + colors.Length * 4];
         BitConverter.GetBytes((ushort)colors.Length).CopyTo(c, 0);
         for (int i = 0; i < colors.Length; i++) BitConverter.GetBytes(colors[i]).CopyTo(c, 2 + i * 4);
-        Do(d.Id, RgbUpdateZoneLeds, Sized(Int(zone), c));
+        return c;
     }
 
     void Do(uint device, uint id, byte[] data)
@@ -247,7 +286,8 @@ public sealed class OpenRgbClient : IDisposable
         for (int i = 0; i < zones; i++) d.Zones.Add(ParseZone(r, i, v));
         d.Leds = r.U16();
         for (int i = 0; i < d.Leds; i++) { r.Str(); if (v < 6) r.U32(); }
-        r.Skip(r.U16() * 4);        // current colours
+        d.Colors = new uint[r.U16()];
+        for (int i = 0; i < d.Colors.Length; i++) d.Colors[i] = r.U32();
         if (v >= 5)
         {
             int names = r.U16();
@@ -283,7 +323,7 @@ public sealed class OpenRgbClient : IDisposable
         z.DisplayName = "";
         z.Type = (int)r.U32();
         z.LedsMin = (int)r.U32(); z.LedsMax = (int)r.U32(); z.Leds = (int)r.U32();
-        r.Skip(r.U16());            // matrix map
+        ParseGrid(z, r, r.U16());
         if (v >= 4)
         {
             int segments = r.U16();
@@ -304,6 +344,21 @@ public sealed class OpenRgbClient : IDisposable
         // flag 0: size only matters to effects; flag 1: size can be set
         z.Resizable = v >= 5 ? (z.Flags & 3) != 0 : z.LedsMin != z.LedsMax;
         return z;
+    }
+
+    static void ParseGrid(RgbZone z, Reader r, int size)
+    {
+        if (size < 8) { r.Skip(size); return; }
+        uint height = r.U32(), width = r.U32();
+        if ((ulong)height * width * 4 + 8 != (ulong)size || z.Leds > 65535) { r.Skip(size - 8); return; }
+        z.Width = (int)width;
+        z.Columns = new int[z.Leds];
+        for (int y = 0; y < height; y++)
+            for (int x = 0; x < width; x++)
+            {
+                uint led = r.U32();     // 0xFFFFFFFF: no key here
+                if (led < z.Leds) z.Columns[led] = x;
+            }
     }
 
     // Bounds-checked: a short or odd packet is an error, never a wrong reading.
@@ -383,7 +438,8 @@ public sealed class OpenRgbClient : IDisposable
         p.Data = new byte[size];
         Fill(p.Data, Deadline(ReplyTimeoutMs), false);
         if (p.Id == DetectionStarted || p.Id == DetectionProgress) Detecting = true;
-        else if (p.Id == DetectionComplete) Detecting = false;
+        else if (p.Id == DetectionComplete) { Detecting = false; ListChanged = true; }
+        else if (p.Id == DeviceListUpdated) ListChanged = true;
         else if (p.Id == SetServerName) ServerName = Encoding.UTF8.GetString(p.Data).TrimEnd('\0');
         return p;
     }
@@ -513,209 +569,5 @@ public static class GlassDeckRgb
             }
         }
         s.OtherPrograms.Sort(StringComparer.OrdinalIgnoreCase);
-    }
-}
-
-// Changes to the lights, one at a time on a thread of their own. Callers only
-// queue work; what came of it shows in Busy, Error and the next scan.
-public static class GlassDeckLights
-{
-    // How far the marker can walk. GIGABYTE's chip counts in steps of 32, 64,
-    // 256, 512 and 1024, and few headers carry more than 256.
-    public const int MarkerRoom = 256;
-    const int MarkerIdleMs = 60000;
-
-    const uint Red = 0x000000FF, DimBlue = 0x00400000;
-
-    sealed class Job { public string Device, Zone; public int Leds, Marker; public uint Color; public bool Cancel; }
-
-    // A header being counted by eye, and how it was before that.
-    sealed class Before { public string Device, Zone; public int Leds, ZoneMode, DeviceMode, Touched; }
-
-    static readonly object gate = new object();
-    static readonly LinkedList<Job> jobs = new LinkedList<Job>();
-    static Thread worker;
-    static bool working;
-    static string error = "";
-    static volatile Before counting;
-    static int port = 6742;
-
-    public static bool Busy { get { lock (gate) return working || jobs.Count > 0; } }
-    public static string Error { get { lock (gate) return error; } }
-    // A header is being counted by eye, so its size isn't the real one now.
-    public static bool Counting { get { return counting != null; } }
-
-    // Sets how many LEDs a header has, then shows the board's current effect on
-    // it. color is used when the board is in a mode with a colour per LED.
-    public static void SetSize(int sdkPort, string device, string zone, int leds, uint color)
-    {
-        Job j = new Job(); j.Device = device; j.Zone = zone; j.Leds = leds; j.Color = color;
-        Add(sdkPort, j);
-    }
-
-    // Lights LED number at (from 1) red and the ones before it blue.
-    public static void ShowMarker(int sdkPort, string device, string zone, int at)
-    {
-        Job j = new Job(); j.Device = device; j.Zone = zone; j.Marker = Math.Max(1, Math.Min(MarkerRoom, at));
-        Add(sdkPort, j);
-    }
-
-    // Puts the header back as it was before ShowMarker.
-    public static void CancelMarker(int sdkPort)
-    {
-        Job j = new Job(); j.Cancel = true;
-        Add(sdkPort, j);
-    }
-
-    static void Add(int sdkPort, Job j)
-    {
-        lock (gate)
-        {
-            port = sdkPort;
-            // only the newest marker position matters
-            if (j.Marker > 0 && jobs.Last != null && jobs.Last.Value.Marker > 0) jobs.RemoveLast();
-            jobs.AddLast(j);
-            if (worker == null)
-            {
-                worker = new Thread(Run);
-                worker.IsBackground = true;
-                worker.Name = "GlassDeck lights";
-                worker.Start();
-            }
-            Monitor.Pulse(gate);
-        }
-    }
-
-    static void Run()
-    {
-        while (true)
-        {
-            Job j; int p;
-            lock (gate)
-            {
-                while (jobs.Count == 0)
-                {
-                    Monitor.Wait(gate, 5000);
-                    // the tablet went away in the middle of counting
-                    if (jobs.Count == 0 && counting != null && unchecked(Environment.TickCount - counting.Touched) > MarkerIdleMs)
-                    {
-                        Job c = new Job(); c.Cancel = true;
-                        jobs.AddLast(c);
-                    }
-                }
-                j = jobs.First.Value; jobs.RemoveFirst();
-                p = port; working = true;
-            }
-            string failed = "";
-            try
-            {
-                using (OpenRgbClient c = new OpenRgbClient()) { c.Connect(p, 3000); Work(c, j); }
-            }
-            catch (Exception e) { failed = e.Message; }
-            // the caller sees the new sizes as soon as Busy ends
-            if (j.Cancel) counting = null;
-            if (j.Marker == 0) GlassDeckRgb.ScanNow(p);
-            lock (gate) { error = failed; working = false; }
-        }
-    }
-
-    static void Work(OpenRgbClient c, Job j)
-    {
-        RgbDevice d; RgbZone z;
-        if (counting != null && (j.Cancel || j.Device != counting.Device || j.Zone != counting.Zone))
-        {
-            // leaving one header for another puts the first one back
-            Before was = counting;
-            counting = null;
-            Find(c, was.Device, was.Zone, out d, out z);
-            EndDirect(c, d, z, was);
-            Find(c, was.Device, was.Zone, out d, out z);
-            Resize(c, ref d, ref z, was.Leds);
-            ShowCurrent(c, d, z, 0x00FFFFFF);
-        }
-        if (j.Cancel) return;
-
-        Find(c, j.Device, j.Zone, out d, out z);
-        if (!z.Resizable) throw new RgbException(RgbFault.Other, z.Name + " has a fixed number of LEDs.");
-        if (j.Marker > 0)
-        {
-            if (counting == null)
-            {
-                Before n = new Before();
-                n.Device = j.Device; n.Zone = j.Zone; n.Leds = z.Leds; n.ZoneMode = z.ActiveMode; n.DeviceMode = d.ActiveMode; n.Touched = Environment.TickCount;
-                counting = n;
-                Resize(c, ref d, ref z, Math.Min(MarkerRoom, z.LedsMax));
-                StartDirect(c, d, z);
-            }
-            counting.Touched = Environment.TickCount;
-            uint[] colors = new uint[z.Leds];
-            for (int i = 0; i < colors.Length; i++) colors[i] = i == j.Marker - 1 ? Red : i < j.Marker - 1 ? DimBlue : 0;
-            c.UpdateZoneLeds(d, z.Index, colors);
-            return;
-        }
-        if (counting != null)
-        {
-            EndDirect(c, d, z, counting);
-            counting = null;
-            Find(c, j.Device, j.Zone, out d, out z);
-        }
-        Resize(c, ref d, ref z, j.Leds);
-        ShowCurrent(c, d, z, j.Color);
-    }
-
-    static void Find(OpenRgbClient c, string device, string zone, out RgbDevice d, out RgbZone z)
-    {
-        foreach (RgbDevice x in c.GetDevices())
-            if (x.Name == device)
-                foreach (RgbZone y in x.Zones)
-                    if (y.Name == zone) { d = x; z = y; return; }
-        throw new RgbException(RgbFault.Other, "OpenRGB can't see " + zone + " on " + device + " right now.");
-    }
-
-    // Read back, because OpenRGB says yes to a size it doesn't take.
-    static void Resize(OpenRgbClient c, ref RgbDevice d, ref RgbZone z, int leds)
-    {
-        if (z.Leds == leds) return;
-        c.ResizeZone(d, z.Index, leds);
-        string device = d.Name, zone = z.Name;
-        for (int i = 0; i < 10; i++)
-        {
-            Find(c, device, zone, out d, out z);
-            if (z.Leds == leds) return;
-            Thread.Sleep(100);
-        }
-        throw new RgbException(RgbFault.Other, "OpenRGB kept " + zone + " at " + z.Leds + " LEDs.");
-    }
-
-    static int ModeNamed(List<RgbMode> modes, string name)
-    {
-        for (int i = 0; i < modes.Count; i++) if (modes[i].Name == name) return i;
-        return -1;
-    }
-
-    static void StartDirect(OpenRgbClient c, RgbDevice d, RgbZone z)
-    {
-        int own = ModeNamed(z.Modes, "Direct"), all = ModeNamed(d.Modes, "Direct");
-        if (own >= 0) c.UpdateZoneMode(d, z, own);      // the board's other lights keep theirs
-        else if (all >= 0) c.UpdateMode(d, all);
-        else c.SetCustomMode(d);
-    }
-
-    static void EndDirect(OpenRgbClient c, RgbDevice d, RgbZone z, Before was)
-    {
-        if (ModeNamed(z.Modes, "Direct") >= 0) c.UpdateZoneMode(d, z, was.ZoneMode < z.Modes.Count ? was.ZoneMode : -1);
-        else if (was.DeviceMode >= 0 && was.DeviceMode < d.Modes.Count) c.UpdateMode(d, was.DeviceMode);
-    }
-
-    // A resized header stays dark until the board is told its effect again.
-    static void ShowCurrent(OpenRgbClient c, RgbDevice d, RgbZone z, uint color)
-    {
-        if (z.Leds == 0 || d.ActiveMode < 0 || d.ActiveMode >= d.Modes.Count) return;
-        bool own = z.ActiveMode >= 0 && z.ActiveMode < z.Modes.Count;
-        if (own) c.UpdateZoneMode(d, z, z.ActiveMode); else c.UpdateMode(d, d.ActiveMode);
-        if ((own ? z.Modes[z.ActiveMode] : d.Modes[d.ActiveMode]).ColorMode != 1) return;
-        uint[] colors = new uint[z.Leds];
-        for (int i = 0; i < colors.Length; i++) colors[i] = color;
-        c.UpdateZoneLeds(d, z.Index, colors);
     }
 }

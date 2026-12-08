@@ -194,6 +194,98 @@ function Get-LightHeaders {
     }
 }
 
+function Find-SavedLook([string]$device, [string]$zone) {
+    $c = $script:Config.controls
+    if (-not $c.PSObject.Properties['lights'] -or -not $c.lights.PSObject.Properties['looks']) { return $null }
+    @($c.lights.looks) | Where-Object { $_ -and $_.device -eq $device -and $_.zone -eq $zone } | Select-Object -First 1
+}
+
+# Every part that can have a look of its own, from the last scan. Devices with
+# the same name, such as two sticks of RAM, are one part.
+function Get-LightParts {
+    $scan = [GlassDeckRgb]::Last
+    if (-not $scan) { return }
+    $seen = @{}
+    foreach ($d in $scan.Devices) {
+        if ($seen[$d.Name]) { continue }
+        $seen[$d.Name] = $true
+        foreach ($key in [RgbEffects]::Parts($d)) {
+            $effects = @([RgbEffects]::Available($d, $key))
+            if (-not $effects.Count) { continue }
+            $leds = [RgbEffects]::Leds($d, $key)
+            $name = if ($d.DisplayName) { $d.DisplayName } else { $d.Name }
+            $unchecked = $false
+            if ($key -eq '*') { $name = 'Board' }
+            foreach ($z in [RgbEffects]::Zones($d, $key)) {
+                if (-not $z.Resizable) { continue }
+                $h = Find-SavedHeader $d.Name $z.Name
+                if ($h -and $h.PSObject.Properties['before']) { $leds += [int]$h.before - $z.Leds }
+                $has = if ($h -and $h.PSObject.Properties['before']) { [int]$h.before } else { $z.Leds }
+                if ($has -gt 0 -and -not ($h -and $h.checked)) { $unchecked = $true }
+                if ($key) { $name = if ($h -and $h.name) { [string]$h.name } else { $z.Name } }
+            }
+            if ($key -and $leds -eq 0) { continue }       # nothing to light up until its count is set
+            $s = Find-SavedLook $d.Name $key
+            # effects that move along the LEDs need the right count
+            $count = @(foreach ($e in 'rainbow', 'wave') { if ($unchecked -and $effects -contains $e -and [RgbEffects]::IsSoftware($d, $key, $e, 100)) { $e } })
+            [ordered]@{
+                device = $d.Name; zone = $key; type = $d.TypeName; name = $name; leds = $leds; effects = $effects; count = $count
+                look = $(if ($s) { [ordered]@{ effect = [string]$s.effect; color = [string]$s.color; brightness = [int]$s.brightness; speed = [int]$s.speed } })
+            }
+        }
+    }
+}
+
+function ConvertTo-LightColor([string]$hex) {
+    $n = [Convert]::ToUInt32($hex, 16)
+    [uint32]((($n -band 0xFF) * 65536) + ($n -band 0xFF00) + [math]::Floor($n / 65536))
+}
+
+# Hands the saved looks to the worker, which sends only what changed.
+function Send-Looks {
+    $c = $script:Config.controls
+    $list = New-Object 'System.Collections.Generic.List[RgbLook]'
+    if ($c.PSObject.Properties['lights'] -and $c.lights.PSObject.Properties['looks']) {
+        foreach ($s in @($c.lights.looks)) {
+            # config.json can be edited by hand: one bad entry doesn't stop the rest
+            if (-not $s -or [RgbEffects]::All -notcontains [string]$s.effect -or [string]$s.color -notmatch '^[0-9A-Fa-f]{6}$') { continue }
+            $l = New-Object RgbLook
+            $l.Device = [string]$s.device; $l.Zone = [string]$s.zone; $l.Effect = [string]$s.effect; $l.Color = ConvertTo-LightColor $s.color
+            $l.Brightness = [math]::Max(0, [math]::Min(100, [int]$s.brightness)); $l.Speed = [math]::Max(0, [math]::Min(100, [int]$s.speed))
+            $list.Add($l)
+        }
+    }
+    [GlassDeckLights]::SetLooks($script:RgbPort, $list.ToArray())
+}
+
+# Saves one look for the given parts and shows it. A part that doesn't have the
+# effect gets the closest one it has.
+function Set-Looks($parts, [string]$effect, [string]$color, [int]$brightness, [int]$speed) {
+    $k = Get-LightsConfig
+    $looks = @(if ($k.PSObject.Properties['looks']) { @($k.looks) | Where-Object { $_ } })
+    foreach ($p in $parts) {
+        $use = switch ($effect) { 'rainbow' { 'rainbow', 'cycle', 'static' } 'wave' { 'wave', 'breathing', 'static' } 'off' { 'off' } default { $effect, 'static' } }
+        $e = $use | Where-Object { $p.effects -contains $_ } | Select-Object -First 1
+        if (-not $e) { continue }
+        $looks = @($looks | Where-Object { $_.device -ne $p.device -or $_.zone -ne $p.zone })
+        $looks += [pscustomobject]@{ device = $p.device; zone = $p.zone; effect = $e; color = $color.ToUpper(); brightness = $brightness; speed = $speed }
+    }
+    $k | Add-Member -Force -NotePropertyName looks -NotePropertyValue @($looks)
+    Save-Config
+    Send-Looks
+}
+
+# The card's colour wheel: one colour on everything. $false if OpenRGB's SDK
+# isn't there, and the caller has to use its command line.
+function Set-AllLights([string]$hex) {
+    $scan = [GlassDeckRgb]::Last
+    if (-not $scan -or [string]$scan.Fault -ne 'None') { return $false }
+    $parts = @(Get-LightParts)
+    if (-not $parts.Count) { return $false }
+    if ($hex -eq '000000') { Set-Looks $parts 'off' $hex 100 50 } else { Set-Looks $parts 'static' $hex 100 50 }
+    $true
+}
+
 # GET /lights. ?fresh=1 looks again first: ask again while busy is true.
 function Get-Lights([bool]$fresh) {
     if ($fresh -or -not [GlassDeckRgb]::Last) { [GlassDeckRgb]::StartScan($script:RgbPort) }
@@ -202,6 +294,7 @@ function Get-Lights([bool]$fresh) {
     [ordered]@{
         ready = [bool]$scan; ok = [bool]($scan -and [string]$scan.Fault -eq 'None'); busy = $busy
         error = [GlassDeckLights]::Error; room = [GlassDeckLights]::MarkerRoom; headers = @(Get-LightHeaders)
+        effects = [RgbEffects]::All; parts = @(Get-LightParts)
     }
 }
 
@@ -210,7 +303,11 @@ function Get-LightsState {
     $scan = [GlassDeckRgb]::Last
     if (-not $scan -or [string]$scan.Fault -ne 'None') { return $null }
     $h = @(Get-LightHeaders)
+    $p = @(Get-LightParts)
+    $showing = @($p | ForEach-Object { if ($_.look) { $_.look.effect } else { '' } } | Select-Object -Unique)
     [ordered]@{
+        parts     = $p.Count
+        effect    = $(if ($showing.Count -gt 1) { 'mixed' } else { [string]$showing[0] })
         headers   = $h.Count
         dark      = @($h | Where-Object { $_.leds -eq 0 -and -not $_.empty }).Count
         unchecked = @($h | Where-Object { $_.leds -gt 0 -and -not $_.checked }).Count
@@ -221,6 +318,7 @@ function Get-LightsState {
 function Invoke-Lights($b) {
     $op = [string]$b.op
     if ($op -eq 'cancel') { [GlassDeckLights]::CancelMarker($script:RgbPort); return '' }
+    if ($op -eq 'look') { return (Invoke-Look $b) }
     $device = [string]$b.device; $zone = [string]$b.zone
     $h = @(Get-LightHeaders) | Where-Object { $_.device -eq $device -and $_.zone -eq $zone } | Select-Object -First 1
     if (-not $h) { throw "OpenRGB can't see that header right now." }
@@ -241,9 +339,7 @@ function Invoke-Lights($b) {
             $s = Set-SavedHeader $device $zone @{ name = $name; leds = $leds; checked = $true; empty = $false }
             $s.PSObject.Properties.Remove('before'); Save-Config
             $hex = if ($script:RgbColor) { $script:RgbColor } else { 'FFFFFF' }
-            $n = [Convert]::ToUInt32($hex, 16)
-            $bgr = [uint32]((($n -band 0xFF) * 65536) + ($n -band 0xFF00) + [math]::Floor($n / 65536))
-            [GlassDeckLights]::SetSize($script:RgbPort, $device, $zone, $leds, $bgr)
+            [GlassDeckLights]::SetSize($script:RgbPort, $device, $zone, $leds, (ConvertTo-LightColor $hex))
             return "$(if ($name) { $name } else { $zone }): $leds LEDs"
         }
         'empty' {
@@ -257,12 +353,41 @@ function Invoke-Lights($b) {
     }
 }
 
+# op 'look': {all} or {device, zone}, with effect, color, brightness and speed
+function Invoke-Look($b) {
+    $effect = [string]$b.effect; $color = [string]$b.color
+    if ([RgbEffects]::All -notcontains $effect) { throw 'Unknown effect.' }
+    if ($color -notmatch '^[0-9A-Fa-f]{6}$') { throw 'Bad colour.' }
+    $brightness = [int]$b.brightness; $speed = [int]$b.speed
+    if ($brightness -lt 1 -or $brightness -gt 100 -or $speed -lt 0 -or $speed -gt 100) { throw 'Brightness and speed go up to 100.' }
+    $parts = @(Get-LightParts)
+    if (-not $b.all) { $parts = @($parts | Where-Object { $_.device -eq [string]$b.device -and $_.zone -eq [string]$b.zone }) }
+    if (-not $parts.Count) { throw "OpenRGB can't see that light right now." }
+    if (-not $b.all -and $parts[0].effects -notcontains $effect) { throw "$($parts[0].name) doesn't have that effect." }
+    $guess = @($parts | Where-Object { $_.count -contains $effect })
+    if ($guess.Count) { throw "Check the number of LEDs on $($guess[0].name) first." }
+    Set-Looks $parts $effect $color $brightness $speed
+    if ($b.all) { $script:RgbColor = $(if ($effect -eq 'off') { '000000' } else { $color.ToUpper() }) }
+    ''
+}
+
+$script:LooksSent = $false
 $script:LightsSeen = $null
 $script:LightsRepairs = 0       # gives up after a few, so it never argues with OpenRGB for ever
 
 # Called between requests. Keeps the scan fresh and puts a header's size back if
 # OpenRGB lost it, or if the PC went off while the header was being counted.
 function Update-Lights {
+    # the looks from before the restart; the worker waits for OpenRGB by itself
+    if (-not $script:LooksSent) {
+        $script:LooksSent = $true
+        $k = $script:Config.controls
+        if ($k.PSObject.Properties['lights'] -and $k.lights.PSObject.Properties['looks'] -and @($k.lights.looks).Count) {
+            Send-Looks
+            $colors = @($k.lights.looks | ForEach-Object { [string]$_.color } | Select-Object -Unique)
+            if ($colors.Count -eq 1 -and -not $script:RgbColor) { $script:RgbColor = $colors[0] }
+        }
+    }
     $last = [GlassDeckRgb]::Last
     $good = $last -and [string]$last.Fault -eq 'None' -and $last.Devices.Count
     if (-not $last -or ([datetime]::UtcNow - $last.At).TotalSeconds -gt $(if ($good) { 300 } else { 15 })) { [GlassDeckRgb]::StartScan($script:RgbPort) }

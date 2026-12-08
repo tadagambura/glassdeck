@@ -22,7 +22,7 @@ $Version = '0.2.0'
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
 Add-Type -Path (Join-Path $PSScriptRoot 'GlassDeck.Native.cs') -ReferencedAssemblies System.Drawing -IgnoreWarnings
 Add-Type -Path (Join-Path $PSScriptRoot 'GlassDeck.Audio.cs'), (Join-Path $PSScriptRoot 'GlassDeck.Mix.cs') -IgnoreWarnings
-Add-Type -Path (Join-Path $PSScriptRoot 'GlassDeck.Rgb.cs') -IgnoreWarnings
+Add-Type -Path (Join-Path $PSScriptRoot 'GlassDeck.Rgb.cs'), (Join-Path $PSScriptRoot 'GlassDeck.Lights.cs') -IgnoreWarnings
 Add-Type -Path (Join-Path $PSScriptRoot 'GlassDeck.Display.cs'), (Join-Path $PSScriptRoot 'GlassDeck.DisplayInput.cs'), (Join-Path $PSScriptRoot 'GlassDeck.VirtualMonitor.cs') -ReferencedAssemblies System.Core, System.Runtime.Serialization, System.Xml -IgnoreWarnings
 Add-Type -AssemblyName Microsoft.VisualBasic
 [GlassDeckNative]::MakeDpiAware()
@@ -1209,7 +1209,7 @@ function Invoke-Control([string]$type, [string]$value) {
         }
         'rgb' {
             if ($value -notmatch '^[0-9A-Fa-f]{6}$') { throw "Bad colour." }
-            Invoke-External $c.rgb.exe ($c.rgb.args -replace '\{hex\}', $value.ToUpper()) 'OpenRGB' -Quiet
+            if (-not (Set-AllLights $value)) { Invoke-External $c.rgb.exe ($c.rgb.args -replace '\{hex\}', $value.ToUpper()) 'OpenRGB' -Quiet }
             $script:RgbColor = $value.ToUpper(); return ''
         }
         'power' {
