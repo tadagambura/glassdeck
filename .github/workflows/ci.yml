@@ -168,6 +168,34 @@ jobs:
             Write-Host "play (no sound card on CI is fine): $($_.ErrorDetails.Message)"
             if ($_.ErrorDetails.Message -match 'Exception calling') { throw 'Play error is not readable' }
           }
+          # pads: categories and hold-to-play are saved, and wrong ones refused
+          function Send-Sound($b) { Invoke-RestMethod http://localhost:8787/sound -Method Post -Headers $h -Body ([Text.Encoding]::UTF8.GetBytes(($b | ConvertTo-Json))) -ContentType 'application/json' }
+          function Assert-Refused($b) {
+            $refused = $false
+            try { $null = Send-Sound $b } catch { $refused = $_.Exception.Response.StatusCode.value__ -eq 400; Write-Host "refused: $($_.ErrorDetails.Message)" }
+            if (-not $refused) { throw "Accepted $($b | ConvertTo-Json -Compress)" }
+          }
+          $l = (Send-Sound @{ op = 'stop' }).sounds
+          if (($l.categories -join ',') -ne 'Memes,Reactions,Gaming,Anime,Custom') { throw "Categories: $($l.categories -join ',')" }
+          $null = Send-Sound @{ op = 'update'; file = $up.file; hold = $true; cat = 'Memes' }
+          $null = Send-Sound @{ op = 'category'; name = 'Memes'; to = 'Dank' }
+          $l = (Send-Sound @{ op = 'category'; name = ''; to = 'Horns' }).sounds
+          $pad = @($l.items) | Where-Object { $_.file -eq $up.file }
+          if (-not $pad.hold -or $pad.cat -ne 'Dank' -or $pad.name -ne 'Horn' -or $pad.volume -ne 70) { throw "Pad after rename: $($pad | ConvertTo-Json -Compress)" }
+          $l = (Send-Sound @{ op = 'category'; name = 'Dank'; to = '' }).sounds
+          $pad = @($l.items) | Where-Object { $_.file -eq $up.file }
+          if ($pad.cat -ne '' -or ($l.categories -join ',') -ne 'Reactions,Gaming,Anime,Custom,Horns') { throw 'Removing a category went wrong' }
+          foreach ($c in 'Reactions', 'Gaming', 'Anime', 'Custom') { $null = Send-Sound @{ op = 'category'; name = $c; to = '' } }
+          $raw = (Invoke-WebRequest http://localhost:8787/sounds -Headers $h -UseBasicParsing).Content
+          if ($raw -notmatch '"categories":\["Horns"\]') { throw "One category is not a list: $raw" }
+          $null = Send-Sound @{ op = 'category'; name = 'Horns'; to = '' }
+          $raw = (Invoke-WebRequest http://localhost:8787/sounds -Headers $h -UseBasicParsing).Content
+          if ($raw -notmatch '"categories":\[\]') { throw "No categories is not an empty list: $raw" }
+          Assert-Refused @{ op = 'update'; file = $up.file; cat = 'Nope' }
+          Assert-Refused @{ op = 'category'; name = ''; to = '  ' }
+          Assert-Refused @{ op = 'category'; name = 'Nope'; to = 'X' }
+          Assert-Refused @{ op = 'pause'; file = $up.file }
+          Assert-Refused @{ op = 'start'; file = '..\\config.json' }
           $body = @{ op = 'delete'; file = $up.file } | ConvertTo-Json
           $r = Invoke-RestMethod http://localhost:8787/sound -Method Post -Headers $h -Body ([Text.Encoding]::UTF8.GetBytes($body)) -ContentType 'application/json'
           Write-Host "delete: $($r.message)"

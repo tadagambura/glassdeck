@@ -638,6 +638,7 @@ function Get-SoundConfig {
     if (-not $c.PSObject.Properties['soundboard']) {
         $c | Add-Member -NotePropertyName soundboard -NotePropertyValue ([pscustomobject]@{ volume = 80; items = @() })
     }
+    Add-PadDefaults $c.soundboard
     $c.soundboard
 }
 
@@ -679,21 +680,24 @@ function Get-SoundList {
         volume = [int](Get-SoundConfig).volume
         items  = @(Get-SoundItems | ForEach-Object {
             $len = try { (Get-Item -LiteralPath (Join-Path $dir $_.file)).Length } catch { 0 }
-            [ordered]@{ file = $_.file; name = $_.name; volume = [int]$_.volume; color = [string]$_.color; kb = [int]($len / 1KB) }
+            [ordered]@{ file = $_.file; name = $_.name; volume = [int]$_.volume; color = [string]$_.color; kb = [int]($len / 1KB); hold = [bool]$_.hold; cat = [string]$_.cat }
         })
+        categories = @((Get-SoundConfig).categories)
     }
 }
 
 function Update-Sounds {
     Save-PcApps
+    Stop-LostHolds
     foreach ($f in @($script:Playing.Keys)) {
         $a = $script:Playing[$f].alias
         $mode = try { [GlassDeckAudio]::Mci("status $a mode") } catch { 'gone' }
-        if ($mode -ne 'playing' -and $mode -ne 'seeking') { Stop-Sound $f }
+        if ($mode -notin 'playing', 'seeking', 'paused') { Stop-Sound $f }
     }
 }
 
 function Stop-Sound([string]$file) {
+    $script:Holds.Remove($file)
     [GlassDeckMix]::Stop($file)
     $p = $script:Playing[$file]
     if (-not $p) { return }
@@ -733,7 +737,7 @@ function Get-SoundsPlaying {
     @($script:Playing.Keys | ForEach-Object {
         $p = $script:Playing[$_]
         $pos = 0; try { [void][int]::TryParse([GlassDeckAudio]::Mci("status $($p.alias) position"), [ref]$pos) } catch { }
-        [ordered]@{ file = $_; pos = $pos; len = $p.len }
+        [ordered]@{ file = $_; pos = $pos; len = $p.len; paused = [bool]$p.paused }
     })
 }
 
@@ -818,7 +822,7 @@ function Invoke-Sound($b) {
                 if ([string]$b.color -notmatch '^(#[0-9A-Fa-f]{6})?$') { throw 'Bad colour.' }
                 $it.color = [string]$b.color
             }
-            [GlassDeckMix]::Gain($it.file, [float]($it.volume / 100))
+            Set-PadOptions $it $b
             Save-Config; return 'Saved'
         }
         'move' {
@@ -846,9 +850,11 @@ function Invoke-Sound($b) {
         }
         'import' { return Import-SoundUrl ([string]$b.url) ([string]$b.name) }
     }
-    throw 'Unknown sound action.'
+    Invoke-Pad $b
 }
 
+# pause, replay, hold-to-play and categories
+. (Join-Path $PSScriptRoot 'GlassDeck.Pads.ps1')
 # voice chat: mic + soundboard into a virtual microphone
 . (Join-Path $PSScriptRoot 'GlassDeck.Mix.ps1')
 

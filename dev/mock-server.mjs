@@ -150,14 +150,17 @@ const sounds = { volume: 80, items: [
   ['Airhorn.mp3', 'Airhorn', '#ff6b6b', 3200], ['Bruh.mp3', 'Bruh', '', 900], ['Vine boom.mp3', 'Vine boom', '#5865f2', 1400],
   ['Sad trombone.mp3', 'Sad trombone', '#ffb689', 4100], ['Applause.wav', 'Applause', '#23a55a', 6000], ['Emotional damage.mp3', 'Emotional damage', '', 1800],
   ['Rizz.mp3', 'Rizz', '#c77dff', 1200],
-].map(([file, name, color, len]) => ({ file, name, color, volume: 100, kb: 40 + len / 50, len })) };
+].map(([file, name, color, len], i) => ({ file, name, color, volume: 100, kb: 40 + len / 50, len, hold: name === 'Applause', cat: ['Memes', 'Memes', 'Memes', 'Reactions', 'Reactions', '', 'Memes'][i] })),
+categories: ['Memes', 'Reactions', 'Gaming', 'Anime', 'Custom'] };
 const playing = new Map(); // file -> started at
-const soundList = () => ({ folder: 'C:\\Users\\Tao\\Music\\GlassDeck Sounds', volume: sounds.volume, items: sounds.items.map(({ len, ...i }) => i) });
+const paused = new Map(); // file -> where it stands
+const soundList = () => ({ folder: 'C:\\Users\\Tao\\Music\\GlassDeck Sounds', volume: sounds.volume, items: sounds.items.map(({ len, ...i }) => i),
+  ...(process.env.MIX === 'old' ? {} : { categories: sounds.categories }) });
 const nowPlaying = () => [...playing].flatMap(([file, t]) => {
   const it = sounds.items.find((i) => i.file === file);
-  const pos = Date.now() - t;
+  const pos = paused.has(file) ? paused.get(file) : Date.now() - t;
   if (!it || pos > it.len) { playing.delete(file); return []; }
-  return [{ file, pos, len: it.len }];
+  return [{ file, pos, len: it.len, paused: paused.has(file) }];
 });
 const mixer = {
   output: { devices: [{ id: 'o1', name: 'Speakers (Realtek(R) Audio)', default: true }, { id: 'o2', name: 'Headset (HyperX Cloud II)', default: false }, { id: 'o3', name: 'LG ULTRAGEAR (NVIDIA High Definition Audio)', default: false }], volume: 42, muted: false },
@@ -240,9 +243,19 @@ http.createServer(async (req, res) => {
       console.log('sound', b.op, b.file || b.url || b.value || '');
       const it = sounds.items.find((i) => i.file === b.file);
       let message = '';
-      if (b.op === 'play') { if (playing.has(b.file)) playing.delete(b.file); else playing.set(b.file, Date.now()); }
+      if (['play', 'start', 'stop'].includes(b.op)) { if (b.file) paused.delete(b.file); else paused.clear(); }
+      if (b.op === 'start' && it) playing.set(b.file, Date.now());
+      else if (b.op === 'holding') message = '';
+      else if ((b.op === 'pause' || b.op === 'resume') && playing.has(b.file)) {
+        if (b.op === 'pause') paused.set(b.file, Date.now() - playing.get(b.file));
+        else { playing.set(b.file, Date.now() - paused.get(b.file)); paused.delete(b.file); }
+      } else if (b.op === 'category') {
+        if (!b.name) sounds.categories.push(b.to);
+        else sounds.categories = sounds.categories.flatMap((c) => (c !== b.name ? [c] : b.to ? [b.to] : []));
+        sounds.items.forEach((i) => { if (b.name && i.cat === b.name) i.cat = b.to || ''; });
+      } else if (b.op === 'play') { if (playing.has(b.file)) playing.delete(b.file); else playing.set(b.file, Date.now()); }
       else if (b.op === 'stop') { if (b.file) playing.delete(b.file); else playing.clear(); }
-      else if (b.op === 'update' && it) { if (b.name) it.name = b.name; if (b.volume != null) it.volume = b.volume; if (b.color != null) it.color = b.color; message = 'Saved'; }
+      else if (b.op === 'update' && it) { if (b.name) it.name = b.name; if (b.volume != null) it.volume = b.volume; if (b.color != null) it.color = b.color; if (b.hold != null) it.hold = b.hold; if (b.cat != null) it.cat = b.cat; message = 'Saved'; }
       else if (b.op === 'move' && it) { sounds.items.splice(sounds.items.indexOf(it), 1); sounds.items.splice(b.index, 0, it); }
       else if (b.op === 'delete' && it) { sounds.items.splice(sounds.items.indexOf(it), 1); message = `Moved ${it.name} to the Recycle Bin`; }
       else if (b.op === 'volume') sounds.volume = b.value;
