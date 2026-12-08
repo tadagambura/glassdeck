@@ -488,7 +488,7 @@ function Get-CurvePct($points, [double]$t) {
 function Get-PumpIds($controls) {
     $chosen = @((Get-CoolingConfig).pumpIds | Where-Object { $_ })
     if ($chosen.Count) { return @($controls | Where-Object { $chosen -contains $_.id } | ForEach-Object { $_.id }) }
-    if ($null -eq $script:PumpGuess -or $script:CoolLast.Count -eq 0) {
+    if ($null -eq $script:PumpGuess -or ($script:CoolLast.Count -eq 0 -and $script:CoolNudge.Count -eq 0)) {
         $script:PumpGuess = @($controls | Where-Object { $_.name -match 'pump|aio|opt|liquid|water' -or ($_.rpm -ge 2200) } | ForEach-Object { $_.id })
     }
     @($script:PumpGuess | Where-Object { $id = $_; $controls | Where-Object { $_.id -eq $id } })
@@ -511,7 +511,7 @@ function Update-Cooling([switch]$Force) {
     $script:CoolAt = Get-Date
     Watch-FanChip
     $cool = Get-CoolingConfig
-    if ($cool.fanMode -eq 'auto' -and $cool.pumpMode -eq 'auto' -and $script:CoolLast.Count -eq 0) { return }
+    if ($cool.fanMode -eq 'auto' -and $cool.pumpMode -eq 'auto' -and $script:CoolLast.Count -eq 0 -and $script:CoolNudge.Count -eq 0) { return }
     $s = Get-Sensors
     if (-not $s.ok) { return }
     $ctrls = @($s.controls | Where-Object { $_ })
@@ -543,7 +543,7 @@ function Update-Cooling([switch]$Force) {
         Save-Config
         # let go without resetting: the new settings are someone else's now
         foreach ($o in $ctrls) {
-            if (($pumps -contains $o.id) -eq $isPump) { [void]$script:CoolLast.Remove($o.id); $script:CoolDrift[$o.id] = 0 }
+            if (($pumps -contains $o.id) -eq $isPump) { $script:CoolLast.Remove($o.id); $script:CoolNudge.Remove($o.id); $script:CoolDrift[$o.id] = 0 }
         }
         $what = if ($isPump) { 'the pump' } else { 'the fans' }
         $script:CoolNote = "Something else changed $what (GIGABYTE Control Center?), so the tablet handed them back to $($script:AutoName)."
@@ -554,11 +554,7 @@ function Update-Cooling([switch]$Force) {
         $isPump = $pumps -contains $c.id
         $mode = if ($isPump) { $cool.pumpMode } else { $cool.fanMode }
         if (-not $mode -or $mode -eq 'auto') {
-            $script:CoolNudge.Remove($c.id)
-            if ($script:CoolLast.ContainsKey($c.id)) {
-                try { Set-LhmControl $c.id $null } catch { $script:CoolError = $_.Exception.Message }
-                $script:CoolLast.Remove($c.id)
-            }
+            try { Undo-FanControl $c.id } catch { $script:CoolError = $_.Exception.Message }
             continue
         }
         if ($isPump) {
@@ -594,8 +590,7 @@ function Update-Cooling([switch]$Force) {
 function Reset-Cooling {
     $script:Guard.fans = @()
     Receive-HeatGuard
-    foreach ($id in @($script:CoolLast.Keys)) { try { Set-LhmControl $id $null } catch { } }
-    $script:CoolLast.Clear()
+    foreach ($id in @(@($script:CoolLast.Keys) + @($script:CoolNudge.Keys) | Select-Object -Unique)) { try { Undo-FanControl $id } catch { } }
 }
 
 . (Join-Path $PSScriptRoot 'GlassDeck.HeatGuard.ps1')

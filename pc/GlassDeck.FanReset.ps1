@@ -5,7 +5,9 @@
   Dot-sourced by GlassDeck.ps1; Update-Cooling calls these.
 #>
 $script:FanChip = @{ process = 0; slept = $null; reset = $false; times = @() }
-$script:CoolNudge = @{}     # control id -> it has to be written again, even if the value is the same
+# Headers that are still ours but not in CoolLast: they have to be set again, even
+# to the same value, or handed back to the board.
+$script:CoolNudge = @{}
 
 function Get-SensorProcess { @(Get-Process LibreHardwareMonitor -ErrorAction SilentlyContinue | ForEach-Object { $_.Id }) }
 function Get-SleptSeconds { [GlassDeckNative]::SleptSeconds() }
@@ -43,4 +45,14 @@ function Clear-CoolingAfterReset {
 function Set-FanAgain([string]$id, [int]$want) {
     if (-not $script:CoolNudge.ContainsKey($id)) { return }
     Set-LhmControl $id $(if ($want -ge 100) { 99 } else { $want + 1 })
+}
+
+# Back to the board, if it's ours. When that fails it stays ours, so the next
+# round tries again; a header must not keep a fixed speed with no curve behind it.
+function Undo-FanControl([string]$id) {
+    if (-not $script:CoolLast.ContainsKey($id) -and -not $script:CoolNudge.ContainsKey($id)) { return }
+    $script:CoolLast.Remove($id)
+    $script:CoolNudge[$id] = $true
+    Set-LhmControl $id $null
+    $script:CoolNudge.Remove($id)
 }

@@ -21,7 +21,7 @@ function Get-Sensors {
     if (-not $script:Lhm.up) { return [pscustomobject]@{ ok = $false } }
     [pscustomobject]@{ ok = $true; cpuTemp = $script:Temp; gpuTemp = 40; controls = @(
         [pscustomobject]@{ id = $pump; name = 'CPU Fan'; pct = $script:Chip[$pump]; rpm = 2800 }
-        [pscustomobject]@{ id = $fan; name = 'System Fan #2'; pct = $script:Chip[$fan]; rpm = 900 }) }
+        [pscustomobject]@{ id = $fan; name = 'System Fan #2'; pct = $script:Chip[$fan]; rpm = $script:FanRpm }) }
 }
 # like the real one: a value it thinks is set already doesn't reach the chip
 function Set-LhmControl([string]$id, $value) {
@@ -35,7 +35,7 @@ function Reset-Board { $script:Chip = @{ $pump = 55; $fan = 55 } }
 function Start-Lhm { $script:Lhm = @{ up = $true; refuse = $false; process = 1 + [int]$script:Lhm.process; set = @{} }; Reset-Board }
 function Step([int]$times = 1) { for ($i = 0; $i -lt $times; $i++) { $script:Now = $script:Now.AddSeconds(2.5); Update-Cooling } }
 function New-Pc {
-    $script:Now = [datetime]'2026-12-08T12:00:00'; $script:Asleep = 100.0; $script:Temp = 50; $script:Saves = 0; $script:Sent = @()
+    $script:Now = [datetime]'2026-12-08T12:00:00'; $script:Asleep = 100.0; $script:Temp = 50; $script:Saves = 0; $script:Sent = @(); $script:FanRpm = 900
     $script:CoolAt = [datetime]::MinValue; $script:CoolNote = $null
     foreach ($h in $script:CoolLast, $script:CoolWrote, $script:CoolDrift, $script:CoolNudge) { $h.Clear() }
     $script:FanChip = @{ process = 0; slept = $null; reset = $false; times = @() }
@@ -90,4 +90,35 @@ New-Pc
 for ($i = 0; $i -lt 8 -and (Modes) -eq 'quiet/standard'; $i++) { Start-Lhm; $script:Chip[$fan] = 77; $script:Chip[$pump] = 70; Step 3 }
 Check 'restarts without end: it gives in at the fourth' $i 4
 Check 'and hands both over' (Modes) 'auto/auto'
+
+function Set-Modes($to) { $script:Config.controls.cooling.fanMode = $to; $script:Config.controls.cooling.pumpMode = $to }
+function Handed-Back($when) {
+    Check "$when the board has the fan" $script:Chip[$fan] 55
+    Check "$when the board has the pump" $script:Chip[$pump] 55
+    Check "$when nothing is left to do" ($script:CoolLast.Count + $script:CoolNudge.Count) 0
+}
+# here the chip kept our speeds through the sleep
+New-Pc; $script:Asleep += 28800; Set-Modes 'auto'; Update-Cooling -Force
+Handed-Back 'after a wake and Auto straight away'
+
+New-Pc; $script:Asleep += 28800; $script:Lhm.refuse = $true; Step 1
+Check 'both headers wait' $script:CoolNudge.Count 2
+$script:Lhm.refuse = $false; Reset-Cooling
+Handed-Back 'when GlassDeck stops while they wait'
+
+foreach ($slept in 0, 28800) {
+    New-Pc; $script:Asleep += $slept; $script:Lhm.refuse = $true; Set-Modes 'auto'; Update-Cooling -Force
+    Check 'handing back failed, so the fan still has our speed' $script:Chip[$fan] 34
+    Check 'and the heat guard still has it' ($script:Guard.fans -join ',') $fan
+    $script:Lhm.refuse = $false; Step 1
+    Handed-Back "after a second try (slept $slept s)"
+}
+
+New-Pc; $script:CoolNudge[$fan] = $true; $script:Chip[$fan] = 77; Step 4
+Check 'a waiting fan that Control Center changed is let go' (Modes) 'auto/standard'
+Check 'without handing it to the board' $script:Chip[$fan] 77
+
+New-Pc; $script:Config.controls.cooling.pumpIds = @(); $script:PumpGuess = @($pump); $script:Asleep += 28800; $script:Lhm.refuse = $true; Step 1
+$script:FanRpm = 2500; Step 1
+Check 'a fast fan is not taken for the pump while headers wait' ($script:PumpGuess -join ',') $pump
 Write-Host 'All cooling checks passed'
