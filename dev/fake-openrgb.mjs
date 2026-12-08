@@ -2,8 +2,8 @@
 //   node dev/fake-openrgb.mjs [scenario] [--port 6742] [--protocol 6] [--log file]
 // It plays a B550M GAMING X WIFI6 with the headers and modes OpenRGB 1.1 gives
 // that board, plus a keyboard. The packet layout follows 1.1's RGBController.cpp
-// and NetworkServer.cpp. Every request's id goes to the log, one per line, so a
-// test can prove that nothing but reading happened.
+// and NetworkServer.cpp. Every request's id goes to the log, one per line, with
+// what it changed, so a test can prove what was and wasn't sent.
 //
 // Scenarios: zero     both addressable headers at 0 LEDs (how 1.1 starts them)
 //            sized    D_LED1 has 60 LEDs, D_LED2 is empty
@@ -11,6 +11,7 @@
 //            nochip   no board and no chip
 //            lossy    like zero, but each device ignores its first request, as
 //                     1.1 does when its queue thread misses a wake-up
+//            stubborn says yes to a new size but keeps the old one
 //            silent   accepts the connection and never answers
 //            garbage  answers with something that isn't the SDK protocol
 import net from 'node:net';
@@ -40,7 +41,7 @@ const zone = (z, v) => {
     str(z.name), u32(z.type), u32(z.min), u32(z.max), u32(z.leds), u16(matrix.length), matrix,
     v >= 4 ? [u16(z.segments.length), ...z.segments.map((s) => cat(str(s.name), u32(1), u32(s.start), u32(s.leds), v >= 6 ? [u16(0), u32(0)] : []))] : [],
     v >= 5 ? u32(z.resizable ? 0b111110 : 0) : [],
-    v >= 6 ? [u32(-1), u16(z.modes.length), ...z.modes.map((m) => mode(m, v)), str(z.label || '')] : []);
+    v >= 6 ? [u32(z.active ?? -1), u16(z.modes.length), ...z.modes.map((m) => mode(m, v)), str(z.label || '')] : []);
 };
 
 const device = (d, v) => {
@@ -94,7 +95,54 @@ const server = net.createServer((sock) => {
   const ack = (dev, id, status = 0) => { if (v >= 6) send(dev, 10, cat(u32(id), u32(status))); };
   const find = (dev) => (v >= 6 ? devices.find((d) => d.id === dev) : devices[dev]);
 
+  // The changes, checked the way 1.1 checks them. Returns a status: 0 is fine,
+  // 4 an unknown device, 5 bad data.
+  function change(dev, id, data, note) {
+    const d = find(dev);
+    if (!d) return 4;
+    if (id === 1100) { d.active = 0; return 0; }
+    if (id === 1000) {
+      if (data.length !== 8) return 5;
+      const z = d.zones[data.readInt32LE(0)], leds = data.readInt32LE(4);
+      note(`${z.name} leds=${leds}`);
+      // like 1.1: a fixed zone is left alone, and the answer is still "fine"
+      if (z.resizable && scenario !== 'stubborn') { z.leds = leds; z.segments = []; }
+      return 0;
+    }
+    if (data.readUInt32LE(0) !== data.length) return 5;
+    const readMode = (at, modes, index) => {
+      const n = data.readUInt16LE(at), name = data.toString('utf8', at + 2, at + 1 + n);
+      // the whole description has to be what this server sent out
+      return modes[index] && name === modes[index].name && data.subarray(at).equals(mode(modes[index], v));
+    };
+    if (id === 1101) {
+      const i = data.readInt32LE(4);
+      if (!readMode(8, d.modes, i)) return 5;
+      d.active = i; note(`mode=${d.modes[i].name}`);
+      return 0;
+    }
+    const z = d.zones[data.readInt32LE(4)];
+    if (!z) return 5;
+    if (id === 1103) {
+      const i = data.readInt32LE(8);
+      if (i >= 0 && !readMode(12, z.modes, i)) return 5;
+      z.active = i; note(`${z.name} mode=${i < 0 ? 'board' : z.modes[i].name}`);
+      return 0;
+    }
+    const n = data.readUInt16LE(8);
+    if (n > z.leds || data.length !== 10 + n * 4) return 5;
+    const colors = Array.from({ length: n }, (_, i) => data.readUInt32LE(10 + i * 4));
+    note(`${z.name} n=${n} red=${colors.indexOf(0xff) + 1} blue=${colors.filter((c) => c === 0x400000).length}`);
+    return 0;
+  }
+
   function handle(dev, id, data) {
+    if ([1000, 1051, 1100, 1101, 1103].includes(id)) {
+      let what = '';
+      const status = change(dev, id, data, (t) => { what = ' ' + t; });
+      if (LOG) fs.appendFileSync(LOG, `${id}${what}${status ? ` REFUSED ${status}` : ''}\n`);
+      return ack(dev, id, status);
+    }
     if (LOG) fs.appendFileSync(LOG, id + '\n');
     if (id === 40) {
       v = Math.min(data.readUInt32LE(0), SERVER_PROTOCOL);
