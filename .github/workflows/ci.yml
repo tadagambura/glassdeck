@@ -479,6 +479,8 @@ jobs:
           Expand-Archive $zip "$env:RUNNER_TEMP\ffmpeg"
           New-Item -ItemType Directory -Force tools\ffmpeg | Out-Null
           Copy-Item (Get-ChildItem "$env:RUNNER_TEMP\ffmpeg" -Recurse -Filter ffmpeg.exe)[0].FullName tools\ffmpeg
+      - name: Which way of capturing it picks
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File dev\display-choice-check.ps1
       - name: Stream the main monitor to a pretend tablet
         # no NVENC, Direct3D or virtual monitor here: this is gdigrab and x264
         run: |

@@ -280,6 +280,59 @@ public sealed class GlassDeckMonitor
     }
 }
 
+/// Which way of capturing to use, best first (0). Outlives a connection. One that
+/// worked gets 15 s to recover, and after a fallback the best is tried again.
+public sealed class GlassDeckChoice
+{
+    const long Patience = 15000, FirstWait = 30000;
+    readonly object gate = new object();
+    int current, worked = -1;
+    long workedAt, retryAt, wait = FirstWait;
+
+    public int Current { get { lock (gate) return current; } }
+    public bool EverWorked { get; private set; }
+
+    /// This one gave a picture.
+    public void Worked(int which, long now)
+    {
+        lock (gate)
+        {
+            if (which != current) return;      // the last pictures of one we've left
+            EverWorked = true;
+            workedAt = now;
+            if (worked == current) return;
+            worked = current;
+            if (current == 0) wait = FirstWait; else retryAt = now + wait;
+        }
+    }
+
+    /// It ended without a picture. since = when this connection began.
+    public void Failed(int which, int count, long since, long now)
+    {
+        lock (gate)
+        {
+            if (which != current) return;
+            // Windows asks for permission, or the screen is locked: the others fail too
+            if (worked == current && now - Math.Max(workedAt, since) < Patience) return;
+            current = (current + 1) % count;
+        }
+    }
+
+    /// True when a fallback has run long enough: the encoder has to start again,
+    /// with the best one. Each time it doesn't help, the next wait is twice as long.
+    public bool TryBest(long now)
+    {
+        lock (gate)
+        {
+            if (current == 0 || worked != current || now < retryAt) return false;
+            current = 0;
+            worked = -1;
+            wait *= 2;
+            return true;
+        }
+    }
+}
+
 /// The stream of one monitor: the TCP port, its tokens, and the tablet that is
 /// watching. Ends by itself when the tablet has been gone for 10 seconds.
 public sealed class GlassDeckStream
@@ -293,12 +346,13 @@ public sealed class GlassDeckStream
     readonly Stopwatch clock = Stopwatch.StartNew();
     GlassDeckViewer viewer;
     long goneAt;          // when the stream ends if no tablet connects
+    long expected;        // a tablet with a new token may connect until then
     int handshakes;
     bool stopped;
 
     internal readonly string Ffmpeg;
     internal readonly ManualResetEvent Ready = new ManualResetEvent(false);   // there is a monitor to show
-    internal volatile int Pipeline;       // the one that worked last
+    internal readonly GlassDeckChoice Choice = new GlassDeckChoice();
     internal readonly GlassDeckInput Input = new GlassDeckInput();
     readonly GlassDeckVirtualMonitor screen;
     readonly int fps;
@@ -399,7 +453,8 @@ public sealed class GlassDeckStream
             if (stopped) throw new InvalidOperationException("The display has stopped.");
             tokens.Clear();       // one tablet: a newer token replaces an unused one
             tokens[t] = Now + TokenSeconds * 1000;
-            goneAt = Math.Max(goneAt, Now + TokenSeconds * 1000);
+            expected = Now + TokenSeconds * 1000;
+            goneAt = Math.Max(goneAt, expected);
         }
         return t;
     }
@@ -455,6 +510,7 @@ public sealed class GlassDeckStream
                 if (stopped) return;
                 old = viewer;
                 viewer = v;
+                expected = 0;
             }
             if (old != null) old.Close("The display was opened again.");
             v.Run();              // until it disconnects
@@ -466,7 +522,7 @@ public sealed class GlassDeckStream
                 v.Close(null);
                 lock (gate)
                 {
-                    if (viewer == v) { viewer = null; goneAt = Now + SilentSeconds * 1000; }
+                    if (viewer == v) { viewer = null; goneAt = Math.Max(expected, Now + SilentSeconds * 1000); }
                 }
             }
             else c.Close();
@@ -499,12 +555,23 @@ public sealed class GlassDeckStream
             Thread.Sleep(100);
             if (turn % 10 == 0) Follow();
             GlassDeckViewer v;
-            bool gone;
-            lock (gate) { v = viewer; gone = v == null && Now >= goneAt; }
-            if (gone) Stop("The tablet disconnected.");
-            else if (v != null)
+            bool silent;
+            lock (gate)
             {
-                if (Now - v.Heard >= SilentSeconds * 1000) Stop("The tablet stopped answering.");
+                v = viewer;
+                silent = v != null && Now - v.Heard >= SilentSeconds * 1000;
+                // it's on its way back: only its old connection ends
+                if (silent && Now < expected) viewer = null;
+            }
+            if (v == null) StopIf("The tablet disconnected.", delegate () { return viewer == null && Now >= goneAt; });
+            else
+            {
+                if (silent)
+                {
+                    const string why = "The tablet stopped answering.";
+                    StopIf(why, delegate () { return viewer == v && Now >= expected; });
+                    v.Close(why);
+                }
                 else
                 {
                     // gone quiet in the middle of a drag: let go before giving up
@@ -516,12 +583,15 @@ public sealed class GlassDeckStream
     }
 
     /// Ends the stream; the reason goes to the tablet as it is.
-    public void Stop(string reason)
+    public void Stop(string reason) { StopIf(reason, null); }
+
+    // still is asked under the lock: a tablet may have come back just now
+    void StopIf(string reason, Func<bool> still)
     {
         GlassDeckViewer v;
         lock (gate)
         {
-            if (stopped) return;
+            if (stopped || (still != null && !still())) return;
             stopped = true;
             v = viewer;
             viewer = null;
@@ -670,6 +740,15 @@ sealed class GlassDeckViewer
             // Between encoders (Windows asks for permission, a mode change), the
             // last key frame keeps the tablet's picture and connection alive.
             if (!live && lastKey != null && now - lastSent > 1500 && frames.Count == 0) Queue(lastKey);
+            // Before the first picture there's nothing to repeat. The tablet skips
+            // types it doesn't know, but hears that the PC is busy with it.
+            if (lastKey == null && now - lastSent > 1500 && control.Count == 0)
+            {
+                control.Enqueue(new byte[] { 0, 0, 0, 1, 0 });
+                lastSent = now;
+                Monitor.PulseAll(gate);
+            }
+            if (live && owner.Choice.TryBest(now)) Restart();
         }
     }
 
@@ -803,14 +882,14 @@ sealed class GlassDeckViewer
     void EncodeLoop()
     {
         while (!owner.Ready.WaitOne(200)) lock (gate) if (closed) return;
-        bool shown = false;
-        lock (gate) lastFrame = owner.Now;
-        int pipeline = owner.Pipeline, failed = 0;
+        long since = owner.Now;
+        lock (gate) lastFrame = since;
         while (true)
         {
             bool any = false;
             Process p = null;
             var pipelines = owner.Pipelines();
+            int pipeline = owner.Choice.Current;
             try
             {
                 p = Start(pipeline, pipelines);
@@ -819,8 +898,8 @@ sealed class GlassDeckViewer
                 GlassDeckFrame f;
                 while ((f = flv.Next()) != null)
                 {
-                    any = shown = true;
-                    owner.Pipeline = pipeline;
+                    any = true;
+                    owner.Choice.Worked(pipeline, owner.Now);
                     Push(f, flv.Codec);
                 }
             }
@@ -838,15 +917,13 @@ sealed class GlassDeckViewer
             lock (gate) if (closed) return;
             if (wanted) continue;
             // No picture for a minute (20 s if there never was one): give up.
-            if (owner.Now - lastFrame > (shown ? 60000 : 20000))
+            if (owner.Now - lastFrame > (owner.Choice.EverWorked ? 60000 : 20000))
             {
                 owner.Stop("The PC couldn't capture its screen.");
                 return;
             }
-            if (any) { failed = 0; Thread.Sleep(200); continue; }
-            // this way of capturing doesn't work here: try the next one
-            pipeline = (pipeline + 1) % pipelines.Length;
-            if (++failed % pipelines.Length == 0) Thread.Sleep(1000);
+            if (!any) owner.Choice.Failed(pipeline, pipelines.Length, since, owner.Now);
+            Thread.Sleep(any ? 200 : 400);
         }
     }
 }

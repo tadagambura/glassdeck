@@ -83,6 +83,24 @@ try {
   ok(took > 7 && took < 14, `a silent tablet is dropped after ${took.toFixed(1)} s: "${t3.bye()}"`);
   ok((await http('GET')).running === false, 'and the display is gone');
 
+  // back with a new token just before the old connection counts as silent
+  const g = await start(); const t5 = new Tablet(g.port, g.token); t5.beat();
+  await t5.until(() => t5.frames().length >= 1, 20000, 'a frame before going quiet');
+  t5.quiet(); await sleep(7000);
+  const h = await start();
+  await t5.until(() => t5.closed, 8000, 'closing the silent connection');
+  ok((await http('GET')).running === true, 'a silent connection closes, and the display waits for the tablet that asked again');
+  const t6 = new Tablet(h.port, h.token); t6.beat();
+  await t6.until(() => t6.frames().length >= 5, 20000, 'frames for the tablet that came back');
+
+  // another size while connected starts over, on the same port
+  const i = await start({ width: 1280, height: 800 });
+  ok(i.status === 200 && i.port === 8789, `another size starts over: ${JSON.stringify({ ...i, token: undefined })}`);
+  await t6.until(() => t6.closed, 4000, 'closing the old size'); t6.quiet();
+  const t7 = new Tablet(i.port, i.token); t7.beat();
+  await t7.until(() => t7.frames().length >= 5, 20000, 'frames after another size');
+  await http('POST', { op: 'stop' }); await t7.until(() => t7.closed, 4000, 'closing that too'); t7.quiet();
+
   // stop
   const e = await start(); const t4 = new Tablet(e.port, e.token); t4.beat();
   await t4.until(() => t4.frames().length >= 1, 20000, 'a frame before stopping');
