@@ -22,7 +22,7 @@ function Expand-Download([string]$zip, [string]$to) {
     New-Item -ItemType Directory -Force $to | Out-Null
     [IO.Compression.ZipFile]::ExtractToDirectory($zip, $to)
     # Windows marks what came from the internet
-    Get-ChildItem -LiteralPath $to -Recurse -File | ForEach-Object { [IO.File]::WriteAllText($_.FullName + ':Zone.Identifier', "[ZoneTransfer]`r`nZoneId=3`r`n") }
+    Get-ChildItem -LiteralPath $to -Recurse -File | ForEach-Object { Set-Content -LiteralPath $_.FullName -Stream Zone.Identifier -Value '[ZoneTransfer]', 'ZoneId=3' }
 }
 
 # A double-click, and somebody who answers. install.cmd may ask about extras: no to all of them.
