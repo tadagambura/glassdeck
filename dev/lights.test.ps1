@@ -5,7 +5,7 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 # newer PowerShells would accept C# that 5.1 can't compile
 $lang = if ($PSVersionTable.PSVersion.Major -ge 7) { @{ CompilerOptions = '-langversion:5' } } else { @{} }
-Add-Type -Path (Join-Path $root 'pc/GlassDeck.Rgb.cs') -IgnoreWarnings @lang
+Add-Type -Path (Join-Path $root 'pc/GlassDeck.Rgb.cs'), (Join-Path $root 'pc/GlassDeck.Lights.cs') -IgnoreWarnings @lang
 if (-not $env:ProgramFiles) { $env:ProgramFiles = [IO.Path]::GetTempPath() }
 . (Join-Path $root 'pc/GlassDeck.Rgb.ps1')
 
@@ -52,7 +52,7 @@ Invoke-Fake 'zero' 6 {
     Assert (-not $b.zones[2].resizable) 'LED_C1 has a fixed size'
     Assert ($h.modes -contains 'Breathing' -and $h.modes -notcontains 'Wave 1') "a header's own modes"
     $m = $scan.Devices[1].Modes[2]
-    Assert ($m.Name -eq 'Breathing' -and $m.SpeedMax -eq 9 -and $m.Speed -eq 4 -and $m.BrightnessMax -eq 255 -and $m.Brightness -eq 255 -and $m.Colors.Length -eq 1 -and $m.Colors[0] -eq 255) 'mode details'
+    Assert ($m.Name -eq 'Breathing' -and $m.SpeedMin -eq 9 -and $m.SpeedMax -eq 0 -and $m.Speed -eq 4 -and $m.BrightnessMax -eq 255 -and $m.Brightness -eq 255 -and $m.Colors.Length -eq 1 -and $m.Colors[0] -eq 255) 'mode details'
     Assert (@(Codes $r)[0] -eq 'headers-zero') "0-LED headers reported first: $(Codes $r)"
     Assert (@($r.chips).Count -eq 2 -and @($r.chips | Where-Object { $_.lighting }).Count -eq 1) 'the chip and its lighting interface'
 }
@@ -95,7 +95,7 @@ Assert $threw 'a cut-off device block is refused'
 # Stand-ins for what GlassDeck.ps1 gives GlassDeck.Rgb.ps1
 $script:Saves = 0
 function Save-Config { $script:Saves++; $script:Config = ConvertTo-Json $script:Config -Depth 10 | ConvertFrom-Json }
-function New-TestConfig { $script:Saves = 0; $script:Config = '{"controls":{"rgb":{"exe":""}}}' | ConvertFrom-Json; $script:LightsSeen = $null; $script:LightsRepairs = 0; $script:RgbColor = $null }
+function New-TestConfig { $script:Saves = 0; $script:Config = '{"controls":{"rgb":{"exe":""}}}' | ConvertFrom-Json; $script:LightsSeen = $null; $script:LightsRepairs = 0; $script:LooksSent = $true; $script:RgbColor = $null }
 function Wait-Lights {
     for ($i = 0; $i -lt 100; $i++) { $l = Get-Lights; if (-not $l.busy) { return $l }; Start-Sleep -Milliseconds 100 }
     throw 'FAILED: the lights worker never finished'
@@ -136,7 +136,7 @@ foreach ($v in 6, 5) {
         Assert (-not $l.error) "no error: $($l.error)"
         $h = Header 'D_LED1'
         Assert ($h.leds -eq 60 -and $h.name -eq 'Case fans' -and $h.checked) 'the size and name stick'
-        Assert ((Changes) -join '|' -eq '1000 D_LED1 leds=60|1101 mode=Static') "resized, then shown the board's own effect: $((Changes) -join '|')"
+        Assert ((Changes) -join '|' -eq '1000 D_LED1 leds=60|1101 mode=Static color=FF0000') "resized, then shown the board's own effect: $((Changes) -join '|')"
         Assert ((Get-LightsState).dark -eq 1) 'one header still dark'
 
         [void](Send @{ op = 'empty'; device = $board; zone = 'D_LED2' }); [void](Wait-Lights)
@@ -153,7 +153,7 @@ foreach ($v in 6, 5) {
         Assert ((Get-LightsConfig).headers[0].before -eq 60) 'the size to go back to is on disk'
         [void](Send @{ op = 'cancel' }); $l = Wait-Lights
         Assert (-not $l.error -and -not [GlassDeckLights]::Counting) "cancelled: $($l.error)"
-        Assert ((Changes)[-2] -eq '1000 D_LED1 leds=60' -and (Changes)[-1] -eq '1101 mode=Static') "back to 60 and the board's effect: $((Changes) -join '|')"
+        Assert ((Changes)[-2] -eq '1000 D_LED1 leds=60' -and (Changes)[-1] -eq '1101 mode=Static color=FF0000') "back to 60 and the board's effect: $((Changes) -join '|')"
         Update-Lights
         Assert (-not (Get-LightsConfig).headers[0].PSObject.Properties['before']) 'nothing left to go back to'
 
@@ -198,6 +198,120 @@ try {
     Assert (@((Changes) -match '^1000').Count -le 6) 'it stops trying after a few times'
 } finally { Stop-Fake $p }
 Write-Host "ok  a size OpenRGB doesn't take"
+
+# ----------------------------------------------------------------- effects
+function Look([string]$zone, [string]$effect, [string]$color = '00FF00', [int]$brightness = 100, [int]$speed = 50, [string]$device = $board) {
+    $b = @{ op = 'look'; effect = $effect; color = $color; brightness = $brightness; speed = $speed }
+    if ($zone -eq 'all') { $b.all = $true } else { $b.device = $device; $b.zone = $zone }
+    Clear-Content $log
+    [void](Send $b); $l = Wait-Lights
+    Assert (-not $l.error) "$effect on ${zone}: $($l.error)"
+}
+function Part([string]$device, [string]$zone) { @(Get-LightParts) | Where-Object { $_.device -eq $device -and $_.zone -eq $zone } }
+# what the worker sends while it has nothing else to do
+function Watch-Frames([int]$ms) { Clear-Content $log; Start-Sleep -Milliseconds $ms; , @(Changes) }
+function Wait-Change([string]$pattern, [int]$seconds) {
+    for ($i = 0; $i -lt $seconds * 10; $i++) { if ((Test-Path $log) -and @((Changes) -match $pattern).Count) { return $true }; Start-Sleep -Milliseconds 100 }
+    $false
+}
+$kb = 'Test Keyboard'
+
+New-TestConfig
+[GlassDeckLights]::SetLooks($port, @())
+$p = Start-Fake 'waving' 6
+try {
+    [GlassDeckRgb]::ScanNow($port)
+    $names = @(Get-LightParts | ForEach-Object { "$($_.device)/$($_.zone)" }) -join '|'
+    Assert ($names -eq "$kb/|$board/D_LED1|$board/*") "keyboard, the header with LEDs and the board's own lights are parts: $names"
+    Assert ((Part $board 'D_LED1').effects -join ',' -eq 'off,static,breathing,cycle,rainbow,wave') 'a header has every effect'
+    Assert ((Part $board '*').effects -join ',' -eq 'off,static,breathing,cycle') "nothing moves along the board's single lights"
+    Assert ((Part $kb '').effects -contains 'breathing') 'the keyboard gets effects it has no mode for'
+    Assert ((Get-LightsState).parts -eq 3 -and (Get-LightsState).effect -eq '') 'the state counts the parts'
+
+    Look 'D_LED1' 'static' 'FF8000' 50
+    Assert ((Changes) -join '|' -eq '1101 mode=Static color=FF0000|1103 D_LED1 mode=Static color=804000') "the whole-board effect ends first, and the colour is dimmed: $((Changes) -join '|')"
+    Look 'D_LED1' 'breathing' '00FF00' 100 100
+    Assert ((Changes) -join '|' -eq '1103 D_LED1 mode=Breathing speed=0 color=00FF00') "built-in breathing at full speed: $((Changes) -join '|')"
+    Look '*' 'cycle' '00FF00' 50 0
+    Assert ((Changes) -join '|' -eq '1103 LED_C1 mode=Color Cycle speed=9 bright=128|1103 LED_CPU mode=Color Cycle speed=9 bright=128|1103 LED_C2 mode=Color Cycle speed=9 bright=128') "the board's lights, slow and dimmed: $((Changes) -join '|')"
+    Assert ((Get-LightsState).effect -eq 'mixed') 'different effects at once'
+    Assert (-not (Watch-Frames 400).Count) 'built-in effects need no traffic'
+
+    # moving effects need the count checked first
+    Assert (Refused @{ op = 'look'; device = $board; zone = 'D_LED1'; effect = 'rainbow'; color = '00FF00'; brightness = 100; speed = 50 }) 'rainbow waits for a checked count'
+    Assert (Refused @{ op = 'look'; all = $true; effect = 'wave'; color = '00FF00'; brightness = 100; speed = 50 }) 'also for everything at once'
+    Assert (Refused @{ op = 'look'; device = $board; zone = '*'; effect = 'wave'; color = '00FF00'; brightness = 100; speed = 50 }) "an effect a part doesn't have is refused"
+    Assert (Refused @{ op = 'look'; all = $true; effect = 'disco'; color = '00FF00'; brightness = 100; speed = 50 }) 'an unknown effect is refused'
+    [void](Send @{ op = 'set'; device = $board; zone = 'D_LED1'; leds = 60; name = 'Case fans' }); [void](Wait-Lights)
+    Assert ((Header 'D_LED1').checked -and (Part $board 'D_LED1').name -eq 'Case fans') 'checked, and the part has the header''s name'
+
+    Look 'D_LED1' 'rainbow'
+    Assert ((Changes)[0] -eq '1103 D_LED1 mode=Direct') "rainbow is drawn in Direct: $((Changes)[0])"
+    $f = Watch-Frames 1000
+    Assert ($f.Count -ge 8 -and $f.Count -le 25) "about 20 pictures a second: $($f.Count)"
+    Assert (-not @($f -notmatch '^1051 D_LED1 n=60 colors=(4|5|6)\d ').Count) "60 LEDs in many colours, and nothing else is touched: $($f[0])"
+    Assert (@($f | Select-Object -Unique).Count -gt 5) 'it moves'
+    Look '' 'wave' 'FF0000' 100 50 $kb
+    $f = Watch-Frames 600
+    Assert (@($f -match '^1050 Test Keyboard n=104 colors=').Count -ge 4 -and @($f -match '^1051 D_LED1').Count -ge 4) 'two software effects side by side'
+
+    # counting stops the effect on that header only, and it comes back after
+    [void](Send @{ op = 'find'; device = $board; zone = 'D_LED1'; at = 5 }); [void](Wait-Lights)
+    $f = Watch-Frames 500
+    Assert (-not @($f -match 'D_LED1').Count -and @($f -match 'Keyboard').Count) 'the marker stands still while the keyboard goes on'
+    [void](Send @{ op = 'cancel' }); $l = Wait-Lights
+    Assert (-not $l.error -and @((Watch-Frames 500) -match '^1051 D_LED1 n=60 ').Count -ge 4) "the effect is back on 60 LEDs: $($l.error)"
+
+    # one colour on everything, the way the card's wheel does it
+    Clear-Content $log
+    Assert (Set-AllLights '0000FF') 'the wheel uses the SDK'
+    $l = Wait-Lights
+    Assert (-not $l.error -and (Changes) -contains "1101 $kb mode=Direct" -and (Changes) -contains "1050 $kb n=104 colors=1 first=0000FF" -and (Changes) -contains '1103 D_LED1 mode=Static color=0000FF') "all blue: $((Changes) -join '|')"
+    Assert (-not (Watch-Frames 400).Count) 'the software effects have stopped'
+    [void](Set-AllLights '000000'); [void](Wait-Lights)
+    Assert ((Get-LightsState).effect -eq 'off' -and (Changes) -contains '1103 LED_C2 mode=Static color=000000') 'all off'
+
+    Look 'all' 'rainbow'
+    Assert ((Part $board '*').look.effect -eq 'cycle' -and (Part $kb '').look.effect -eq 'rainbow') 'a part without rainbow gets colour cycle'
+    Assert ((Changes) -contains "1101 $kb mode=Rainbow Wave speed=3") "the keyboard's own rainbow is used: $((Changes) -join '|')"
+    Assert (-not ((Changes) -match 'REFUSED|IGNORED')) "OpenRGB took every change: $((Changes) -match 'REFUSED|IGNORED')"
+} finally { Stop-Fake $p }
+Write-Host 'ok  effects per part'
+
+# OpenRGB restarts under GlassDeck: everything is shown again without being asked
+Start-Sleep -Milliseconds 300
+$p = Start-Fake 'sized' 6
+try {
+    Assert (Wait-Change '^1051 D_LED1 n=60 ' 15) 'the software effect starts again'
+    Assert ((Changes) -contains "1101 $kb mode=Rainbow Wave speed=3" -and @((Changes) -match '^1103 LED_C1 mode=Color Cycle').Count) 'so do the built-in ones'
+} finally { Stop-Fake $p }
+Write-Host 'ok  shown again after OpenRGB restarts'
+
+# the PC restarts, and GlassDeck is up before OpenRGB
+[GlassDeckLights]::SetLooks($port, @()); [void](Wait-Lights)
+$script:LooksSent = $false
+$script:Config = ConvertTo-Json $script:Config -Depth 20 | ConvertFrom-Json
+Update-Lights
+Start-Sleep -Milliseconds 300
+$p = Start-Fake 'sized' 6
+try { Assert (Wait-Change '^1051 D_LED1 n=60 ' 15) 'the saved look comes back when OpenRGB does' } finally { Stop-Fake $p }
+Write-Host 'ok  restored when OpenRGB starts later'
+
+# before protocol 6 the headers have no effects of their own: the board is one part
+New-TestConfig
+[GlassDeckLights]::SetLooks($port, @())
+$p = Start-Fake 'sized' 5
+try {
+    [GlassDeckRgb]::ScanNow($port)
+    Assert ((Part $board '').leds -eq 63) 'the board is one part'
+    Look '' 'breathing' 'FF0000'
+    Assert (Wait-Change '^1101 mode=Breathing speed=4|^1101 mode=Breathing speed=5' 3) "breathing on the board: $((Changes) -join '|')"
+    Look '' 'cycle' 'FF0000' 100 50 $kb
+    Assert (@((Watch-Frames 600) -match '^1050 Test Keyboard n=104 colors=1 ').Count -ge 4) 'a software effect without acknowledgements'
+    Assert (-not ((Changes) -match 'REFUSED')) 'OpenRGB took every change'
+} finally { Stop-Fake $p }
+[GlassDeckLights]::SetLooks($port, @()); [void](Wait-Lights)
+Write-Host 'ok  effects, protocol 5'
 
 [void](Send @{ op = 'cancel' }); $l = Wait-Lights
 Assert ($l.error) 'OpenRGB gone: an error, not a hang'

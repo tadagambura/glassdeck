@@ -410,6 +410,44 @@ jobs:
             $st = Invoke-RestMethod http://localhost:8787/state -Headers $h
             if ($st.lights.dark -ne 0) { throw 'The card would still say a header is dark' }
 
+            # a software effect on the real thing: many colours, and they move
+            Add-Type -Path pc\GlassDeck.Rgb.cs -IgnoreWarnings
+            function Get-Colors {
+              $s = [GlassDeckRgb]::Scan(6742)
+              $d = $s.Devices | Where-Object { $_.Name -eq $board.name } | Select-Object -First 1
+              if ($d) { , @($d.Colors) } else { , @() }
+            }
+            function Test-Moving {
+              $a = Get-Colors; Start-Sleep -Milliseconds 700; $b = Get-Colors
+              $many = @($a | Select-Object -Unique).Count
+              $moved = ($a -join ',') -ne ($b -join ',')
+              Write-Host "  $($a.Count) LEDs, $many colours, moved: $moved"
+              $many -gt 20 -and $moved
+            }
+            $l = Invoke-RestMethod http://localhost:8787/lights -Headers $h
+            Write-Host "parts: $($l.parts | ForEach-Object { "$($_.name)[$($_.zone)]: $($_.effects -join ',')" })"
+            $body = @{ op = 'look'; all = $true; effect = 'rainbow'; color = '00FF00'; brightness = 100; speed = 60 } | ConvertTo-Json
+            $null = Invoke-RestMethod http://localhost:8787/lights -Method Post -Headers $h -Body $body -ContentType 'application/json'
+            for ($i = 0; $i -lt 60; $i++) { $l = Invoke-RestMethod http://localhost:8787/lights -Headers $h; if (-not $l.busy) { break }; Start-Sleep -Milliseconds 250 }
+            if ($l.busy -or $l.error) { throw "rainbow: busy $($l.busy), error '$($l.error)'" }
+            Start-Sleep 1
+            if (-not (Test-Moving)) { throw 'The rainbow is not moving' }
+
+            # OpenRGB restarts while GlassDeck runs: the effect comes back by itself
+            Stop-Process -Id $orgb.Id -Force; $orgb.WaitForExit()
+            $orgb = Start-OpenRgb
+            $back = $false
+            for ($i = 0; $i -lt 20 -and -not $back; $i++) { Start-Sleep 2; $back = Test-Moving }
+            if (-not $back) { throw 'The effect did not come back after OpenRGB restarted' }
+
+            # the colour wheel: one colour on everything, and the rainbow stops
+            $body = @{ type = 'rgb'; value = 'FF8000' } | ConvertTo-Json
+            $null = Invoke-RestMethod http://localhost:8787/control -Method Post -Headers $h -Body $body -ContentType 'application/json'
+            Start-Sleep 3
+            $c = @(Get-Colors | Select-Object -Unique)
+            Write-Host "after the wheel: $($c -join ',')"
+            if ($c.Count -ne 1 -or $c[0] -ne 0x0080FF) { throw 'The wheel did not set one colour' }
+
             # does OpenRGB remember the size by itself? GlassDeck is off for this
             Stop-Job $job
             Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.CommandLine -match 'GlassDeck\.ps1' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }

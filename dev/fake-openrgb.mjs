@@ -11,6 +11,7 @@
 //            nochip   no board and no chip
 //            lossy    like zero, but each device ignores its first request, as
 //                     1.1 does when its queue thread misses a wake-up
+//            waving   like sized, with the whole-board effect "Wave" running
 //            stubborn says yes to a new size but keeps the old one
 //            silent   accepts the connection and never answers
 //            garbage  answers with something that isn't the SDK protocol
@@ -28,12 +29,14 @@ const LOG = opt('log', '');
 const u16 = (n) => { const b = Buffer.alloc(2); b.writeUInt16LE(n); return b; };
 const u32 = (n) => { const b = Buffer.alloc(4); b.writeUInt32LE(n >>> 0); return b; };
 const str = (s) => { const b = Buffer.from(s + '\0', 'utf8'); return Buffer.concat([u16(b.length), b]); };
+// 0x00BBGGRR as RRGGBB
+const hex = (c) => [c & 255, c >> 8 & 255, c >> 16 & 255].map((x) => x.toString(16).padStart(2, '0')).join('').toUpperCase();
 const cat = (...parts) => Buffer.concat(parts.flat());
 
 const mode = (m, v) => cat(
   str(m.name), v < 6 ? u32(m.value) : [], u32(m.flags), u32(m.speed[0]), u32(m.speed[1]),
-  v >= 3 ? [u32(0), u32(255)] : [], u32(m.colors), u32(m.colors), u32(m.speed[2]), v >= 3 ? u32(255) : [],
-  u32(0), u32(m.colorMode), u16(m.colors), Array.from({ length: m.colors }, () => u32(0x0000ff)));
+  v >= 3 ? [u32(0), u32(255)] : [], u32(m.colors), u32(m.colors), u32(m.now.speed), v >= 3 ? u32(m.now.brightness) : [],
+  u32(0), u32(m.now.colorMode), u16(m.now.colors.length), m.now.colors.map(u32));
 
 const zone = (z, v) => {
   const matrix = z.matrix ? cat(u32(z.matrix[0]), u32(z.matrix[1]), Array.from({ length: z.matrix[0] * z.matrix[1] }, (_, i) => u32(i))) : Buffer.alloc(0);
@@ -58,18 +61,20 @@ const device = (d, v) => {
 };
 
 // -------------------------------------------------------------- the devices
-const M = (name, value, flags, colors = 0, colorMode = 0, speed = [0, 0, 0]) => ({ name, value, flags, colors, colorMode, speed });
-const boardModes = [
-  M('Direct', 0xffff, 0x30, 0, 1), M('Static', 1, 0x50, 1, 2), M('Breathing', 2, 0xd1, 1, 2, [0, 9, 4]),
-  M('Color Cycle', 4, 0x11, 0, 0, [0, 9, 4]), M('Wave', 6, 0x11, 0, 0, [0, 9, 4]),
-  M('Wave 1', 9, 0x411, 0, 0, [0, 9, 4])];            // 0x400: only for the whole board at once
-const zoneModes = boardModes.filter((m) => !(m.flags & 0x400));
-const header = (name, leds) => ({ name, type: 1, min: 0, max: 1024, leds, resizable: true, segments: leds ? [{ name: 'Fan 1', start: 0, leds }] : [], modes: zoneModes });
-const onboard = (name) => ({ name, type: 0, min: 1, max: 1, leds: 1, resizable: false, segments: [], modes: zoneModes });
+// speed: slowest, fastest, now
+const M = (name, value, flags, colors = 0, colorMode = 0, speed = [0, 0, 0]) => ({ name, value, flags, colors, speed,
+  now: { speed: speed[2], brightness: 255, colorMode, colors: Array(colors).fill(0x0000ff) } });
+const boardModes = () => [
+  M('Direct', 0xffff, 0x30, 0, 1), M('Static', 1, 0x150, 1, 2), M('Breathing', 2, 0x1d1, 1, 2, [9, 0, 4]),
+  M('Color Cycle', 4, 0x111, 0, 0, [9, 0, 4]),
+  M('Wave', 6, 0x511, 0, 0, [9, 0, 4]), M('Wave 1', 9, 0x510)];     // 0x400: only for the whole board at once
+const zoneModes = () => boardModes().filter((m) => !(m.flags & 0x400));
+const header = (name, leds) => ({ name, type: 1, min: 0, max: 1024, leds, resizable: true, segments: leds ? [{ name: 'Fan 1', start: 0, leds }] : [], modes: zoneModes() });
+const onboard = (name) => ({ name, type: 0, min: 1, max: 1, leds: 1, resizable: false, segments: [], modes: zoneModes() });
 const board = {
   id: 7, type: 0, name: 'B550M GAMING X WIFI6', vendor: 'Gigabyte', description: 'IT5702-GIGABYTE V2.0.10.0', version: '0x00020A00',
-  active: 1, modes: boardModes,
-  zones: [header('D_LED1', scenario === 'sized' ? 60 : 0), header('D_LED2', 0), onboard('LED_C1'), onboard('LED_CPU'), onboard('LED_C2')],
+  active: scenario === 'waving' ? 4 : 1, modes: boardModes(),
+  zones: [header('D_LED1', ['sized', 'waving'].includes(scenario) ? 60 : 0), header('D_LED2', 0), onboard('LED_C1'), onboard('LED_CPU'), onboard('LED_C2')],
 };
 const keyboard = {
   id: 12, type: 5, name: 'Test Keyboard', vendor: 'Example', description: 'Keyboard', version: '1', label: 'Tastatur ü',
@@ -111,14 +116,38 @@ const server = net.createServer((sock) => {
     }
     if (data.readUInt32LE(0) !== data.length) return 5;
     const readMode = (at, modes, index) => {
-      const n = data.readUInt16LE(at), name = data.toString('utf8', at + 2, at + 1 + n);
-      // the whole description has to be what this server sent out
-      return modes[index] && name === modes[index].name && data.subarray(at).equals(mode(modes[index], v));
+      const m = modes[index];
+      if (!m) return false;
+      const n = data.readUInt16LE(at);
+      let p = at + 2 + n + (v < 6 ? 4 : 0) + 12 + (v >= 3 ? 8 : 0) + 8;
+      const next = () => { const x = data.readUInt32LE(p); p += 4; return x; };
+      const now = { speed: next(), brightness: v >= 3 ? next() : 255 };
+      next();
+      now.colorMode = next();
+      const count = data.readUInt16LE(p); p += 2;
+      now.colors = Array.from({ length: count }, next);
+      // apart from what can be set, it has to be what this server sent out
+      if (!data.subarray(at).equals(mode({ ...m, now }, v))) return false;
+      if (now.speed < Math.min(m.speed[0], m.speed[1]) || now.speed > Math.max(m.speed[0], m.speed[1]) || now.brightness > 255 || count !== m.colors) return false;
+      m.now = now;
+      return true;
     };
+    const tuned = (m) => `mode=${m.name}${m.flags & 1 ? ` speed=${m.now.speed}` : ''}${m.flags & 0x10 && m.now.brightness !== 255 ? ` bright=${m.now.brightness}` : ''}${m.colors ? ` color=${hex(m.now.colors[0])}` : ''}`;
+    const picture = (colors) => {
+      const red = colors.indexOf(0xff) + 1, blue = colors.filter((c) => c === 0x400000).length;
+      const marker = red && colors.every((c, i) => c === (i === red - 1 ? 0xff : i < red - 1 ? 0x400000 : 0));
+      return `n=${colors.length} ${marker ? `red=${red} blue=${blue}` : `colors=${new Set(colors).size} first=${hex(colors[0])}`}`;
+    };
+    if (id === 1050) {
+      const n = data.readUInt16LE(4);
+      if (n !== d.zones.reduce((a, z) => a + z.leds, 0) || data.length !== 6 + n * 4) return 5;
+      note(`${d.name} ${picture(Array.from({ length: n }, (_, i) => data.readUInt32LE(6 + i * 4)))}`);
+      return 0;
+    }
     if (id === 1101) {
       const i = data.readInt32LE(4);
       if (!readMode(8, d.modes, i)) return 5;
-      d.active = i; note(`mode=${d.modes[i].name}`);
+      d.active = i; note(`${d === board ? '' : d.name + ' '}${tuned(d.modes[i])}`);
       return 0;
     }
     const z = d.zones[data.readInt32LE(4)];
@@ -126,18 +155,18 @@ const server = net.createServer((sock) => {
     if (id === 1103) {
       const i = data.readInt32LE(8);
       if (i >= 0 && !readMode(12, z.modes, i)) return 5;
-      z.active = i; note(`${z.name} mode=${i < 0 ? 'board' : z.modes[i].name}`);
+      z.active = i; note(`${z.name} ${i < 0 ? 'mode=board' : tuned(z.modes[i])}${d.modes[d.active].flags & 0x400 ? ' IGNORED' : ''}`);
       return 0;
     }
     const n = data.readUInt16LE(8);
     if (n > z.leds || data.length !== 10 + n * 4) return 5;
     const colors = Array.from({ length: n }, (_, i) => data.readUInt32LE(10 + i * 4));
-    note(`${z.name} n=${n} red=${colors.indexOf(0xff) + 1} blue=${colors.filter((c) => c === 0x400000).length}`);
+    note(`${z.name} ${picture(colors)}`);
     return 0;
   }
 
   function handle(dev, id, data) {
-    if ([1000, 1051, 1100, 1101, 1103].includes(id)) {
+    if ([1000, 1050, 1051, 1100, 1101, 1103].includes(id)) {
       let what = '';
       const status = change(dev, id, data, (t) => { what = ' ' + t; });
       if (LOG) fs.appendFileSync(LOG, `${id}${what}${status ? ` REFUSED ${status}` : ''}\n`);

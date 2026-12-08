@@ -76,7 +76,8 @@ To keep the address from changing at all, reserve one for the PC in the router (
 - **Pump:** Quiet 60 %, Standard 80 %, Max 100 %.
 - Stopping GlassDeck hands everything back to the BIOS.
 - **Lighting:** the colour goes to everything OpenRGB finds (fans on the board's ARGB headers, RAM, board, graphics card).
-- **Fan headers:** each ARGB header on the board needs its number of LEDs (the small lights, not the number of fans). At 0 it stays dark, and the Lighting card says so. Tap **Set up** or **Headers** there to name a header and set its count; **Find it by eye** lights the LEDs one by one so you can see where they end.
+- **Effects:** tap **Effects** on the Lighting card for Static, Breathing, Colour cycle, Rainbow or Wave, with brightness and speed, for everything at once or per device and fan header. GlassDeck uses an effect built into the device where there is one and draws it itself where there isn't. Those it draws stop when GlassDeck isn't running. Your choice comes back after a restart, also when OpenRGB starts later.
+- **Fan headers:** each ARGB header on the board needs its number of LEDs (the small lights, not the number of fans). At 0 it stays dark, and the Lighting card says so. Tap **Set up** there, or the LED count under **Effects**, to name a header and set its count; **Find it by eye** lights the LEDs one by one so you can see where they end.
 - **Some lights don't change?** Double-click `pc\lights-report.cmd`. It writes what OpenRGB can see (devices, headers, LED counts, modes) and what stands out to *GlassDeck lights.txt* on the desktop. It only looks: no light or setting changes.
 - To use [FanControl](https://getfancontrol.com) curves instead, give a fan mode in `pc\config.json` → `controls.fanProfiles` an `exe` and `args`.
 
