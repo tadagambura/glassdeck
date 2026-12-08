@@ -530,6 +530,30 @@ jobs:
             Stop-Job $job
             Stop-Process -Id $orgb.Id -Force -ErrorAction SilentlyContinue
           }
+      - name: The helpers install.ps1 downloads are the pinned ones, and install
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (Select-String -Path pc\install*.ps1 -Pattern 'winget|releases/latest' -Quiet) { throw 'A helper is downloaded without a fixed version' }
+          . .\pc\install.helpers.ps1
+          $dir = Join-Path $env:RUNNER_TEMP 'helpers'; New-Item -ItemType Directory -Force $dir | Out-Null
+          $zip = Join-Path $dir 'lhm.zip'; $msi = Join-Path $dir 'OpenRGB.msi'
+          Get-HelperFile LibreHardwareMonitor $zip
+          Get-HelperFile OpenRGB $msi
+
+          # where install.ps1 looks for them afterwards
+          Expand-Archive $zip "$dir\lhm"
+          if (-not (Test-Path "$dir\lhm\LibreHardwareMonitor.exe")) { throw 'LibreHardwareMonitor.exe is not where install.ps1 starts it' }
+          $orgb = Join-Path $env:ProgramFiles 'OpenRGB\OpenRGB.exe'
+          if (Test-Path $orgb) { throw 'OpenRGB was here already, so this would prove nothing' }
+          Start-Process msiexec.exe -ArgumentList "/i `"$msi`" /qn /norestart" -Wait
+          if (-not (Test-Path $orgb)) { throw 'The MSI did not put OpenRGB.exe where install.ps1 starts it' }
+          Write-Host "OpenRGB $((Get-Item $orgb).VersionInfo.FileVersion), LibreHardwareMonitor $((Get-Item "$dir\lhm\LibreHardwareMonitor.exe").VersionInfo.FileVersion)"
+
+          # any other file is refused and deleted
+          $HelperFiles.OpenRGB.sha256 = '0' * 64
+          $refused = $false
+          try { Get-HelperFile OpenRGB "$dir\other.msi" } catch { $refused = $_.Exception.Message -match "isn't the file we expected" }
+          if (-not $refused -or (Test-Path "$dir\other.msi")) { throw 'A wrong file was not refused' }
 
   pc-display:
     name: PC server, Extra Display stream (Windows)
