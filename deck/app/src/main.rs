@@ -204,6 +204,8 @@ fn main() {
                 .map_err(DeckError::from)
                 .and_then(|dir| Deck::open(Store::new(dir), &computer_name(), emit, Options::default()));
             app.manage(App(deck));
+            // Tauri made the window from tauri.conf.json before this
+            kiosk::window_ready(app.handle());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
