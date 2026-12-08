@@ -15,14 +15,14 @@ You can stop at any point. **If anything looks wrong, restart the PC: the extra 
 - [ ] Run `install.cmd` in GlassDeck's `pc` folder.
 - [ ] It asks about Extra Display and explains the driver it needs. Type **yes**. With **no**, nothing is installed and the rest of GlassDeck works as before.
 - [ ] If Windows asks about device software, choose **Install**.
-- [ ] Wait for "Extra Display is ready."
+- [ ] Wait for "Extra Display is ready." It downloads about 120 MB, so this can take a few minutes.
 
 ## 2. Start it on the tablet
 
 - [ ] Open **Displays** and tap **Use tablet as a screen**.
 - [ ] Choose **Normal**, then tap **Start**.
 
-*What should happen:* the tablet says "Starting the display…". Your monitors may flicker once. Then an empty Windows desktop appears on the tablet. The first time can take up to a minute.
+*What should happen:* the tablet says "Starting the display…". Your monitors may flicker once. Then an empty Windows desktop appears on the tablet. This normally takes a few seconds. The first time can take longer. If there's still nothing after two minutes, tap **Cancel**.
 
 ## 3. Try it
 
@@ -38,7 +38,7 @@ Something that doesn't react to touch may be running as administrator. Windows b
 
 - [ ] Tap the small line at the top, then **Stop**, then **Tap again to stop**. Or press Back twice.
 
-*What should happen:* the tablet shows GlassDeck again, and your windows move back to your own monitors.
+*What should happen:* the tablet shows GlassDeck again, and your windows go back to your own monitors. If one seems to be gone, click it in the taskbar. Your monitors may flicker once here too.
 
 ## If a screen goes black
 
