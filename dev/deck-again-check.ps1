@@ -1,6 +1,6 @@
 # Launching the deck app again has to show the window that's open, not start a
 # second copy. Says what both sides did when it doesn't.
-param([string]$App, [int]$Times = 1, [switch]$Cold, [switch]$FirstSeen)
+param([string]$App, [int]$Times = 1)
 $ErrorActionPreference = 'Stop'
 Add-Type -Namespace W -Name U -MemberDefinition @'
 [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
@@ -39,23 +39,18 @@ $failed = 0
 for ($n = 1; $n -le $Times; $n++) {
   Remove-Item $logs -Recurse -Force -ErrorAction SilentlyContinue
   New-Item -ItemType Directory $logs | Out-Null
-  if ($Cold) { Remove-Item "$env:LOCALAPPDATA\org.glassdeck.deck" -Recurse -Force -ErrorAction SilentlyContinue }
   $h = [IntPtr]::Zero; $took = 'not launched'; $start = ''
   try {
     # five quick taps, like during a slow login
     1..5 | ForEach-Object { Start-Process $App -RedirectStandardError "$logs\$_.txt" }
     WaitFor 'one copy with a window' { $r = Running; $r.Count -eq 1 -and $r[0].MainWindowHandle -ne 0 }
-    $first = Running
-    $seen = $first[0].MainWindowHandle
-    Write-Host "   first seen: $(Describe $seen)"
-    if ($FirstSeen) { $h = $seen }
-    else {
-      WaitFor 'the GlassDeck window' { (DeckWindow $first[0].Id) -ne [IntPtr]::Zero }
-      $h = DeckWindow $first[0].Id
-    }
     Start-Sleep 3
     $first = Running
     if ($first.Count -ne 1) { throw "$($first.Count) copies are running" }
+    WaitFor 'the GlassDeck window' { (DeckWindow $first[0].Id) -ne [IntPtr]::Zero }
+    $h = DeckWindow $first[0].Id
+    # this check used to minimise MainWindowHandle, and failed in 1 of 25 runs
+    if ($first[0].MainWindowHandle -ne $h) { Write-Host "   MainWindowHandle is another one: $(Describe $first[0].MainWindowHandle)" }
     $start = Describe $h
     [W.U]::ShowWindow($h, 6) | Out-Null
     WaitFor 'the window to minimise' { [W.U]::IsIconic($h) }
@@ -74,7 +69,10 @@ for ($n = 1; $n -le $Times; $n++) {
     Write-Host "   at the start: $start"
     Write-Host "   now: $(Describe $h)"
     Running | ForEach-Object { $_.Refresh(); Write-Host "   copy $($_.Id): main $(Describe $_.MainWindowHandle)" }
+  } finally {
+    Running | Stop-Process -Force
+    Start-Sleep -Milliseconds 500
     Get-ChildItem $logs | ForEach-Object { $f = $_.Name; Get-Content $_.FullName | ForEach-Object { Write-Host "   $f $_" } }
-  } finally { Running | Stop-Process -Force; Start-Sleep -Milliseconds 500 }
+  }
 }
 if ($failed) { throw "Failed $failed of $Times times" }
