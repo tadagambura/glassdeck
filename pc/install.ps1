@@ -25,7 +25,12 @@ if (-not $me.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
 }
 
 . (Join-Path $here 'install.update.ps1')
-try { $update = Update-GlassDeck $here }
+try {
+    $update = Update-GlassDeck $here
+    # Off while LibreHardwareMonitor restarts below: a running server would take the
+    # board's own fan and pump speeds for someone else's choice, and save that.
+    if (-not $update) { Stop-GlassDeck $here }
+}
 catch {
     Write-Host "  $($_.Exception.Message)" -ForegroundColor Red
     Read-Host 'Press Enter to close' | Out-Null
@@ -171,7 +176,14 @@ if (-not $NoExtras) {
     if ($gcc) {
         [void]$notes.Add('GIGABYTE Control Center is installed. Both can stay: whoever changed the fans or lights last is in charge, and the tablet backs off when Control Center changes a fan. GIGABYTE mode on the tablet uses your Smart Fan profiles.')
     }
+}
 
+# Creates config.json and the PIN on first run
+& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $server -SelfTest | Out-Null
+# Before the questions: GlassDeck runs even if someone closes this window there
+Start-ScheduledTask -TaskName 'GlassDeck'
+
+if (-not $NoExtras) {
     # Extra Display: asks first, because it needs a driver
     try {
         . (Join-Path $here 'install.display.ps1')
@@ -181,10 +193,6 @@ if (-not $NoExtras) {
     }
 }
 
-# Creates config.json and the PIN on first run
-& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $server -SelfTest | Out-Null
-Stop-ScheduledTask -TaskName 'GlassDeck' -ErrorAction SilentlyContinue
-Start-ScheduledTask -TaskName 'GlassDeck'
 if ($OldVersion) { [void]$notes.Add("The old version is in $OldVersion. If something doesn't work, double-click 'Go back to this version' there.") }
 if (-not (Wait-GlassDeck $here)) { [void]$notes.Add("GlassDeck doesn't answer yet. Restart the PC. If that doesn't help, run start.cmd in $here to see why.") }
 
