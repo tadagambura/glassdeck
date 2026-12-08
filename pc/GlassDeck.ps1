@@ -23,7 +23,7 @@ Add-Type -AssemblyName System.Drawing, System.Windows.Forms
 Add-Type -Path (Join-Path $PSScriptRoot 'GlassDeck.Native.cs') -ReferencedAssemblies System.Drawing -IgnoreWarnings
 Add-Type -Path (Join-Path $PSScriptRoot 'GlassDeck.Audio.cs'), (Join-Path $PSScriptRoot 'GlassDeck.Mix.cs') -IgnoreWarnings
 Add-Type -Path (Join-Path $PSScriptRoot 'GlassDeck.Rgb.cs') -IgnoreWarnings
-Add-Type -Path (Join-Path $PSScriptRoot 'GlassDeck.Display.cs'), (Join-Path $PSScriptRoot 'GlassDeck.DisplayInput.cs') -ReferencedAssemblies System.Runtime.Serialization, System.Xml -IgnoreWarnings
+Add-Type -Path (Join-Path $PSScriptRoot 'GlassDeck.Display.cs'), (Join-Path $PSScriptRoot 'GlassDeck.DisplayInput.cs'), (Join-Path $PSScriptRoot 'GlassDeck.VirtualMonitor.cs') -ReferencedAssemblies System.Core, System.Runtime.Serialization, System.Xml -IgnoreWarnings
 Add-Type -AssemblyName Microsoft.VisualBasic
 [GlassDeckNative]::MakeDpiAware()
 . (Join-Path $PSScriptRoot 'GlassDeck.Rgb.ps1')
