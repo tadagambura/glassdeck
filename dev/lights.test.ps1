@@ -109,7 +109,9 @@ function Start-Fake([string]$scenario, [int]$protocol) {
     $p
 }
 function Stop-Fake($p) { if (-not $p.HasExited) { $p.Kill() }; $p.WaitForExit() }
-function Changes { @(Get-Content $log | Where-Object { $_ -match '^1\d\d\d' }) }
+# Always a list, also with no line or one: on a single value, -match gives
+# $false instead of nothing, and that counts as one.
+function Changes { $c = @(Get-Content $log | Where-Object { $_ -match '^1\d\d\d' }); , $c }
 function Header([string]$zone) { @(Get-LightHeaders) | Where-Object { $_.zone -eq $zone } }
 function Send([hashtable]$b) { Invoke-Lights ([pscustomobject]$b) }
 function Refused([hashtable]$b) { try { [void](Send $b); $false } catch { $true } }
@@ -209,7 +211,7 @@ function Look([string]$zone, [string]$effect, [string]$color = '00FF00', [int]$b
 }
 function Part([string]$device, [string]$zone) { @(Get-LightParts) | Where-Object { $_.device -eq $device -and $_.zone -eq $zone } }
 # what the worker sends while it has nothing else to do
-function Watch-Frames([int]$ms) { Clear-Content $log; Start-Sleep -Milliseconds $ms; , @(Changes) }
+function Watch-Frames([int]$ms) { Clear-Content $log; Start-Sleep -Milliseconds $ms; $c = Changes; , $c }
 function Wait-Change([string]$pattern, [int]$seconds) {
     for ($i = 0; $i -lt $seconds * 10; $i++) { if ((Test-Path $log) -and @((Changes) -match $pattern).Count) { return $true }; Start-Sleep -Milliseconds 100 }
     $false
@@ -220,6 +222,10 @@ New-TestConfig
 [GlassDeckLights]::SetLooks($port, @())
 $p = Start-Fake 'waving' 6
 try {
+    Set-Content $log '1051 D_LED1 n=1'
+    Assert (-not (Wait-Change '^1103' 1)) 'one other line is not a match'
+    Clear-Content $log
+    Assert (-not (Wait-Change '^1103' 1)) 'an empty log is not a match'
     [GlassDeckRgb]::ScanNow($port)
     $names = @(Get-LightParts | ForEach-Object { "$($_.device)/$($_.zone)" }) -join '|'
     Assert ($names -eq "$kb/|$board/D_LED1|$board/*") "keyboard, the header with LEDs and the board's own lights are parts: $names"
