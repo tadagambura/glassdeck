@@ -61,11 +61,13 @@ public final class MeetTest {
         final HttpServer http = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         final List<Socket> socks = Collections.synchronizedList(new ArrayList<>());
         final String base = "http://127.0.0.1:" + http.getAddress().getPort();
+        volatile boolean down;                       // no new requests or connections either
         private volatile boolean[] frozen = {false}; // each connection keeps the one it started with
 
         Relay() throws IOException {
             http.createContext("/display", x -> {
                 byte[] ask = x.getRequestBody().readAllBytes();
+                if (down) { x.close(); return; }
                 HttpURLConnection c = (HttpURLConnection) new URL(PC + "/display").openConnection();
                 c.setRequestMethod("POST");
                 c.setDoOutput(true);
@@ -185,6 +187,19 @@ public final class MeetTest {
 
     private static final String FIRST = "frame key=true sps=true pps=true";
 
+    private static boolean running(String pin) throws IOException {
+        HttpURLConnection c = (HttpURLConnection) new URL(PC + "/display").openConnection();
+        c.setRequestProperty("X-Deck-Pin", pin);
+        try (InputStream in = c.getInputStream()) { return "true".equals(Wire.field(new String(in.readAllBytes(), StandardCharsets.UTF_8), "running")); }
+    }
+
+    /** For the log: what Windows still has open on the stream's port. */
+    private static void connections(String when) throws Exception {
+        Process n = new ProcessBuilder("netstat", "-ano", "-p", "TCP").redirectErrorStream(true).start();
+        System.out.println("   " + when + ":");
+        for (String s : new String(n.getInputStream().readAllBytes(), StandardCharsets.UTF_8).split("\r?\n")) if (s.contains(":8789 ")) System.out.println("   " + s.trim());
+    }
+
     // ------------------------------------------------------------ checks
     private static void run(String pin) throws Exception {
         Relay relay = new Relay();
@@ -255,11 +270,23 @@ public final class MeetTest {
         next(FIRST, 25);
         windows(s -> only(s, "left").equals("left down, left up"), "after a cut the picture is back and the button is let go");
 
-        // lost Wi-Fi: nothing arrives either way, and nobody is told
+        // lost Wi-Fi: nothing arrives either way, and nobody is told. The PC gives
+        // up, with its old connection still half open, before the network is back.
+        relay.down = true;
         relay.freeze();
+        long until = System.nanoTime() + 20_000_000_000L;
+        while (running(pin)) {
+            if (System.nanoTime() > until) throw new AssertionError("FAILED: the PC keeps the display of a tablet that is gone");
+            Thread.sleep(50);
+        }
+        ok(true, "without Wi-Fi the PC ends the display");
+        connections("port 8789 then");
         next("lost", 15);
-        next(FIRST, 45);
-        ok(true, "the picture is back after more than 10 s without a connection");
+        relay.down = false;
+        next("start", 45);
+        connections("port 8789 after starting again");
+        next(FIRST, 30);
+        ok(true, "when the network is back, so is the picture");
 
         // the tablet's own Stop
         fresh();
