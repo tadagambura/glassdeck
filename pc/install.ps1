@@ -31,7 +31,14 @@ catch {
     exit 1
 }
 if ($update) {
-    & (Join-Path $update.Pc 'install.ps1') -NoExtras:$NoExtras -OldVersion $update.Old
+    try { & (Join-Path $update.Pc 'install.ps1') -NoExtras:$NoExtras -OldVersion $update.Old }
+    catch {
+        Write-Host "  The new version is in place, but setting it up stopped: $($_.Exception.Message)" -ForegroundColor Red
+        if ($update.Old) { Write-Host "  Run install.cmd again, or double-click 'Go back to this version' in $($update.Old)" }
+        Start-ScheduledTask -TaskName 'GlassDeck' -ErrorAction SilentlyContinue
+        Read-Host 'Press Enter to close' | Out-Null
+        exit 1
+    }
     return
 }
 

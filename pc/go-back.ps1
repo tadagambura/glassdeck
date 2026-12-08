@@ -30,6 +30,7 @@ try {
     if (Test-Path -LiteralPath $display) {
         try { . $display; Remove-GlassDeckDisplay } catch { Write-Warning "Extra Display wasn't removed completely: $($_.Exception.Message)" }
     }
+    $cable = @(Get-PnpDevice -Class MEDIA -ErrorAction SilentlyContinue | Where-Object { $_.FriendlyName -like 'VB-Audio Virtual Cable*' }).Count
     $config = Join-Path $pc 'config.json'
     if (Test-Path -LiteralPath $config) { [IO.File]::Copy($config, (Join-Path $pc 'config.newer.json'), $true) }
     $files = @(Get-ChildItem -LiteralPath $copy -Recurse -File -Force | Where-Object { $_.Name -notlike '*.log' -and $_.Name -ne 'config.newer.json' } | ForEach-Object { $_.FullName.Substring($copy.Length + 1) })
@@ -53,6 +54,10 @@ try {
         Write-Host '  If the lights are off now, pick a colour on the tablet.'
     }
     Start-ScheduledTask -TaskName 'GlassDeck'
+    if ($cable) {
+        Write-Host '  VB-CABLE stays installed, but the old version does not use it. In Discord, pick your own'
+        Write-Host '  microphone as the input device again, or friends will not hear you.'
+    }
     if (Wait-GlassDeck $pc) {
         Write-Host "  GlassDeck $was is running again." -ForegroundColor Green
         Write-Host "  If the tablet doesn't connect: open its Settings, enter the PIN $($then.pin) and tap Connect." -ForegroundColor Yellow

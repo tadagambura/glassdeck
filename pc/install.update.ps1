@@ -65,6 +65,15 @@ function Copy-GlassDeckFiles([string]$from, [string]$to, [string[]]$files) {
     }
 }
 
+# Puts back what differs, one file at a time: a file that can't be written now
+# (that may be why the update failed) is usually still the old one.
+function Restore-GlassDeckFiles([string]$from, [string]$to, [string[]]$files) {
+    foreach ($f in $files) {
+        try { if (-not (Test-SameFile (Join-Path $from $f) (Join-Path $to $f))) { Copy-GlassDeckFiles $from $to @($f) } }
+        catch { $f }
+    }
+}
+
 # OpenRGB's settings (header sizes, profiles) of the user its task runs as.
 function Get-LightingSettings {
     $t = Get-ScheduledTask -TaskName 'GlassDeck Lighting' -ErrorAction SilentlyContinue
@@ -128,12 +137,16 @@ function Update-GlassDeck([string]$Here) {
         }
         Write-Host "  The old version is kept in $old"
         $copying = $true
+        # Files the old version doesn't have come first and GlassDeck.ps1 last, so
+        # the old one still starts if the PC goes off in the middle
+        $new = @($new | Sort-Object { $_ -eq 'GlassDeck.ps1' }, { Test-Path -LiteralPath (Join-Path $pc $_) })
         Copy-GlassDeckFiles $Here $pc $new
     } catch {
         $why = $_.Exception.Message
-        if ($copying) { Copy-GlassDeckFiles $copy $pc $all }
+        $bad = @(if ($copying) { Restore-GlassDeckFiles $copy $pc $all })
         Start-ScheduledTask -TaskName 'GlassDeck' -ErrorAction SilentlyContinue
-        throw "The update didn't work, and the old version is running again. $why"
+        if ($bad) { throw "The update didn't work: $why These files could not be put back: $($bad -join ', '). Restart the PC, then double-click 'Go back to this version' in $old" }
+        throw "The update didn't work, so the old version stays. $why"
     }
     [pscustomobject]@{ Pc = $pc; Old = $old }
 }
