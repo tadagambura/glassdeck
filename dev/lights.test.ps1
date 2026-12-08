@@ -318,8 +318,10 @@ try {
     Assert (Wait-Change '^1051 D_LED1 n=60 ' 5) 'the software effect goes on'
     Clear-Content $log
     Assert (Wait-Change '^1103 LED_C1 mode=Color Cycle' 15) 'and a second time'
+    Start-Sleep -Seconds 1      # the rest of that round
     Clear-Content $log; Start-Sleep -Seconds 12
-    Assert (-not @((Changes) -match '^110').Count -and @((Changes) -match '^1051').Count) "then it's quiet again, apart from the software effect"
+    $late = @((Changes) -match '^110')
+    Assert (-not $late.Count -and @((Changes) -match '^1051').Count) "then it's quiet again, apart from the software effect: $($late -join '|')"
 } finally { Stop-Fake $p }
 Write-Host 'ok  shown again after OpenRGB restarts'
 
