@@ -1,0 +1,300 @@
+# Updates a real GlassDeck 0.1.0 the way its owner would, and checks that nothing
+# is lost. Needs admin rights, installs for real: only for CI (job pc-update).
+#   dev\update-check.ps1 -OldZip 0.1.0.zip -NewZip new.zip -Work C:\somewhere
+# Both ZIPs are like GitHub's: everything inside one folder, LF line ends.
+param([string]$OldZip, [string]$NewZip, [string]$Work)
+$ErrorActionPreference = 'Stop'
+if ($env:CI -ne 'true') { throw 'This replaces the GlassDeck on this PC. It only runs in CI.' }
+
+$u = [string][char]0xFC
+$oldRoot = Join-Path $Work "T${u}r & Tao's GlassDeck (1)"      # 0.1.0 can't run in a folder with [ ]
+$newRoot = Join-Path $Work 'New [2] download'
+$oldPc = "$oldRoot\glassdeck-main\pc"
+$newPc = "$newRoot\glassdeck-main\pc"
+$config = "$oldPc\config.json"
+$pin = '042917'                                                # a leading zero has to survive
+$goBack = 'Go back to this version.cmd'
+
+function Check([bool]$good, [string]$what) { if (-not $good) { throw "FAILED: $what" }; Write-Host "ok: $what" }
+
+# ------------------------------------------------------------- helpers
+function Expand-Download([string]$zip, [string]$to) {
+    New-Item -ItemType Directory -Force $to | Out-Null
+    [IO.Compression.ZipFile]::ExtractToDirectory($zip, $to)
+    # Windows marks what came from the internet
+    Get-ChildItem -LiteralPath $to -Recurse -File | ForEach-Object { [IO.File]::WriteAllText($_.FullName + ':Zone.Identifier', "[ZoneTransfer]`r`nZoneId=3`r`n") }
+}
+
+# A double-click, and somebody who answers. install.cmd may ask about extras: no to all of them.
+function Open-Cmd([string]$file, [string[]]$answers = (@('no') * 20)) {
+    Write-Host "--- $file"
+    $in = "$Work\answers.txt"; $out = "$Work\out.txt"; $err = "$Work\err.txt"
+    Set-Content $in $answers
+    $i = New-Object Diagnostics.ProcessStartInfo 'cmd.exe', "/d /s /c `"`"$file`" < `"$in`" > `"$out`" 2> `"$err`"`""
+    $i.UseShellExecute = $false
+    $i.WorkingDirectory = Split-Path $file
+    $p = [Diagnostics.Process]::Start($i)
+    $ended = $p.WaitForExit(300000)
+    Get-Content $out, $err | ForEach-Object { Write-Host "    $_" }
+    if (-not $ended) { & taskkill /t /f /pid $p.Id | Out-Null; throw "FAILED: $file didn't end within 5 minutes" }
+    if ($p.ExitCode) { throw "FAILED: $file ended with $($p.ExitCode)" }
+}
+
+function Ask([string]$method, [string]$path, $body, [string]$with = $pin) {
+    $a = @{ Method = $method; Uri = "http://127.0.0.1:8787$path"; Headers = @{ 'X-Deck-Pin' = $with }; TimeoutSec = 30 }
+    if ($body) { $a.Body = [Text.Encoding]::UTF8.GetBytes((ConvertTo-Json $body -Depth 10 -Compress)); $a.ContentType = 'application/json' }
+    Invoke-RestMethod @a
+}
+
+function Wait-Hello {
+    for ($n = 0; $n -lt 120; $n++) { try { return Ask GET '/hello' } catch { Start-Sleep -Milliseconds 500 } }
+    throw "FAILED: GlassDeck doesn't answer"
+}
+
+function Get-Servers { @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.CommandLine -match '\\GlassDeck\.ps1' }) }
+
+function Stop-GlassDeck {
+    Stop-ScheduledTask -TaskName GlassDeck -ErrorAction SilentlyContinue
+    Get-Servers | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+    Start-Sleep 1
+}
+
+function Read-Json([string]$file) { [IO.File]::ReadAllText($file) | ConvertFrom-Json }
+
+# Everything in $a that $b doesn't have, as paths. Pages may be added; other lists have to be equal.
+function Get-Lost($a, $b, [string]$at = 'config') {
+    if ($a -is [Management.Automation.PSCustomObject]) {
+        if ($b -isnot [Management.Automation.PSCustomObject]) { return $at }
+        foreach ($p in $a.PSObject.Properties) {
+            if (-not $b.PSObject.Properties[$p.Name]) { "$at.$($p.Name)" } else { Get-Lost $p.Value $b.($p.Name) "$at.$($p.Name)" }
+        }
+    } elseif ($a -is [array]) {
+        if ($b -isnot [array] -or $b.Count -lt $a.Count -or ($b.Count -gt $a.Count -and $at -ne 'config.pages')) { return "$at (the list's length)" }
+        for ($n = 0; $n -lt $a.Count; $n++) { Get-Lost $a[$n] $b[$n] "$at[$n]" }
+    } elseif ($a -is [ValueType] -and $b -is [ValueType]) { if ([double]$a -ne [double]$b) { "$at ($a is now $b)" }
+    } elseif ([string]$a -cne [string]$b) { "$at ($a is now $b)" }
+}
+
+function Get-Hashes([string]$dir) {
+    $h = @{}
+    foreach ($f in Get-ChildItem -LiteralPath $dir -Recurse -File -Force) { $h[$f.FullName.Substring($dir.Length + 1)] = (Get-FileHash -LiteralPath $f.FullName).Hash }
+    $h
+}
+
+function Get-Backups([string]$root) { @(Get-ChildItem -LiteralPath $root -Recurse -File | Where-Object { $_.Name -eq $goBack } | ForEach-Object { $_.DirectoryName }) }
+
+# What the tablet app does before it sends its PIN (isOurs in ui/app.js).
+function Test-Proof($pair) {
+    $nonce = [guid]::NewGuid().ToString('N')
+    $hello = Ask GET "/hello?nonce=$nonce"
+    $mac = New-Object Security.Cryptography.HMACSHA256 (, [Text.Encoding]::UTF8.GetBytes($pair.key))
+    $want = -join ($mac.ComputeHash([Text.Encoding]::UTF8.GetBytes("glassdeck:$nonce")) | ForEach-Object { $_.ToString('x2') })
+    $hello.id -eq $pair.id -and $hello.proof -eq $want
+}
+
+function Test-One([string]$pc, [string]$when) {
+    $tasks = @(Get-ScheduledTask | Where-Object { @($_.Actions | Where-Object { $_.Arguments -match '\\GlassDeck\.ps1' }).Count })
+    Check ($tasks.Count -eq 1 -and $tasks[0].TaskName -eq 'GlassDeck') "$when there is one GlassDeck task"
+    Check ($tasks[0].Actions[0].Arguments.Contains("`"$pc\GlassDeck.ps1`"")) "$when it starts GlassDeck from its folder"
+    $s = Get-Servers
+    Check ($s.Count -eq 1 -and $s[0].CommandLine.Contains("$pc\GlassDeck.ps1")) "$when one server runs, from that folder"
+}
+
+function Test-Kept($before, [string]$when) {
+    $lost = @(Get-Lost $before (Read-Json $config))
+    if ($lost.Count) { $lost | ForEach-Object { Write-Host "    lost: $_" } }
+    Check (-not $lost.Count) "$when every setting is still there"
+    $l = Ask GET '/layout'
+    $points = @($l.controls.fanProfiles | Where-Object { $_.id -eq 'quiet' })[0].points | ForEach-Object { $_ } | ForEach-Object { [int]$_ }
+    Check (($points -join ' ') -eq '35 25 62 44 83 100') "$when the old PIN works and the tablet gets the fan curve"
+    $s = @((Ask GET '/sounds').items | Where-Object { $_.file -eq $script:sound })
+    Check ($s.Count -eq 1 -and $s[0].name -eq 'Airhorn!' -and $s[0].volume -eq 35) "$when the soundboard has its sound"
+    $wrong = 0
+    try { $null = Ask GET '/layout' $null '999999' } catch { $wrong = [int]$_.Exception.Response.StatusCode }
+    Check ($wrong -eq 401) "$when another PIN doesn't work"
+}
+
+# ----------------------------------------------- stand-ins for the helpers
+# No downloads and no hardware: LibreHardwareMonitor with two fan headers, and an OpenRGB that only answers its port.
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+New-Item -ItemType Directory -Force $Work, "$Work\bin" | Out-Null
+Add-Type -OutputAssembly "$Work\bin\LibreHardwareMonitor.exe" -OutputType ConsoleApplication -TypeDefinition @'
+using System; using System.Net; using System.Text;
+static class Lhm {
+    static readonly string[] pct = { "40", "40" };        // remembers what it's told, or GlassDeck thinks another program drives the fans
+    static string Fan(int i, string name) { string id = "/lpc/it8689e/0/";
+        return ",{\"SensorId\":\"" + id + "fan/" + i + "\",\"Text\":\"" + name + "\",\"Value\":\"1000 RPM\"},{\"SensorId\":\"" + id + "control/" + i + "\",\"Text\":\"" + name + "\",\"Value\":\"" + pct[i] + ".0 %\"}"; }
+    static void Main() {
+        var l = new HttpListener(); l.Prefixes.Add("http://127.0.0.1:8085/"); l.Start();
+        while (true) { var c = l.GetContext(); try {
+            string s = "{\"result\":\"ok\"}", id = c.Request.QueryString["id"], v = c.Request.QueryString["value"];
+            if (c.Request.Url.AbsolutePath == "/data.json") s = "{\"Children\":[{\"SensorId\":\"/amdcpu/0/temperature/2\",\"Text\":\"Core (Tctl/Tdie)\",\"Value\":\"50.0 C\"}" + Fan(0, "CPU Fan") + Fan(1, "System Fan #2") + "]}";
+            else if (id != null) pct[id.EndsWith("1") ? 1 : 0] = v == "null" ? "40" : v;
+            var b = Encoding.UTF8.GetBytes(s); c.Response.ContentType = "application/json"; c.Response.OutputStream.Write(b, 0, b.Length); c.Response.Close(); } catch (Exception) { } }
+    }
+}
+'@
+Add-Type -OutputAssembly "$Work\bin\OpenRGB.exe" -OutputType ConsoleApplication -TypeDefinition 'static class Rgb { static void Main() { var l = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 6742); l.Start(); while (true) l.AcceptTcpClient().Close(); } }'
+$orgb = Join-Path $env:ProgramFiles 'OpenRGB'
+if (Test-Path $orgb) { throw 'OpenRGB is already on this machine' }
+New-Item -ItemType Directory -Force $orgb, "$env:APPDATA\OpenRGB" | Out-Null
+Copy-Item "$Work\bin\OpenRGB.exe" $orgb
+foreach ($f in 'Configuration.json', 'Evening.orp') { Set-Content "$env:APPDATA\OpenRGB\$f" "mine: $f" }
+$lights = Get-Hashes "$env:APPDATA\OpenRGB"
+
+function Add-Tools([string]$root) {
+    $d = "$root\glassdeck-main\tools\LibreHardwareMonitor"
+    New-Item -ItemType Directory -Force $d | Out-Null
+    Copy-Item "$Work\bin\LibreHardwareMonitor.exe" -Destination $d
+    [IO.File]::WriteAllText("$d\mine.txt", 'mine')
+}
+
+# ------------------------------------------------------ 0.1.0, as used
+function Install-Old([string]$root) {
+    Expand-Download $OldZip $root
+    Add-Tools $root
+    $pc = "$root\glassdeck-main\pc"
+    Open-Cmd "$pc\install.cmd"
+    $h = Wait-Hello
+    Check ($h.version -eq '0.1.0' -and -not $h.id) '0.1.0 runs'
+    Stop-GlassDeck
+    $text = [IO.File]::ReadAllText("$pc\config.json") -replace '("pin"\s*:\s*)"\d{6}"', "`$1`"$pin`""
+    [IO.File]::WriteAllText("$pc\config.json", $text, (New-Object Text.UTF8Encoding $true))
+    Start-ScheduledTask -TaskName GlassDeck
+    $null = Wait-Hello
+    # the rest as the tablet changes it
+    $null = Ask POST '/control' @{ type = 'fancurve'; value = '{"id":"quiet","name":"Night","source":"cpu","points":[[35,25],[62,44],[83,100]]}' }
+    $null = Ask POST '/control' @{ type = 'fan'; value = 'quiet' }
+    $null = Ask POST '/control' @{ type = 'pumpheader'; value = '/lpc/it8689e/0/control/1' }
+    $null = Ask POST '/control' @{ type = 'pump'; value = 'standard' }
+    $null = Ask POST '/rename' @{ page = 'media'; name = "Sch${u}ler TV" }
+    $null = Ask POST '/rename' @{ id = 'discord'; name = 'Friends' }
+    $apps = Ask GET '/apps'
+    $app = $apps | Select-Object -First 1
+    if ($app.id) { $null = Ask PUT '/tile' @{ page = 'media'; index = 11; tile = @{ appId = $app.id; name = 'My own tile' } } } else { Write-Host '    (no installed apps here, so no tile of its own)' }
+    $null = Invoke-RestMethod -Method Post "http://127.0.0.1:8787/sound/upload?name=horn.wav" -Headers @{ 'X-Deck-Pin' = $pin } -InFile $script:wav -ContentType 'application/octet-stream'
+    $script:sound = @((Ask GET '/sounds').items)[0].file
+    $null = Ask POST '/sound' @{ op = 'update'; file = $script:sound; name = 'Airhorn!'; volume = 35; color = '#FF9F0A' }
+    $null = Ask POST '/sound' @{ op = 'volume'; value = 55 }
+    $c = Read-Json "$pc\config.json"
+    Check ($c.pin -ceq $pin -and $c.controls.cooling.fanMode -eq 'quiet' -and $c.controls.cooling.pumpMode -eq 'standard' -and @($c.controls.cooling.pumpIds)[0] -eq '/lpc/it8689e/0/control/1' `
+        -and $c.soundboard.volume -eq 55 -and @($c.pages | Where-Object { $_.title -eq "Sch${u}ler TV" }).Count -eq 1) '0.1.0 saved the PIN, fans, pump, layout and sounds'
+}
+$script:wav = @(Get-ChildItem (Join-Path $PSScriptRoot 'sounds') -Filter *.wav)[0].FullName
+
+Write-Host "`n=== 0.1.0, installed and used"
+Install-Old $oldRoot
+$oldHello = Ask GET '/hello'
+$before = Read-Json $config
+$files = Get-Hashes $oldPc
+$tools = Get-Hashes "$oldRoot\glassdeck-main\tools"
+Test-One $oldPc 'before the update'
+Test-Kept $before 'before the update'
+
+Write-Host "`n=== the update"
+Expand-Download $NewZip $newRoot
+$newVersion = [regex]::Match([IO.File]::ReadAllText("$newPc\GlassDeck.ps1"), "\`$Version\s*=\s*'([^']+)'").Groups[1].Value
+$rgb = @(Get-Process OpenRGB)
+Open-Cmd "$newPc\install.cmd"
+$h = Wait-Hello
+Check ($h.version -eq $newVersion -and $newVersion -ne '0.1.0') "$newVersion runs"
+Test-One $oldPc 'after the update'
+Test-Kept $before 'after the update'
+Check ($h.mac -and $h.mac -eq $oldHello.mac) 'a tablet paired with 0.1.0 recognises its PC'
+$pair = Ask GET '/pair'
+Check ([bool]$pair.key -and (Test-Proof $pair)) 'and gets a key that the PC can prove'
+
+$backups = Get-Backups $oldRoot
+Check ($backups.Count -eq 1) 'there is one backup, with a way back'
+$backup = $backups[0]
+Check ((Split-Path $backup -Leaf) -eq 'GlassDeck 0.1.0 (before update)') "it's called $(Split-Path $backup -Leaf)"
+$kept = Get-Hashes "$backup\pc"
+$differ = @($files.Keys | Where-Object { $kept[$_] -ne $files[$_] })
+if ($differ.Count) { Write-Host "    differ: $($differ -join ', ')" }
+Check (-not $differ.Count) "all $($files.Count) old files are in it, unchanged"
+$kept = Get-Hashes "$backup\OpenRGB settings"
+Check (-not @($lights.Keys | Where-Object { $kept[$_] -ne $lights[$_] }).Count) "and OpenRGB's settings"
+$still = @(Get-Process OpenRGB)
+Check ($rgb.Count -eq 1 -and $still.Count -eq 1 -and $still[0].Id -eq $rgb[0].Id) 'OpenRGB kept running, so the lights kept their colours'
+
+function Test-Outside([string]$when) {
+    $now = Get-Hashes "$oldRoot\glassdeck-main\tools"
+    $bad = @($tools.Keys | Where-Object { $now[$_] -ne $tools[$_] })
+    $now = Get-Hashes "$env:APPDATA\OpenRGB"
+    $bad += @($lights.Keys | Where-Object { $now[$_] -ne $lights[$_] })
+    if ($bad.Count) { Write-Host "    differ: $($bad -join ', ')" }
+    Check (-not $bad.Count) "$when the sensor program and OpenRGB's settings are unchanged"
+}
+Test-Outside 'after the update'
+$null = Ask POST '/sound' @{ op = 'volume'; value = 61 }
+Check ((Read-Json $config).soundboard.volume -eq 61) 'the new version can save its settings'
+$null = Ask POST '/sound' @{ op = 'volume'; value = 55 }
+
+Write-Host "`n=== install.cmd from the ZIP a second time"
+$after = Read-Json $config
+Open-Cmd "$newPc\install.cmd"
+$null = Wait-Hello
+Test-One $oldPc 'after the second run'
+Test-Kept $after 'after the second run'
+Check ((Get-Backups $oldRoot).Count -eq 1) 'it made no second backup'
+$kept = Get-Hashes "$backup\pc"
+Check (-not @($files.Keys | Where-Object { $kept[$_] -ne $files[$_] }).Count) 'and left the first one alone'
+Check (Test-Proof $pair) 'the tablet still recognises the PC'
+
+Write-Host "`n=== going back"
+Open-Cmd "$backup\$goBack" 'no', ''
+Check ((Ask GET '/hello').version -eq $newVersion -and -not @(Get-Lost $after (Read-Json $config)).Count) 'answering no changes nothing'
+Open-Cmd "$backup\$goBack" 'yes', ''
+Check ([IO.File]::ReadAllText("$Work\out.txt") -match "PIN $pin and tap Connect") 'it says how to connect the tablet again'
+$h = Wait-Hello
+Check ($h.version -eq '0.1.0') '0.1.0 runs again'
+Test-One $oldPc 'after going back'
+Test-Kept $before 'after going back'
+$now = Read-Json $config
+foreach ($k in 'pcId', 'pairKey') { $now.PSObject.Properties.Remove($k) }   # kept for the next update; 0.1.0 ignores them
+$more = @(Get-Lost $now $before)
+if ($more.Count) { Write-Host "    new: $($more -join ', ')" }
+Check (-not $more.Count) 'and nothing else is in the settings'
+Check (Test-Path -LiteralPath "$oldPc\config.newer.json") 'the newer settings are kept beside them'
+Test-Outside 'after going back'
+
+Write-Host "`n=== updating again, then deleting the download"
+Open-Cmd "$newPc\install.cmd"
+$h = Wait-Hello
+Check ($h.version -eq $newVersion) "$newVersion runs again"
+Test-One $oldPc 'after updating again'
+Test-Kept $before 'after updating again'
+Check (Test-Proof $pair) 'a tablet paired before going back still recognises the PC'
+Remove-Item -LiteralPath $newRoot -Recurse -Force
+Stop-GlassDeck
+Start-ScheduledTask -TaskName GlassDeck
+$h = Wait-Hello
+Check ($h.version -eq $newVersion) 'it starts without the download'
+Test-Kept $before 'without the download'
+
+Write-Host "`n=== the new ZIP extracted over the old folder"
+Stop-GlassDeck
+Unregister-ScheduledTask -TaskName GlassDeck -Confirm:$false
+Get-Process LibreHardwareMonitor -ErrorAction SilentlyContinue | Stop-Process -Force
+$overRoot = Join-Path $Work 'Over'
+Remove-Item -LiteralPath (Join-Path ([Environment]::GetFolderPath('MyMusic')) 'GlassDeck Sounds') -Recurse -Force -ErrorAction SilentlyContinue
+Install-Old $overRoot
+$config = "$overRoot\glassdeck-main\pc\config.json"
+$before = Read-Json $config
+$z = [IO.Compression.ZipFile]::OpenRead($NewZip)
+foreach ($e in $z.Entries | Where-Object { $_.Name }) {
+    $to = Join-Path $overRoot $e.FullName
+    New-Item -ItemType Directory -Force (Split-Path $to) | Out-Null
+    [IO.Compression.ZipFileExtensions]::ExtractToFile($e, $to, $true)
+}
+$z.Dispose()
+Open-Cmd "$overRoot\glassdeck-main\pc\install.cmd"
+$h = Wait-Hello
+Check ($h.version -eq $newVersion) "$newVersion runs"
+Test-One "$overRoot\glassdeck-main\pc" 'extracted over it,'
+Test-Kept $before 'extracted over it,'
+Check ((Get-Backups $overRoot).Count -eq 0) "it doesn't offer a way back that it can't keep"
+Check (-not @(Get-Lost $before (Read-Json "$overRoot\glassdeck-main\pc\config.before-update.json")).Count) 'but keeps the settings from before'
+
+Stop-GlassDeck
+Write-Host "`nThe update loses nothing, and there is a way back"
