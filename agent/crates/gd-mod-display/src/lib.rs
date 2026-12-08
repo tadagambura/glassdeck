@@ -24,11 +24,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use futures::StreamExt;
 use gd_core::{
     CallCtx, CapStatus, Capability, Host, MethodSpec, Module, ReleaseReason, Risk, RpcError, StreamConn, async_trait,
 };
 use serde_json::{Value, json};
 use tokio::io::AsyncReadExt;
+use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
 pub const SCHEMAS: &str = include_str!("../../../../protocol/v1/display.schema.json");
@@ -428,10 +430,23 @@ impl DisplayModule {
                 // only once frames flow: changing the layout while the encoder
                 // is still connecting to the new monitor ends the stream
                 let live = CancellationToken::new();
+                let moved = Arc::new(Notify::new());
                 if let Some((dc, prev)) = keep.clone() {
-                    tokio::spawn(when_live(live.clone(), e2.stop.clone(), place_virtual(dc, prev, side)));
+                    let (moved, ended) = (moved.clone(), e2.stop.clone());
+                    tokio::spawn(when_live(live.clone(), e2.stop.clone(), async move {
+                        // listen first, so our own change is heard too
+                        let changes = dc.changes().await;
+                        place_virtual(dc, prev, side).await;
+                        match changes {
+                            Ok(c) => tell_moves(c, moved, ended).await,
+                            Err(e) => {
+                                tracing::warn!(%e, "can't follow layout changes");
+                                moved.notify_one();
+                            }
+                        }
+                    }));
                 }
-                run(conn, &vm2, kind, width, height, q, &e2.stop, &live).await;
+                run(conn, &vm2, kind, width, height, q, &e2.stop, &live, &moved).await;
                 e2.stop.cancel();
                 vm2.stop().await;
                 if let Some((dc, prev)) = keep {
@@ -485,9 +500,10 @@ async fn run(
     q: Quality,
     stop: &CancellationToken,
     live: &CancellationToken,
+    moved: &Notify,
 ) {
     let mut input = input::Input::new(width, height);
-    stream(conn, vm, &mut input, kind, width, height, q, stop, live).await;
+    stream(conn, vm, &mut input, kind, width, height, q, stop, live, moved).await;
     input.release_all(vm).await;
 }
 
@@ -571,6 +587,28 @@ async fn place_virtual(dc: Arc<layout::DisplayConfig>, prev: Vec<layout::ApplyLo
     tracing::warn!("the extra display never showed up in GNOME's layout");
 }
 
+/// How long the layout must be quiet before the capture restarts: one change
+/// can send several signals.
+const LAYOUT_QUIET: Duration = Duration::from_millis(300);
+
+/// Tells the stream when the screens were rearranged. After any layout change
+/// Mutter (seen on 50.1) sends a virtual monitor's running capture nothing
+/// more, neither windows nor the pointer, until the capture starts again.
+async fn tell_moves<S: futures::Stream + Unpin>(mut changes: S, moved: Arc<Notify>, ended: CancellationToken) {
+    loop {
+        tokio::select! {
+            () = ended.cancelled() => return,
+            c = changes.next() => if c.is_none() { return },
+        }
+        while let Ok(c) = tokio::time::timeout(LAYOUT_QUIET, changes.next()).await {
+            if c.is_none() {
+                break;
+            }
+        }
+        moved.notify_one();
+    }
+}
+
 /// After the Extra Display monitor is gone, makes sure the real screens are
 /// exactly as before it started (GNOME normally restores its saved layout;
 /// this covers the times it doesn't).
@@ -640,6 +678,7 @@ async fn stream(
     q: Quality,
     stop: &CancellationToken,
     live: &CancellationToken,
+    moved: &Notify,
 ) {
     let bye = |reason: &str| json_msg(msg::BYE, &json!({ "reason": reason }));
     let mut abr = abr::Abr::new(q.max_kbps);
@@ -656,6 +695,7 @@ async fn stream(
     let mut need_key = true;
     let mut buf = vec![0u8; 256 * 1024];
     let mut heard = Instant::now();
+    let mut sent = 0u64;
     let mut tick = tokio::time::interval(Duration::from_secs(1));
     let reason = loop {
         let mut aus = Vec::new();
@@ -669,6 +709,15 @@ async fn stream(
                 Liveness::Fine => {}
                 Liveness::Release => input.release_all(vm).await,
                 Liveness::Gone => break Some("The deck stopped answering."),
+            },
+            _ = moved.notified() => match encoder::Encoder::spawn(kind, vm.node, width, height, q.max_fps, abr.kbps()) {
+                Ok(e) => {
+                    tracing::info!("extra display: the screens were rearranged, capture restarted");
+                    enc = e;
+                    split = h264::AuSplitter::default();
+                    need_key = true;
+                }
+                Err(e) => tracing::warn!(%e, "couldn't restart the capture after the screens were rearranged"),
             },
             m = conn.input.recv() => match m {
                 Some(text) => {
@@ -716,7 +765,10 @@ async fn stream(
             }
             let m = frame(if key { msg::KEY } else { msg::DELTA }, t0.elapsed().as_micros() as u64, &au);
             match conn.out.try_send(m) {
-                Ok(()) => live.cancel(),
+                Ok(()) => {
+                    sent += 1;
+                    live.cancel();
+                }
                 // the deck is behind: drop frames until the next key frame
                 Err(tokio::sync::mpsc::error::TrySendError::Full(_)) => need_key = true,
                 Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) => {
@@ -726,6 +778,7 @@ async fn stream(
             }
         }
     };
+    tracing::info!(frames = sent, seconds = t0.elapsed().as_secs(), "extra display: video sent");
     if let Some(r) = reason {
         tracing::info!(reason = r, "extra display stream ended");
         let _ = tokio::time::timeout(Duration::from_secs(1), conn.out.send(bye(r))).await;
@@ -909,6 +962,27 @@ mod tests {
         let task = tokio::spawn(when_live(live, ended.clone(), async { panic!("placed after the end") }));
         ended.cancel();
         assert!(!task.await.expect("placement task"));
+    }
+
+    /// Several signals from one change restart the capture once; the next
+    /// change restarts it again.
+    #[tokio::test(start_paused = true)]
+    async fn each_layout_change_restarts_the_capture_once() {
+        let (tx, rx) = futures::channel::mpsc::unbounded::<()>();
+        let (moved, ended) = (Arc::new(Notify::new()), CancellationToken::new());
+        let task = tokio::spawn(tell_moves(rx, moved.clone(), ended.clone()));
+        let waits = |d| tokio::time::timeout(Duration::from_millis(d), moved.notified());
+        assert!(waits(5_000).await.is_err(), "restarted without a change");
+        for _ in 0..2 {
+            for _ in 0..3 {
+                tx.unbounded_send(()).expect("signal");
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            assert!(waits(1_000).await.is_ok(), "a change was missed");
+            assert!(waits(5_000).await.is_err(), "one change restarted it twice");
+        }
+        ended.cancel();
+        task.await.expect("ends with the display");
     }
 
     #[test]
