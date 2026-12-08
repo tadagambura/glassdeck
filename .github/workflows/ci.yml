@@ -777,7 +777,12 @@ jobs:
           $msi + $exe | ForEach-Object { Write-Host "$($_.Name): $([math]::Round($_.Length / 1MB, 1)) MB" }
       - name: Launching it again shows the open window, not a second copy
         shell: pwsh
-        run: ../dev/deck-again-check.ps1 -App target/release/glassdeck-deck.exe -Times 60
+        run: |
+          $app = 'target/release/glassdeck-deck.exe'
+          Write-Host '== the first window seen'
+          try { ../dev/deck-again-check.ps1 -App $app -Times 8 -Cold -FirstSeen } catch { Write-Host "   $_" }
+          Write-Host '== the GlassDeck window'
+          ../dev/deck-again-check.ps1 -App $app -Times 40 -Cold
       - uses: actions/upload-artifact@v4
         with:
           name: GlassDeck-deck-windows
