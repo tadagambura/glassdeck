@@ -8,8 +8,10 @@
       LibreHardwareMonitor  temperatures, fan speeds, fan modes and the AIO pump
       OpenRGB               lighting (fans, RAM, motherboard, graphics card)
     Pass -NoExtras to skip them.
+  An older GlassDeck in another folder is updated there (install.update.ps1);
+  -OldVersion is where that put the copy of the old one.
 #>
-param([switch]$NoExtras)
+param([switch]$NoExtras, [string]$OldVersion)
 $ErrorActionPreference = 'Stop'
 $here = $PSScriptRoot
 $server = Join-Path $here 'GlassDeck.ps1'
@@ -18,6 +20,18 @@ $me = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]:
 if (-not $me.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
     $extra = if ($NoExtras) { ' -NoExtras' } else { '' }
     Start-Process powershell.exe -Verb RunAs -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`"$extra"
+    return
+}
+
+. (Join-Path $here 'install.update.ps1')
+try { $update = Update-GlassDeck $here }
+catch {
+    Write-Host "  $($_.Exception.Message)" -ForegroundColor Red
+    Read-Host 'Press Enter to close' | Out-Null
+    exit 1
+}
+if ($update) {
+    & (Join-Path $update.Pc 'install.ps1') -NoExtras:$NoExtras -OldVersion $update.Old
     return
 }
 
@@ -132,9 +146,12 @@ if (-not $NoExtras) {
             Start-Process msiexec.exe -ArgumentList "/i `"$msi`" /qn /norestart" -Wait
             Remove-Item $msi -ErrorAction SilentlyContinue
         }
-        if (Test-Path $orgbExe) {
+        $orgbArgs = '--server --server-host 127.0.0.1 --startminimized'
+        if (Test-LightingRunning $orgbExe $orgbArgs) {
+            Write-Host '  Lighting is running already.' -ForegroundColor Green
+        } elseif (Test-Path $orgbExe) {
             Get-Process OpenRGB -ErrorAction SilentlyContinue | Stop-Process -Force
-            Register-Helper 'GlassDeck Lighting' $orgbExe '--server --server-host 127.0.0.1 --startminimized'
+            Register-Helper 'GlassDeck Lighting' $orgbExe $orgbArgs
             Write-Host '  Lighting is ready.' -ForegroundColor Green
         } else { [void]$notes.Add("OpenRGB didn't install. Lighting won't work until it's at $orgbExe.") }
     } catch {
@@ -152,6 +169,8 @@ if (-not $NoExtras) {
 & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $server -SelfTest | Out-Null
 Stop-ScheduledTask -TaskName 'GlassDeck' -ErrorAction SilentlyContinue
 Start-ScheduledTask -TaskName 'GlassDeck'
+if ($OldVersion) { [void]$notes.Add("The old version is in $OldVersion. If something doesn't work, double-click 'Go back to this version' there.") }
+if (-not (Wait-GlassDeck $here)) { [void]$notes.Add("GlassDeck doesn't answer yet. Restart the PC. If that doesn't help, run start.cmd in $here to see why.") }
 
 $pin = (Get-Content $cfg -Raw | ConvertFrom-Json).pin
 $ips = @(Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -notlike '127.*' -and $_.IPAddress -notlike '169.254.*' }).IPAddress
