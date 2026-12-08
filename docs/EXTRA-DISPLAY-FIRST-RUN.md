@@ -4,11 +4,24 @@ For Tao. It takes about 15 minutes. The tablet becomes one more monitor for your
 
 You can stop at any point. **If anything looks wrong, restart the PC: the extra monitor is always gone after a restart.**
 
+## If a screen goes black
+
+Read this first, and take a photo of it. You can't read it on a black screen.
+
+Wait 10 seconds first. Then do these in order, until the picture is back:
+
+1. Press **Stop** on the tablet. Or close the GlassDeck app and wait 15 seconds.
+2. On the PC's keyboard, press **Windows + Ctrl + Shift + B**.
+3. Press **Windows + P**, then **P** again until the picture is back, then **Enter**.
+4. Hold the PC's power button until it's off. Turn it on again.
+
+After that, don't start Extra Display again, and tell Tada. To remove it, run `install.cmd` again and answer **no** to Extra Display.
+
 ## Before you start
 
 - [ ] Save your work and close your games.
 - [ ] The tablet has the new GlassDeck app, and is on the same Wi-Fi as the PC.
-- [ ] Take a photo of the list under "If a screen goes black" below. You can't read it on a black screen.
+- [ ] You have a photo of the list above.
 
 ## 1. Set it up on the PC (once)
 
@@ -39,17 +52,6 @@ Something that doesn't react to touch may be running as administrator. Windows b
 - [ ] Tap the small line at the top, then **Stop**, then **Tap again to stop**. Or press Back twice.
 
 *What should happen:* the tablet shows GlassDeck again, and your windows go back to your own monitors. If one seems to be gone, click it in the taskbar. Your monitors may flicker once here too.
-
-## If a screen goes black
-
-Wait 10 seconds first. Then do these in order, until the picture is back:
-
-1. Press **Stop** on the tablet. Or close the GlassDeck app and wait 15 seconds.
-2. On the PC's keyboard, press **Windows + Ctrl + Shift + B**.
-3. Press **Windows + P**, then **P** again until the picture is back, then **Enter**.
-4. Hold the PC's power button until it's off. Turn it on again.
-
-After that, don't start Extra Display again, and tell Tada. To remove it, run `install.cmd` again and answer **no** to Extra Display.
 
 ## Tell Tada afterwards
 
