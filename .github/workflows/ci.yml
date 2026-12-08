@@ -60,6 +60,19 @@ jobs:
           Repair-SoundDefaults
           if (Test-Path $SoundTest) { throw 'The note was kept after the restart' }
 
+      - name: Going back or uninstalling names the apps that are still turned down
+        run: |
+          . .\pc\install.sound.ps1
+          $pc = Join-Path $env:RUNNER_TEMP 'Tao [1]\pc'
+          [void][IO.Directory]::CreateDirectory($pc)
+          foreach ($f in 'GlassDeck.Audio.cs', 'GlassDeck.Mix.cs') { [IO.File]::Copy("$PWD\pc\$f", "$pc\$f") }
+          if (Restore-AppVolumes $pc 6>&1) { throw 'Nothing was turned down, so it should say nothing' }
+          [IO.File]::WriteAllText("$pc\app-volumes.txt", "0.6`t0.5`t1`t{0.0.0.00000000}.{x}|spotify`r`n")
+          $said = (Restore-AppVolumes $pc 3>&1 6>&1 | Out-String)
+          $said
+          if ($said -notmatch 'spotify: 60' -or $said -match "Couldn't") { throw 'It should name spotify and its own level' }
+          if (-not [IO.File]::Exists("$pc\app-volumes.txt")) { throw 'The note has to stay for a closed app' }
+
       - name: Voice chat mixer (no sound hardware needed)
         run: |
           Add-Type -Path pc\GlassDeck.Audio.cs, pc\GlassDeck.Mix.cs, dev\mix-tests.cs -IgnoreWarnings

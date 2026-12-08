@@ -19,14 +19,8 @@ foreach ($t in 'GlassDeck Sensors', 'GlassDeck Lighting') {
     Get-NetFirewallRule -DisplayName $t -ErrorAction SilentlyContinue | Remove-NetFirewallRule
 }
 # apps that PC audio turned down get their own volume back
-$volumes = Join-Path $PSScriptRoot 'app-volumes.txt'
-if (Test-Path $volumes) {
-    try {
-        Add-Type -Path (Join-Path $PSScriptRoot 'GlassDeck.Audio.cs'), (Join-Path $PSScriptRoot 'GlassDeck.Mix.cs') -IgnoreWarnings
-        (New-Object GlassDeckPcLevel (New-Object GlassDeckWindowsApps), $volumes).Tick()
-    } catch { }
-    if (Test-Path $volumes) { Write-Host 'Some apps were closed and may still be quiet: turn them up in Settings > System > Sound > Volume mixer.' -ForegroundColor DarkYellow }
-}
+. (Join-Path $PSScriptRoot 'install.sound.ps1')
+Restore-AppVolumes $PSScriptRoot
 # Extra Display: its driver, task, helper and firewall rule
 . (Join-Path $PSScriptRoot 'install.display.ps1')
 try { Remove-GlassDeckDisplay } catch { Write-Warning "Extra Display wasn't removed completely: $($_.Exception.Message)" }
