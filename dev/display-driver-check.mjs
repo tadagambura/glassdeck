@@ -73,7 +73,14 @@ try {
   t.send({ t: 'pointer', x: 0.5, y: 0.5, buttons: 0 }); await sleep(300);
   let c = cursor();
   ok(Math.abs(c[0] - vx - 640) <= 1 && Math.abs(c[1] - vy - 400) <= 1, `the pointer is in its middle (${c})`);
+  // Which capture this is matters: Desktop Duplication, as on a real graphics
+  // card, reports the pointer apart from the picture. GDI capture doesn't.
+  const how = ps('-Command', `(Get-CimInstance Win32_Process -Filter "Name='ffmpeg.exe'").CommandLine`).stdout;
+  console.log(`   captured with ${how.includes('ddagrab') ? 'Desktop Duplication' : how.includes('gdigrab') ? 'GDI' : `? ${how}`}, ${how.includes('nvenc') ? 'NVENC' : 'x264'}`);
   await sleep(700);
+  const n0 = t.frames().length; await sleep(4000);
+  const fps = (t.frames().length - n0) / 4;
+  ok(fps > 15, `a still screen keeps sending pictures, so their gaps say something about the network (${fps} a second)`);
   const here = picture(t);
   t.send({ t: 'pointer', x: 0.25, y: 0.25, buttons: 0 }); await sleep(1000);
   const away = picture(t);
