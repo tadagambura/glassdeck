@@ -469,6 +469,12 @@ jobs:
           $w = Start-Process powershell -PassThru -WindowStyle Hidden -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File dev\input-window.ps1 -Log `"$log`""
           node dev/display-input-check.mjs $pin $log
           if ($LASTEXITCODE) { $code = 1; Get-Content $log -Tail 60 }
+          # the tablet app's own code as the tablet
+          $jdk = "$env:JAVA_HOME_17_X64\bin"
+          $src = 'android\src\io\github\tadagambura\glassdeck'
+          & "$jdk\javac" -encoding UTF-8 -d "$env:RUNNER_TEMP\meet" "$src\Wire.java" "$src\Trackpad.java" "$src\DisplayKeys.java" "$src\DisplayLink.java" android\test\io\github\tadagambura\glassdeck\MeetTest.java
+          & "$jdk\java" -cp "$env:RUNNER_TEMP\meet" io.github.tadagambura.glassdeck.MeetTest $pin $log
+          if ($LASTEXITCODE) { $code = 1 }
           Stop-Process -Id $w.Id -Force -ErrorAction SilentlyContinue
           if ($p.HasExited) { Write-Host 'The server died'; $code = 1 }
           Start-Sleep 2
