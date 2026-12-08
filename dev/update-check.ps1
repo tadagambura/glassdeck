@@ -40,6 +40,26 @@ function Open-Cmd([string]$file, [string[]]$answers = (@('no') * 20), [int]$code
     if ($p.ExitCode -ne $code) { throw "FAILED: $file ended with $($p.ExitCode), not $code" }
 }
 
+# A double-click, and somebody who closes the window when it asks about Extra Display.
+function Close-AtQuestion([string]$file) {
+    Write-Host "--- $file, closed at the question"
+    $out = "$Work\closed.txt"
+    $i = New-Object Diagnostics.ProcessStartInfo 'cmd.exe', "/d /s /c `"`"$file`" > `"$out`" 2>&1`""
+    $i.UseShellExecute = $false
+    $i.RedirectStandardInput = $true               # open, but nobody types
+    $p = [Diagnostics.Process]::Start($i)
+    $asked = $false
+    for ($n = 0; $n -lt 240 -and -not $asked -and -not $p.HasExited; $n++) {
+        Start-Sleep 1
+        $asked = [bool](Select-String -LiteralPath $out -Pattern 'Extra Display (optional)' -SimpleMatch -Quiet)
+    }
+    Start-Sleep 2
+    $waiting = -not $p.HasExited
+    if ($waiting) { & taskkill /t /f /pid $p.Id | Out-Null }
+    Get-Content $out | ForEach-Object { Write-Host "    $_" }
+    Check ($asked -and $waiting) 'the installer was waiting for an answer'
+}
+
 function Ask([string]$method, [string]$path, $body, [string]$with = $pin) {
     $a = @{ Method = $method; Uri = "http://127.0.0.1:8787$path"; Headers = @{ 'X-Deck-Pin' = $with }; TimeoutSec = 30 }
     if ($body) { $a.Body = [Text.Encoding]::UTF8.GetBytes((ConvertTo-Json $body -Depth 10 -Compress)); $a.ContentType = 'application/json' }
@@ -107,6 +127,7 @@ function Test-One([string]$pc, [string]$when) {
 }
 
 function Test-Kept($before, [string]$when) {
+    Start-Sleep 7       # long enough to save a wrong fan or pump mode (two readings, 2 s apart)
     $lost = @(Get-Lost $before (Read-Json $config))
     if ($lost.Count) { $lost | ForEach-Object { Write-Host "    lost: $_" } }
     Check (-not $lost.Count) "$when every setting is still there"
@@ -127,7 +148,10 @@ New-Item -ItemType Directory -Force $Work, "$Work\bin" | Out-Null
 Add-Type -OutputAssembly "$Work\bin\LibreHardwareMonitor.exe" -OutputType ConsoleApplication -TypeDefinition @'
 using System; using System.Net; using System.Text;
 static class Lhm {
-    static readonly string[] pct = { "40", "40" };        // remembers what it's told, or GlassDeck thinks another program drives the fans
+    // Remembers what it's told. 55 is the board's own speed, also after a restart:
+    // far from the curve (36) and the pump's standard (80), so a server that
+    // takes it for another program's choice loses its mode, and the test sees it.
+    static readonly string[] pct = { "55", "55" };
     static string Fan(int i, string name) { string id = "/lpc/it8689e/0/";
         return ",{\"SensorId\":\"" + id + "fan/" + i + "\",\"Text\":\"" + name + "\",\"Value\":\"1000 RPM\"},{\"SensorId\":\"" + id + "control/" + i + "\",\"Text\":\"" + name + "\",\"Value\":\"" + pct[i] + ".0 %\"}"; }
     static void Main() {
@@ -135,7 +159,7 @@ static class Lhm {
         while (true) { var c = l.GetContext(); try {
             string s = "{\"result\":\"ok\"}", id = c.Request.QueryString["id"], v = c.Request.QueryString["value"];
             if (c.Request.Url.AbsolutePath == "/data.json") s = "{\"Children\":[{\"SensorId\":\"/amdcpu/0/temperature/2\",\"Text\":\"Core (Tctl/Tdie)\",\"Value\":\"50.0 C\"}" + Fan(0, "CPU Fan") + Fan(1, "System Fan #2") + "]}";
-            else if (id != null) pct[id.EndsWith("1") ? 1 : 0] = v == "null" ? "40" : v;
+            else if (id != null) pct[id.EndsWith("1") ? 1 : 0] = v == "null" ? "55" : v;
             var b = Encoding.UTF8.GetBytes(s); c.Response.ContentType = "application/json"; c.Response.OutputStream.Write(b, 0, b.Length); c.Response.Close(); } catch (Exception) { } }
     }
 }
@@ -279,6 +303,10 @@ Start-ScheduledTask -TaskName GlassDeck
 $h = Wait-Hello
 Check ($h.version -eq $newVersion) 'it starts without the download'
 Test-Kept $before 'without the download'
+Open-Cmd "$oldPc\install.cmd"
+$null = Wait-Hello
+Test-One $oldPc 'after running install.cmd where GlassDeck lives'
+Test-Kept $before 'after running install.cmd where GlassDeck lives'
 
 # Another PC, as far as GlassDeck can tell.
 function Clear-GlassDeck {
@@ -309,6 +337,12 @@ try {
     Test-One $halfPc 'after the failed update'
     Test-Kept $before 'after the failed update'
 } finally { $held.Close() }
+
+Write-Host "`n=== the window closed in the middle, then a second try"
+Close-AtQuestion "$newPc\install.cmd"
+Check ((Wait-Hello).version -eq $newVersion) "$newVersion runs although the installer never finished"
+Test-One $halfPc 'with the window closed'
+Test-Kept $before 'with the window closed'
 Open-Cmd "$newPc\install.cmd"
 Check ((Wait-Hello).version -eq $newVersion) 'the second try works'
 Test-One $halfPc 'after the second try'
