@@ -87,6 +87,21 @@ test('turn it on, set the levels, pick a mic', { skip }, async (t) => {
 
 const playing = async (get, file) => (await get('/state')).playing.find((p) => p.file === file);
 
+test('the check says what works and what does not', { skip }, async (t) => {
+  process.env.CHECK = 'bad';
+  const { page, shot } = await sound(t, 'on');
+  delete process.env.CHECK;
+  await page.waitForSelector('.mix[data-key="mix:pc"]');
+  await page.tap('[data-friends]');
+  await page.locator('#sheet [data-run]').tap();
+  await page.waitForFunction(() => document.querySelectorAll('#sheet .check.ok').length === 2 && document.querySelectorAll('#sheet .check.bad').length === 1);
+  assert.match(await page.textContent('#sheet .check.bad'), /Mic.*silent.*mute button/);
+  assert.match(await page.textContent('#sheet'), /came out of CABLE Output/);
+  await page.locator('#sheet [data-check]').scrollIntoViewIfNeeded();
+  await page.waitForTimeout(200);
+  await shot('sound-check');
+});
+
 test('pause, resume and replay on a playing pad', { skip }, async (t) => {
   const { page, get, shot } = await sound(t);
   const pad = page.locator('.pad[data-file="Sad trombone.mp3"]');

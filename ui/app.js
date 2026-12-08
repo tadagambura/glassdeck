@@ -440,7 +440,7 @@ function buildDashboard(sec, page) {
   add(aio, null, T.aio);
 
   const rgb = dcard('rgb', 'ctl', `<div class="c-row"><div class="c-head"><b class="c-title">${esc(T.rgb.name)}</b><span class="c-sub" data-sub></span></div>
-      <button class="pill-btn" data-headers type="button" hidden>Headers${SVG.chevron}</button></div>
+      <div class="lh-pills"><button class="pill-btn" data-headers type="button" hidden>Headers${SVG.chevron}</button><button class="pill-btn" data-effects type="button" hidden>Effects${SVG.chevron}</button></div></div>
     <div class="rgbbox">
       <div class="wheel" aria-label="Colour wheel"><i class="thumb"></i></div>
       <div class="rgbside">
@@ -449,7 +449,8 @@ function buildDashboard(sec, page) {
       </div>
     </div>`, null, 'dots');
   buildWheel(rgb);
-  attachPress(rgb.querySelector('[data-headers]'), { scale: false, tap: lightsSheet });
+  attachPress(rgb.querySelector('[data-headers]'), { scale: false, tap: () => lightsSheet() });
+  attachPress(rgb.querySelector('[data-effects]'), { scale: false, tap: () => effectsSheet() });
   add(rgb, null, T.rgb);
 
   const snd = dcard('snd', 'ctl', `<div class="c-head"><b class="c-title">${esc(T.snd.name)}</b><span class="c-sub">Media keys on the PC</span></div>
@@ -499,7 +500,8 @@ function showRgb(el, hex) {
   el.dataset.hex = hex;
 }
 
-function buildWheel(el) {
+// set: what to do with a picked colour, if not colouring everything
+function buildWheel(el, set = (hex) => setRgb(el, hex), start = S.state && S.state.rgb) {
   const wheel = el.querySelector('.wheel');
   const inp = el.querySelector('.hexin');
   let dragging = false;
@@ -520,7 +522,7 @@ function buildWheel(el) {
   const end = () => {
     if (!dragging) return;
     dragging = false; delete el.dataset.busy;
-    setRgb(el, el.dataset.hex);
+    set(el.dataset.hex);
   };
   wheel.addEventListener('pointerup', end);
   wheel.addEventListener('pointercancel', end);
@@ -528,13 +530,14 @@ function buildWheel(el) {
   const fromBox = () => {
     const hex = cleanHex(inp.value);
     if (!hex) { toast('Type a colour like #FF3B30', true); inp.value = `#${el.dataset.hex || ''}`; return; }
-    inp.blur(); showRgb(el, hex); setRgb(el, hex);
+    inp.blur(); showRgb(el, hex); set(hex);
   };
   inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') fromBox(); });
   inp.addEventListener('input', () => { const hex = cleanHex(inp.value); if (hex) { el.querySelector('.prev').style.background = `#${hex}`; } });
-  attachPress(el.querySelector('.setb'), { scale: false, tap: fromBox });
-  attachPress(el.querySelector('.offb'), { scale: false, tap: () => setRgb(el, '000000') });
-  const st = (S.state && S.state.rgb) || '64D2FF';
+  const setb = el.querySelector('.setb'), offb = el.querySelector('.offb');
+  if (setb) attachPress(setb, { scale: false, tap: fromBox });
+  if (offb) attachPress(offb, { scale: false, tap: () => set('000000') });
+  const st = start || '64D2FF';
   showRgb(el, cleanHex(st) || '64D2FF');
 }
 

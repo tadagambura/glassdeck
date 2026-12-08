@@ -22,8 +22,17 @@ let rgb = '64D2FF';
 const LIGHTS = process.env.LIGHTS || 'dark';
 const lightHeaders = ['D_LED1', 'D_LED2'].map((zone, i) => ({ device: 'B550M GAMING X WIFI6', type: 'motherboard', zone, name: '', leds: LIGHTS === 'unchecked' ? [2, 7][i] : 0, max: 1024, checked: false, empty: false }));
 let lightsBusyUntil = 0;
-const lights = () => ({ ready: true, ok: true, busy: Date.now() < lightsBusyUntil, error: '', room: 256, headers: lightHeaders });
-const lightsState = () => ({ headers: lightHeaders.length, dark: lightHeaders.filter((h) => !h.leds && !h.empty).length, unchecked: lightHeaders.filter((h) => h.leds && !h.checked).length });
+const lights = () => ({ ready: true, ok: true, busy: Date.now() < lightsBusyUntil, error: '', room: 256, headers: lightHeaders, effects: LIGHT_EFFECTS, parts: lightParts() });
+const LIGHT_EFFECTS = ['off', 'static', 'breathing', 'cycle', 'rainbow', 'wave'];
+const lightLooks = {};
+const lightParts = () => [
+  { device: 'Logitech G915', zone: '', type: 'keyboard', name: 'Logitech G915', leds: 117, effects: LIGHT_EFFECTS, count: [] },
+  ...lightHeaders.filter((h) => h.leds).map((h) => ({ device: h.device, zone: h.zone, type: h.type, name: h.name || h.zone, leds: h.leds, effects: LIGHT_EFFECTS, count: h.checked ? [] : ['rainbow', 'wave'] })),
+  { device: 'B550M GAMING X WIFI6', zone: '*', type: 'motherboard', name: 'Board', leds: 3, effects: LIGHT_EFFECTS.slice(0, 4), count: [] },
+  { device: 'GeForce RTX 4070', zone: '', type: 'gpu', name: 'GeForce RTX 4070', leds: 1, effects: LIGHT_EFFECTS.slice(0, 4), count: [] },
+].map((p) => ({ ...p, look: lightLooks[`${p.device}/${p.zone}`] || null }));
+const lightsShown = () => { const e = [...new Set(lightParts().map((p) => (p.look ? p.look.effect : '')))]; return e.length > 1 ? 'mixed' : e[0]; };
+const lightsState = () => ({ parts: lightParts().length, effect: lightsShown(), headers: lightHeaders.length, dark: lightHeaders.filter((h) => !h.leds && !h.empty).length, unchecked: lightHeaders.filter((h) => h.leds && !h.checked).length });
 const t0 = Date.now();
 
 const wave = (base, amp, period) => base + amp * Math.sin((Date.now() - t0) / period);
@@ -176,6 +185,16 @@ if (display) display.listen().catch((e) => console.log('no Extra Display:', e.me
 // voice chat: MIX=none has no virtual cable, MIX=old is a PC without /mix
 const cableOut = { id: 'c1', name: 'CABLE Input (VB-Audio Virtual Cable)' };
 const mix = { on: process.env.MIX === 'on', levels: { mic: 100, friends: 80, pc: 100 }, chosen: { mic: '', headset: '', cable: '' } };
+let checkAt = 0;
+function mixCheck() {
+  if (!checkAt) return null;
+  const t = Date.now() - checkAt, bad = process.env.CHECK === 'bad';
+  const line = (key, after, ok, no) => ({ key, state: t < after ? 'wait' : no ? 'bad' : 'ok', text: t < after ? (key === 'mic' ? 'Say something into your mic' : '') : no || ok });
+  return { done: t > 1200, lines: [
+    line('mic', 600, 'Your mic is heard: Microphone (HyperX Cloud II)', bad && 'Microphone (HyperX Cloud II) is on but silent. Check the mute button on the mic or headset, and Microphone in the mixer.'),
+    line('cable', 1200, 'The beep came out of CABLE Output (VB-Audio Virtual Cable). Pick that one in Discord.'),
+    line('head', 1200, "Sound is playing on Headset (HyperX Cloud II). If you didn't hear a beep, pick another headset above.")] };
+}
 const mixDevices = { mic: () => mixer.input.devices, headset: () => mixer.output.devices, cable: () => (process.env.MIX === 'none' ? [] : [cableOut]) };
 function mixState() {
   const side = (k) => {
@@ -186,7 +205,7 @@ function mixState() {
   };
   return { ok: true, installed: mixDevices.cable().length > 0, on: mix.on, ready: mix.on, levels: { ...mix.levels, headset: sounds.volume },
     peaks: mix.on ? { mic: Math.round(Math.random() * 60), friends: Math.round(Math.random() * 70) } : { mic: 0, friends: 0 }, gaps: { mic: 0, headset: 0 },
-    cable: side('cable'), mic: side('mic'), headset: side('headset') };
+    check: mixCheck(), cable: side('cable'), mic: side('mic'), headset: side('headset') };
 }
 
 function send(res, status, obj, type = 'application/json') {
@@ -278,6 +297,14 @@ http.createServer(async (req, res) => {
     if (key === 'POST /lights' && LIGHTS !== 'old') {
       const b = await body(req);
       console.log('lights', b.op, b.zone || '', b.at || b.leds || '', b.name || '');
+      if (b.op === 'look') {
+        const to = lightParts().filter((p) => b.all || (p.device === b.device && p.zone === b.zone));
+        const guess = to.find((p) => p.count.includes(b.effect));
+        if (guess) return send(res, 400, { error: `Check the number of LEDs on ${guess.name} first.` });
+        for (const p of to) lightLooks[`${p.device}/${p.zone}`] = { effect: p.effects.includes(b.effect) ? b.effect : b.effect === 'rainbow' ? 'cycle' : 'breathing', color: b.color, brightness: b.brightness, speed: b.speed };
+        lightsBusyUntil = Date.now() + 200;
+        return send(res, 200, { ok: true, message: '', lights: lights() });
+      }
       const h = lightHeaders.find((x) => x.device === b.device && x.zone === b.zone);
       if (b.op !== 'cancel' && !h) return send(res, 400, { error: "OpenRGB can't see that header right now." });
       if (b.op === 'set') Object.assign(h, { leds: b.leds, name: b.name || '', checked: true, empty: false });
@@ -311,6 +338,9 @@ http.createServer(async (req, res) => {
       if (b.op === 'on') {
         if (b.value && !mixState().installed) return send(res, 400, { error: 'There is no virtual microphone on this PC yet. Run install.cmd on the PC to add VB-CABLE.' });
         mix.on = b.value === true; playing.clear(); message = mix.on ? 'Friends can hear the soundboard' : 'Voice chat sound is off';
+      } else if (b.op === 'check') {
+        if (!mix.on) return send(res, 400, { error: 'Turn it on first.' });
+        checkAt = Date.now();
       } else if (b.op === 'level' && b.key === 'headset') sounds.volume = b.value;
       else if (b.op === 'level' && b.key in mix.levels) mix.levels[b.key] = b.value;
       else if (b.op === 'device' && b.key in mix.chosen) { mix.chosen[b.key] = b.id; message = (mixDevices[b.key]().find((d) => d.id === b.id) || { name: 'Follows Windows' }).name; }
