@@ -270,7 +270,7 @@ function friendsSheet() {
     <label class="switch"><span>Friends hear my mic and the soundboard</span><input type="checkbox" data-on></label>
     <div data-sides></div>
     <div class="mix-side" data-check hidden><div class="top"><b>Does it work?</b><button class="btn ghost" type="button" data-run>Check</button></div><div data-lines></div></div>
-    <p class="hint">In Discord, open Settings, Voice & Video, and pick <b>CABLE Output</b> as the input device. You only do this once. While this is on, GlassDeck keeps your mic open.</p>
+    <p class="hint">In Discord, open Settings, Voice & Video, pick <b>CABLE Output</b> as the input device and your headset as the output device, and turn noise suppression off: it can remove your sounds. You only do this once. While this is on, GlassDeck keeps your mic open.</p>
     <p class="hint">${VB_CREDIT}</p>`, { wide: true, onClose: () => clearInterval(timer) });
   const on = sh.querySelector('[data-on]');
   on.addEventListener('change', async () => { on.disabled = true; await mixOp({ op: 'on', value: on.checked }); on.disabled = false; draw(); });

@@ -7,8 +7,9 @@
   - installs and starts the free helpers the tablet uses, bound to this PC only:
       LibreHardwareMonitor  temperatures, fan speeds, fan modes and the AIO pump
       OpenRGB               lighting (fans, RAM, motherboard, graphics card)
+  - offers VB-CABLE, a virtual microphone, so friends hear the soundboard
   - offers Extra Display (the tablet as one more monitor), which needs a driver
-  Pass -NoExtras to skip the helpers and Extra Display.
+  Pass -NoExtras to skip the helpers, VB-CABLE and Extra Display.
   An older GlassDeck in another folder is updated there (install.update.ps1);
   -OldVersion is where that put the copy of the old one.
 #>
@@ -184,6 +185,14 @@ if (-not $NoExtras) {
 Start-ScheduledTask -TaskName 'GlassDeck'
 
 if (-not $NoExtras) {
+    # VB-CABLE, so friends hear the soundboard: asks first
+    try {
+        . (Join-Path $here 'install.sound.ps1')
+        Install-SoundCable $here $notes
+    } catch {
+        [void]$notes.Add("Couldn't set up VB-CABLE: $($_.Exception.Message)")
+    }
+
     # Extra Display: asks first, because it needs a driver
     try {
         . (Join-Path $here 'install.display.ps1')

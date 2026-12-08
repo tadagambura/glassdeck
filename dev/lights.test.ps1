@@ -271,6 +271,29 @@ try {
     [void](Set-AllLights '000000'); [void](Wait-Lights)
     Assert ((Get-LightsState).effect -eq 'off' -and (Changes) -contains '1103 LED_C2 mode=Static color=000000') 'all off'
 
+    # profiles
+    Assert (Refused @{ op = 'profile'; do = 'use'; name = 'Nothing' }) 'an unknown profile is refused'
+    Assert (Refused @{ op = 'profile'; do = 'save'; name = '  ' }) 'a profile needs a name'
+    Look 'D_LED1' 'breathing' 'FF0000'
+    Look '' 'static' '00FF00' 60 50 $kb
+    [void](Send @{ op = 'profile'; do = 'save'; name = 'Gaming' })
+    Assert ((Get-Lights).profile -eq 'Gaming' -and (Get-LightsState).profile -eq 'Gaming') 'saved, and it is the one showing'
+    Look '' 'static' '0000FF' 100 50 $kb
+    Assert ((Get-Lights).profile -eq '') 'a change means no profile is showing'
+    [void](Send @{ op = 'profile'; do = 'save'; name = 'Blue' })
+    Assert (@((Get-Lights).profiles) -join ',' -eq 'Gaming,Blue') 'two profiles'
+    Clear-Content $log
+    [void](Send @{ op = 'profile'; do = 'use'; name = 'Gaming' }); $l = Wait-Lights
+    Assert (-not $l.error -and $l.profile -eq 'Gaming' -and (Part $kb '').look.brightness -eq 60) "switched back: $($l.error)"
+    Assert ((Changes) -join '|' -eq "1101 $kb mode=Direct|1050 $kb n=104 colors=1 first=009900") "only the keyboard differs, so only that is sent: $((Changes) -join '|')"
+    Look '' 'static' 'FFFFFF' 100 50 $kb
+    $script:Config = ConvertTo-Json $script:Config -Depth 20 | ConvertFrom-Json
+    Assert ((@(Get-LightProfiles)[0].looks | Where-Object { $_.device -eq $kb }).color -eq '00FF00') "changing a light doesn't change the saved profile"
+    [void](Send @{ op = 'profile'; do = 'save'; name = 'gaming' })
+    Assert (@((Get-Lights).profiles) -join ',' -eq 'gaming,Blue' -and (Get-Lights).profile -eq 'gaming') 'the same name replaces it'
+    [void](Send @{ op = 'profile'; do = 'delete'; name = 'gaming' })
+    Assert (@((Get-Lights).profiles) -join ',' -eq 'Blue' -and (Part $kb '').look.color -eq 'FFFFFF') 'deleted, and the lights stay as they are'
+
     Look 'all' 'rainbow'
     Assert ((Part $board '*').look.effect -eq 'cycle' -and (Part $kb '').look.effect -eq 'rainbow') 'a part without rainbow gets colour cycle'
     Assert ((Changes) -contains "1101 $kb mode=Rainbow Wave speed=3") "the keyboard's own rainbow is used: $((Changes) -join '|')"

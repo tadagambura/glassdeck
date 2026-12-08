@@ -26,6 +26,15 @@ try {
     if ($a -match '^n') { $code = 0; return }
 
     Stop-GlassDeck $pc
+    # Apps that PC audio turned down get their own volume back: the old version can't
+    # do that. app-volumes.txt stays while some of them are closed.
+    $sound = Join-Path $pc 'install.sound.ps1'
+    if (Test-Path -LiteralPath $sound) {
+        try {
+            . $sound
+            if (Get-Command Restore-AppVolumes -ErrorAction SilentlyContinue) { Restore-AppVolumes $pc }
+        } catch { Write-Warning "Some apps may still be too quiet: $($_.Exception.Message)" }
+    }
     $display = Join-Path $pc 'install.display.ps1'
     if (Test-Path -LiteralPath $display) {
         try { . $display; Remove-GlassDeckDisplay } catch { Write-Warning "Extra Display wasn't removed completely: $($_.Exception.Message)" }
@@ -33,7 +42,7 @@ try {
     $cable = @(Get-PnpDevice -Class MEDIA -ErrorAction SilentlyContinue | Where-Object { $_.FriendlyName -like 'VB-Audio Virtual Cable*' }).Count
     $config = Join-Path $pc 'config.json'
     if (Test-Path -LiteralPath $config) { [IO.File]::Copy($config, (Join-Path $pc 'config.newer.json'), $true) }
-    $files = @(Get-ChildItem -LiteralPath $copy -Recurse -File -Force | Where-Object { $_.Name -notlike '*.log' -and $_.Name -ne 'config.newer.json' } | ForEach-Object { $_.FullName.Substring($copy.Length + 1) })
+    $files = @(Get-ChildItem -LiteralPath $copy -Recurse -File -Force | Where-Object { $_.Name -eq 'config.json' -or -not (Test-GlassDeckOwnFile $_.Name) } | ForEach-Object { $_.FullName.Substring($copy.Length + 1) })
     # what only the newer version has; that is still in the ZIP it came from
     foreach ($f in @(Get-GlassDeckFiles $pc)) { if ($files -notcontains $f) { Remove-Item -LiteralPath (Join-Path $pc $f) -Force } }
     Copy-GlassDeckFiles $copy $pc $files
@@ -57,6 +66,7 @@ try {
     if ($cable) {
         Write-Host '  VB-CABLE stays installed, but the old version does not use it. In Discord, pick your own'
         Write-Host '  microphone as the input device again, or friends will not hear you.'
+        Write-Host '  If you hear nothing after a restart, pick your headset in Settings > System > Sound.'
     }
     if (Wait-GlassDeck $pc) {
         Write-Host "  GlassDeck $was is running again." -ForegroundColor Green

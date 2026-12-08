@@ -8,7 +8,10 @@
 # "Go back to this version.cmd" in that copy undoes it.
 
 # What the person at the PC made, or the server wrote: never part of a version.
-function Test-GlassDeckOwnFile([string]$name) { $name -like 'config*.json' -and $name -ne 'config.default.json' -or $name -like '*.log' }
+function Test-GlassDeckOwnFile([string]$name) {
+    ($name -like 'config*.json' -and $name -ne 'config.default.json') -or $name -like '*.log' -or
+    $name -like 'app-volumes.txt*' -or $name -eq 'sound-before.json'
+}
 
 function Get-GlassDeckVersion([string]$pc) {
     $m = Select-String -LiteralPath (Join-Path $pc 'GlassDeck.ps1') -Pattern "^\`$Version = '([0-9.]+)'" | Select-Object -First 1
