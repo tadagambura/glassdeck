@@ -97,7 +97,12 @@ function Test-One([string]$pc, [string]$when) {
     Check ($tasks.Count -eq 1 -and $tasks[0].TaskName -eq 'GlassDeck') "$when there is one GlassDeck task"
     Check ($tasks[0].Actions[0].Arguments.Contains("`"$pc\GlassDeck.ps1`"")) "$when it starts GlassDeck from its folder"
     $s = @(Get-Servers)
-    if ($s.Count -ne 1) { $s | ForEach-Object { Write-Host "    running: $($_.CommandLine)" } }
+    # one that is just closing may take a moment; two that stay would both drive the fans
+    for ($n = 0; $s.Count -ne 1 -and $n -le 20; $n++) {
+        if ($n % 5 -eq 0) { Write-Host "    after $n s: $(@($s | ForEach-Object { "$($_.ProcessId) since $($_.CreationDate.ToString('HH:mm:ss'))" }) -join ', ')" }
+        Start-Sleep 1
+        $s = @(Get-Servers)
+    }
     Check ($s.Count -eq 1 -and $s[0].CommandLine.Contains("$pc\GlassDeck.ps1")) "$when one server runs, from that folder"
 }
 
