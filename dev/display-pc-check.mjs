@@ -1,6 +1,7 @@
 // Checks the PC side of Extra Display against a running pc/GlassDeck.ps1
 // (GLASSDECK_DISPLAY_TEST=1). Acts as the tablet: real HTTP, real TCP.
 //   node dev/display-pc-check.mjs <pin> <ffmpeg.exe>
+import net from 'node:net';
 import { writeFileSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -100,6 +101,36 @@ try {
   const t7 = new Tablet(i.port, i.token); t7.beat();
   await t7.until(() => t7.frames().length >= 5, 20000, 'frames after another size');
   await http('POST', { op: 'stop' }); await t7.until(() => t7.closed, 4000, 'closing that too'); t7.quiet();
+
+  // a tablet that stops reading and never hangs up, as without Wi-Fi: the port comes free anyway
+  const j = await start(); const t8 = new Tablet(j.port, j.token); t8.beat();
+  await t8.until(() => t8.frames().length >= 1, 20000, 'a frame before it hangs');
+  t8.s.pause(); t8.quiet();
+  const k0 = Date.now(), k = await start({ width: 1280, height: 800 });
+  ok(k.status === 200, `another size while the tablet hangs, after ${Date.now() - k0} ms: ${k.error || 'started'}`);
+  t8.s.destroy();
+  // several changes in a row, each with a tablet connected
+  for (let n = 0, last = null; n < 12; n++) {
+    const m = await start({ width: 1024 + 16 * n });
+    if (m.status !== 200) throw new Error(`FAILED: size change ${n + 1}: ${m.error}`);
+    if (last) last.quiet();
+    last = new Tablet(m.port, m.token); last.beat();
+    await last.until(() => last.raw > 0, 20000, `an answer after size change ${n + 1}`);
+    if (n === 11) { last.quiet(); ok(true, '12 size changes in a row'); }
+  }
+  await http('POST', { op: 'stop' }); await sleep(2000);
+
+  // the port is taken by something else, first for a moment and then for good
+  const hold = () => new Promise((yes, no) => { const s = net.createServer(); s.on('error', no); s.listen(8789, '0.0.0.0', () => yes(s)); });
+  let other = await hold(); setTimeout(() => other.close(), 1000);
+  const l = await start();
+  ok(l.status === 200, `it waits for a port that is busy for a moment: ${l.error || 'started'}`);
+  await http('POST', { op: 'stop' }); await sleep(500);
+  other = await hold();
+  const q0 = Date.now(), q = await start(), waited = Date.now() - q0;
+  ok(q.status === 400 && /^Another program on the PC is using port 8789/.test(q.error) && waited < 3000, `a port that stays busy is explained after ${waited} ms: "${q.error}"`);
+  ok((await http('GET')).running === false, 'and no display is running');
+  await new Promise(r => other.close(r));
 
   // stop
   const e = await start(); const t4 = new Tablet(e.port, e.token); t4.beat();

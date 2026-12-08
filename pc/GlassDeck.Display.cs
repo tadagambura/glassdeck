@@ -390,11 +390,29 @@ public sealed class GlassDeckStream
     GlassDeckStream(string ffmpeg, int rate, int port)
     {
         Ffmpeg = ffmpeg; fps = rate;
-        listener = new TcpListener(IPAddress.Any, port);
-        listener.ExclusiveAddressUse = true;
-        listener.Start(4);
+        listener = Listen(port);
         Port = ((IPEndPoint)listener.LocalEndpoint).Port;
         goneAt = Now + TokenSeconds * 1000;
+    }
+
+    // Windows can keep the port for a moment after the last display: until every
+    // connection it accepted is gone. Waits at most about 2.5 s, because the fan
+    // curves run on the calling thread and their guard steps in after 3.
+    static TcpListener Listen(int port)
+    {
+        for (int tries = 40; ; tries--)
+        {
+            var l = new TcpListener(IPAddress.Any, port);
+            l.ExclusiveAddressUse = true;
+            try { l.Start(4); return l; }
+            catch (SocketException e)
+            {
+                l.Stop();
+                if (e.SocketErrorCode != SocketError.AddressAlreadyInUse && e.SocketErrorCode != SocketError.AccessDenied) throw;
+                if (tries == 0) throw new InvalidOperationException("Another program on the PC is using port " + port + ", which Extra Display needs. Try again in a moment, or restart the PC.");
+            }
+            Thread.Sleep(50);
+        }
     }
 
     void SetTarget(GlassDeckMonitor m)
@@ -610,6 +628,7 @@ sealed class GlassDeckViewer
 {
     const int MaxQueued = 4;              // frames waiting for the network
     const int MaxMessage = 4096;
+    const int GoodbyeMs = 1500;           // for the last message, before the connection is cut
     static readonly int[] Tiers = { 3000, 5000, 8000, 12000, 20000 };   // kbit/s, as on Linux
 
     readonly GlassDeckStream owner;
@@ -636,6 +655,8 @@ sealed class GlassDeckViewer
         heard = lastFrame = lastSent = encoderAt = tierAt = o.Now;
     }
 
+    readonly ManualResetEvent hungUp = new ManualResetEvent(false);   // the tablet closed its side
+
     internal long Heard { get { return Interlocked.Read(ref heard); } }
 
     internal void Run()
@@ -657,6 +678,7 @@ sealed class GlassDeckViewer
         }
         catch (IOException) { }
         catch (ObjectDisposedException) { }
+        finally { hungUp.Set(); }
     }
 
     bool Fill(byte[] b, int n)
@@ -831,10 +853,18 @@ sealed class GlassDeckViewer
             }
             // let the last message out before the connection closes
             tcp.Client.Shutdown(SocketShutdown.Send);
-            Thread.Sleep(200);
+            hungUp.WaitOne(GoodbyeMs);
         }
         catch (Exception) { }
-        finally { tcp.Close(); }
+        finally { Cut(); }
+    }
+
+    // Ends the connection now. A normal close waits for the tablet in the
+    // background, and a tablet that lost its Wi-Fi would keep the port taken.
+    void Cut()
+    {
+        try { tcp.LingerState = new LingerOption(true, 0); } catch (Exception) { }
+        tcp.Close();
     }
 
     /// Says goodbye (when there is something to say) and closes.
@@ -852,7 +882,7 @@ sealed class GlassDeckViewer
             Monitor.PulseAll(gate);
         }
         // a tablet that doesn't read can't hold the connection open
-        GlassDeckStream.Spawn(delegate () { Thread.Sleep(1500); tcp.Close(); }, "GlassDeck display close");
+        GlassDeckStream.Spawn(delegate () { Thread.Sleep(GoodbyeMs); Cut(); }, "GlassDeck display close");
     }
 
     Process Start(int pipeline, string[] pipelines)
