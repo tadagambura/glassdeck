@@ -320,9 +320,10 @@ try {
     # the PC wakes up: once now, and once more for devices that were late
     Start-Sleep -Seconds 2
     Clear-Content $log
-    Update-Lights; $script:Asleep += 3; Update-Lights
+    $script:LightsSlept = $null; Update-Lights      # GlassDeck just started, on a PC that slept before
+    $script:Asleep += 3; Update-Lights
     Start-Sleep -Seconds 3
-    Assert (-not @((Changes) -match '^110').Count) 'no sleep, or a few seconds on the clock, sends nothing'
+    Assert (-not @((Changes) -match '^110').Count) 'sleep from before the start, or a few seconds, sends nothing'
     $script:Asleep += 20
     $sw = [Diagnostics.Stopwatch]::StartNew()
     Update-Lights
@@ -333,7 +334,8 @@ try {
     Clear-Content $log
     Assert (Wait-Change '^1103 LED_C1 mode=Color Cycle' 15) 'and a second time'
     Start-Sleep -Seconds 1      # the rest of that round
-    Clear-Content $log; Start-Sleep -Seconds 12
+    Clear-Content $log
+    1..24 | ForEach-Object { Update-Lights; Start-Sleep -Milliseconds 500 }     # as the server does
     $late = @((Changes) -match '^110')
     Assert (-not $late.Count -and @((Changes) -match '^1051').Count) "then it's quiet again, apart from the software effect: $($late -join '|')"
 } finally { Stop-Fake $p }
