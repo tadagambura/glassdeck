@@ -326,7 +326,7 @@ class Placer {
 // On real monitors the graphics card draws the pointer, so GNOME repaints nothing
 // when it moves. An Extra Display (a virtual monitor, Meta-*) only gets a new
 // picture after a repaint; that picture does have the pointer in it. So when the
-// pointer moves or changes shape there, repaint a 1x1 actor with nothing in it
+// pointer moves, changes shape, or is hidden or shown there, repaint a 1x1 actor with nothing in it
 // on that monitor. (Asking for a redraw of an area isn't enough: only a repaint
 // of something on the monitor gives a picture.) Nothing here holds on to a
 // monitor or a capture, so nothing is left dangling when the display closes.
@@ -339,6 +339,8 @@ class VirtualPointer {
         this._changed = Main.layoutManager.connect('monitors-changed', () => this._read());
         this._moved = this._tracker.connect('position-invalidated', () => this._onMove());
         this._shape = this._tracker.connect('cursor-changed', () => this._onMove());
+        // hidden while typing, shown again on the next move
+        this._shown = this._tracker.connect('visibility-changed', () => this._onMove());
     }
 
     _clear() {
@@ -366,17 +368,18 @@ class VirtualPointer {
         const [x, y] = global.get_pointer();
         const on = this._marks.find(m =>
             x >= m.x && y >= m.y && x < m.x + m.width && y < m.y + m.height) ?? null;
+        if (on)
+            on.actor.queue_redraw();
         // the one it just left too, or the pointer would stay behind there
-        for (const m of new Set([on, this._last])) {
-            if (m)
-                m.actor.queue_redraw();
-        }
+        if (this._last && this._last !== on)
+            this._last.actor.queue_redraw();
         this._last = on;
     }
 
     destroy() {
         this._tracker.disconnect(this._moved);
         this._tracker.disconnect(this._shape);
+        this._tracker.disconnect(this._shown);
         Main.layoutManager.disconnect(this._changed);
         this._clear();
     }
