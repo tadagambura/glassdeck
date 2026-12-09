@@ -623,7 +623,8 @@ if (typeof deckPage === 'function') {
             .map(([v, l]) => `<option value="${v}" ${store.get('displaySide', 'left') === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
         <p class="hint">The PC's other screens keep their places, rotation and scale.</p>
         <div class="row"><button class="btn" type="button" data-start ${decodes && cap.status !== 'needs_setup' && cap.status !== 'unsupported' ? '' : 'disabled'}>Start</button></div>
-        <p class="hint">To stop, hold the button in the corner for a second, or hold Esc for 2 seconds.</p></div>`;
+        <p class="hint">To stop, hold the button in the corner for a second, or hold Esc for 2 seconds.</p>
+        <p class="hint">Close it this way, not in the PC's display settings: switching the extra screen off there can crash the PC's desktop.</p></div>`;
       sec.querySelector('[data-side]').addEventListener('change', (e) => store.set('displaySide', e.target.value));
       sec.querySelector('[data-res]').addEventListener('change', (e) => store.set('displayRes', +e.target.value));
       sec.querySelector('[data-quality]').addEventListener('change', (e) => store.set('displayQuality', e.target.value));

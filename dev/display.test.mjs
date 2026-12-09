@@ -137,6 +137,12 @@ test('an available PC can start', () => {
   assert.doesNotMatch(html, /data-start disabled/);
 });
 
+test('the page says to close it here, not in the display settings', () => {
+  // GNOME crashes if the screen is switched off in Settings while it's captured
+  const { html } = renderPage({ status: 'available' });
+  assert.match(html, /not in the PC's display settings/);
+});
+
 test('stats carry decode backlog and how unevenly frames travelled', () => {
   const { d } = load();
   const uneven = (...f) => d.constructor.unevenTravel(f.map(([sent, took]) => ({ sent, at: 5e6 + sent + took })));
