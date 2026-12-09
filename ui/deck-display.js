@@ -523,8 +523,7 @@ async function startDeckDisplay() {
   wrap.className = 'vdisplay';
   wrap.innerHTML = `<canvas></canvas><img class="vdisplay-cursor" alt="" hidden>
     <div class="vdisplay-msg" data-msg><span class="deck-spin"></span><span data-why>Starting the display…</span></div>
-    <div class="vdisplay-tools"><button type="button" data-pad aria-pressed="false" title="Use the screen like a laptop trackpad">Trackpad</button><button type="button" data-kb aria-pressed="false" title="On-screen keyboard and shortcuts">Keyboard</button></div>
-    <button class="vdisplay-end" type="button" data-end title="Hold to disconnect">Hold to disconnect</button>`;
+    <button class="vdisplay-end" type="button" data-end title="Hold to disconnect" aria-label="Hold to disconnect"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M8.5 8.5l7 7M15.5 8.5l-7 7"/></svg></button>`;
   document.body.appendChild(wrap);
   const msg = (text, spin) => {
     wrap.querySelector('[data-msg]').hidden = !text;
@@ -545,26 +544,7 @@ async function startDeckDisplay() {
     },
   });
   on.d = d;
-  const pad = new DeckTrackpad({ send: (m) => d.send(m), size: () => { const c = d.contentRect(); return { w: c.width, h: c.height }; }, relative: !!r.relative_pointer });
-  let padOn = store.get('displayTrackpad', false);
-  const padBtn = wrap.querySelector('[data-pad]');
-  const markPad = () => { padBtn.setAttribute('aria-pressed', String(padOn)); padBtn.classList.toggle('on', padOn); };
-  markPad();
-  padBtn.addEventListener('pointerdown', (e) => e.stopPropagation());
-  padBtn.addEventListener('click', (e) => {
-    e.stopPropagation();
-    padOn = !padOn; pad.reset(); store.set('displayTrackpad', padOn); markPad();
-  });
-  const kb = deckKeyboardPanel(wrap, d);
-  const kbBtn = wrap.querySelector('[data-kb]');
-  kbBtn.addEventListener('pointerdown', (e) => e.stopPropagation());
-  kbBtn.addEventListener('click', (e) => {
-    e.stopPropagation();
-    const shown = kb.toggle();
-    kbBtn.classList.toggle('on', shown); kbBtn.setAttribute('aria-pressed', String(shown));
-  });
-  on.stopKb = () => kb.stop();
-  on.stopInput = deckDisplayInput(wrap, d, { onHoldEsc: () => endDeckDisplay(), trackpad: () => (padOn ? pad : null) });
+  on.stopInput = deckDisplayInput(wrap, d, { onHoldEsc: () => endDeckDisplay() });
   // the corner button ends it after a 1 s press, so a stray touch doesn't
   let hold = null;
   const end = wrap.querySelector('[data-end]');
