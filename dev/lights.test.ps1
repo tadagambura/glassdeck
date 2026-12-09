@@ -8,6 +8,9 @@ $lang = if ($PSVersionTable.PSVersion.Major -ge 7) { @{ CompilerOptions = '-lang
 Add-Type -Path (Join-Path $root 'pc/GlassDeck.Rgb.cs'), (Join-Path $root 'pc/GlassDeck.Lights.cs') -IgnoreWarnings @lang
 if (-not $env:ProgramFiles) { $env:ProgramFiles = [IO.Path]::GetTempPath() }
 . (Join-Path $root 'pc/GlassDeck.Rgb.ps1')
+# a pretend clock: how long the PC has slept since it started
+$script:Asleep = 1000.0
+function Get-SleptSeconds { $script:Asleep }
 
 $port = 16742
 $log = Join-Path ([IO.Path]::GetTempPath()) "fake-openrgb-$PID.log"
@@ -109,7 +112,9 @@ function Start-Fake([string]$scenario, [int]$protocol) {
     $p
 }
 function Stop-Fake($p) { if (-not $p.HasExited) { $p.Kill() }; $p.WaitForExit() }
-function Changes { @(Get-Content $log | Where-Object { $_ -match '^1\d\d\d' }) }
+# Always a list, also with no line or one: on a single value, -match gives
+# $false instead of nothing, and that counts as one.
+function Changes { $c = @(Get-Content $log | Where-Object { $_ -match '^1\d\d\d' }); , $c }
 function Header([string]$zone) { @(Get-LightHeaders) | Where-Object { $_.zone -eq $zone } }
 function Send([hashtable]$b) { Invoke-Lights ([pscustomobject]$b) }
 function Refused([hashtable]$b) { try { [void](Send $b); $false } catch { $true } }
@@ -209,7 +214,7 @@ function Look([string]$zone, [string]$effect, [string]$color = '00FF00', [int]$b
 }
 function Part([string]$device, [string]$zone) { @(Get-LightParts) | Where-Object { $_.device -eq $device -and $_.zone -eq $zone } }
 # what the worker sends while it has nothing else to do
-function Watch-Frames([int]$ms) { Clear-Content $log; Start-Sleep -Milliseconds $ms; , @(Changes) }
+function Watch-Frames([int]$ms) { Clear-Content $log; Start-Sleep -Milliseconds $ms; $c = Changes; , $c }
 function Wait-Change([string]$pattern, [int]$seconds) {
     for ($i = 0; $i -lt $seconds * 10; $i++) { if ((Test-Path $log) -and @((Changes) -match $pattern).Count) { return $true }; Start-Sleep -Milliseconds 100 }
     $false
@@ -220,6 +225,10 @@ New-TestConfig
 [GlassDeckLights]::SetLooks($port, @())
 $p = Start-Fake 'waving' 6
 try {
+    Set-Content $log '1051 D_LED1 n=1'
+    Assert (-not (Wait-Change '^1103' 1)) 'one other line is not a match'
+    Clear-Content $log
+    Assert (-not (Wait-Change '^1103' 1)) 'an empty log is not a match'
     [GlassDeckRgb]::ScanNow($port)
     $names = @(Get-LightParts | ForEach-Object { "$($_.device)/$($_.zone)" }) -join '|'
     Assert ($names -eq "$kb/|$board/D_LED1|$board/*") "keyboard, the header with LEDs and the board's own lights are parts: $names"
@@ -307,6 +316,28 @@ $p = Start-Fake 'sized' 6
 try {
     Assert (Wait-Change '^1051 D_LED1 n=60 ' 15) 'the software effect starts again'
     Assert ((Changes) -contains "1101 $kb mode=Rainbow Wave speed=3" -and @((Changes) -match '^1103 LED_C1 mode=Color Cycle').Count) 'so do the built-in ones'
+
+    # the PC wakes up: once now, and once more for devices that were late
+    Start-Sleep -Seconds 2
+    Clear-Content $log
+    $script:LightsSlept = $null; Update-Lights      # GlassDeck just started, on a PC that slept before
+    $script:Asleep += 3; Update-Lights
+    Start-Sleep -Seconds 3
+    Assert (-not @((Changes) -match '^110').Count) 'sleep from before the start, or a few seconds, sends nothing'
+    $script:Asleep += 20
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    Update-Lights
+    Assert ($sw.ElapsedMilliseconds -lt 500) 'noticing a wake returns at once'
+    Update-Lights
+    Assert (Wait-Change '^1103 LED_C1 mode=Color Cycle' 5) 'everything is sent again after a wake'
+    Assert (Wait-Change '^1051 D_LED1 n=60 ' 5) 'the software effect goes on'
+    Clear-Content $log
+    Assert (Wait-Change '^1103 LED_C1 mode=Color Cycle' 15) 'and a second time'
+    Start-Sleep -Seconds 1      # the rest of that round
+    Clear-Content $log
+    1..24 | ForEach-Object { Update-Lights; Start-Sleep -Milliseconds 500 }     # as the server does
+    $late = @((Changes) -match '^110')
+    Assert (-not $late.Count -and @((Changes) -match '^1051').Count) "then it's quiet again, apart from the software effect: $($late -join '|')"
 } finally { Stop-Fake $p }
 Write-Host 'ok  shown again after OpenRGB restarts'
 
@@ -335,6 +366,11 @@ try {
 } finally { Stop-Fake $p }
 [GlassDeckLights]::SetLooks($port, @()); [void](Wait-Lights)
 Write-Host 'ok  effects, protocol 5'
+
+# nobody ever chose a look: a wake changes nothing
+$p = Start-Fake 'sized' 6
+try { Show-LightsAgain; Start-Sleep -Seconds 3; Assert (-not (Test-Path $log) -or -not (Changes).Count) 'without looks nothing is sent after a wake' } finally { Stop-Fake $p }
+Write-Host 'ok  after a wake'
 
 [void](Send @{ op = 'cancel' }); $l = Wait-Lights
 Assert ($l.error) 'OpenRGB gone: an error, not a hang'
