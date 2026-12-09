@@ -538,7 +538,9 @@ jobs:
           $ErrorActionPreference = 'Stop'
           if (Select-String -Path pc\install*.ps1 -Pattern 'winget|releases/latest' -Quiet) { throw 'A helper is downloaded without a fixed version' }
           . .\pc\install.helpers.ps1
-          $dir = Join-Path $env:RUNNER_TEMP 'helpers'; New-Item -ItemType Directory -Force $dir | Out-Null
+          $dir = New-HelperFolder
+          $who = @((Get-Acl $dir).Access | ForEach-Object { $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value } | Sort-Object -Unique)
+          if (($who -join ',') -ne 'S-1-5-18,S-1-5-32-544') { throw "Others can reach the download folder: $($who -join ', ')" }
           $zip = Join-Path $dir 'lhm.zip'; $msi = Join-Path $dir 'OpenRGB.msi'
           Get-HelperFile LibreHardwareMonitor $zip
           Get-HelperFile OpenRGB $msi
@@ -557,6 +559,7 @@ jobs:
           $refused = $false
           try { Get-HelperFile OpenRGB "$dir\other.msi" } catch { $refused = $_.Exception.Message -match "isn't the file we expected" }
           if (-not $refused -or (Test-Path "$dir\other.msi")) { throw 'A wrong file was not refused' }
+          Remove-Item -LiteralPath $dir -Recurse -Force
 
   pc-display:
     name: PC server, Extra Display stream (Windows)

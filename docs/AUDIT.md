@@ -93,7 +93,7 @@ These findings come from reading the code. None was exploited. Severity is rated
 | S6 | **Broad URL ACL.** `sddl=D:(A;;GX;;;WD)` lets **any local account** register `http://+:8787/`. When GlassDeck isn't running, another local process can take the port and collect PINs from the tablet. The tablet's `/hello` proof check mitigates this only after the `pairKey` upgrade. | `install.ps1:35` | Low |
 | S7 | **Firewall rule applies on every profile.** `-RemoteAddress LocalSubnet -Profile Any` means on a public or hotel network, "local subnet" is strangers. This is fine for a desktop and wrong for a laptop. | `install.ps1:38` | Low (desktop) / High (laptop) |
 | S8 | **Unauthenticated hardware control on localhost.** LibreHardwareMonitor runs elevated, and its web server accepts `Sensor?action=Set` from any local process, so any user-level program can set fan duty, including 0 %. OpenRGB's SDK server is likewise open on 127.0.0.1. The firewall block rule (`install.ps1:71`) keeps the LAN out, which is good. | `install.ps1:62-75`, `GlassDeck.ps1:494-503` | Medium (thermal safety) |
-| S9 | **Unverified downloads run elevated.** The installer downloads LibreHardwareMonitor from `releases/latest` and the OpenRGB MSI with **no hash or signature check**, then registers them to run at **Highest** privilege at every log-on. Also confirm the shipped LHM build uses PawnIO rather than the WinRing0 kernel driver, which Microsoft Defender flags as vulnerable. | `install.ps1:89`, `:131`, `:67` | Medium |
+| S9 | **Unverified downloads run elevated. Fixed for the downloads.** The installer took LibreHardwareMonitor from `releases/latest` and OpenRGB from winget or an MSI, with no hash check, and registers both to run at **Highest** privilege at every log-on. Both are now fixed versions from the projects' own releases. Their SHA-256 is checked in a folder only administrators can change. LibreHardwareMonitor 0.9.6 comes with the PawnIO driver's setup and contains no WinRing0 driver file (looked up in its files, not on a running PC). **Still open:** LibreHardwareMonitor runs elevated from GlassDeck's own `tools` folder. If the user's account can change that folder, so can any program they run. | `install.helpers.ps1`, `install.ps1` | Medium |
 | S10 | **No request-size limits on JSON bodies.** `Read-Body` reads the whole stream into memory, so a large POST can exhaust memory. Uploads are capped correctly at 8 MB. | `:1277-1281` vs `:1439-1445` | Low |
 | S11 | **Server-side fetch of arbitrary URLs (SSRF).** Sound import fetches any http(s) URL, follows redirects, and can reach LAN-internal and localhost services. Only a valid audio file gets saved and the endpoint needs the PIN, so impact is limited. | `:765-781` | Low |
 | S12 | **Credentials in WebView localStorage, app backup on.** PIN and `pairKey` sit in `localStorage` (not hardware-backed), and `allowBackup="true"` means they can leave the device in a backup. | `app.js:15-25`, `AndroidManifest.xml:18` | Low → High |
@@ -134,8 +134,8 @@ These findings come from reading the code. None was exploited. Severity is rated
 | Dependency | Where | How | Notes |
 |---|---|---|---|
 | Windows PowerShell 5.1, .NET Framework 4.x | PC | in-box | `Add-Type` compiles the C# helpers on every start |
-| LibreHardwareMonitor | PC | downloaded `latest`, run elevated | Sensors and fan/pump control via its web server |
-| OpenRGB 1.1 | PC | winget or a pinned MSI | Lighting via its CLI client mode |
+| LibreHardwareMonitor 0.9.6 | PC | pinned ZIP, SHA-256 checked, run elevated | Sensors and fan/pump control via its web server |
+| OpenRGB 1.1 | PC | pinned MSI, SHA-256 checked, run elevated | Lighting via its CLI client mode |
 | GIGABYTE Control Center (optional, coexists) | PC | n/a | Drift detection hands fans back to it |
 | FanControl (optional) | PC | `exe`/`args` in config | Legacy hook |
 | Android SDK build-tools 36, JDK 21 | build | n/a | `minSdk 29`, target = latest installed |
