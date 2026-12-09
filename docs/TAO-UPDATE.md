@@ -2,11 +2,13 @@
 
 For Tao. The update takes about 15 minutes, with one restart. After that, set up the sound and the lights whenever you like, one at a time.
 
+*Last used on 2026-12-09, from `0.1.0` to the PC server `0.2.0` and tablet app `0.3.0`. Before using it again, Tada checks the version numbers and folder names below against the new ZIP.*
+
 **If something goes wrong, you can go back to your old version.** See the end of this page.
 
 ## Before you start
 
-- [ ] Your tablet needs the new GlassDeck app. Tada puts it on beforehand; your PIN and layout stay. You have it if it says **v0.3** next to "GlassDeck", at the top left. If it says v0.2, wait and tell Tada. The new buttons only appear after the PC is updated too.
+- [ ] Your tablet needs the new GlassDeck app. Tada puts it on beforehand; your PIN and layout stay. You have it if the version next to "GlassDeck", at the top left, is the one Tada told you (it was **v0.3** in December 2026). If it's older, wait and tell Tada. The new buttons only appear after the PC is updated too.
 - [ ] Save your work. Close your games and leave any call.
 - [ ] Take a photo of VoiceMeeter's window, and of **Voice & Video** in Discord's settings.
 - [ ] On the tablet, take a photo of the fan mode and the pump mode, so you can compare them afterwards.
@@ -22,7 +24,7 @@ It finds your old GlassDeck and updates it where it is. The fans may change spee
 | Question | Answer |
 |---|---|
 | Install VB-CABLE now? (y/N) | **yes**. Friends need it to hear your soundboard. VB-Audio's window opens: click **Install Driver**, and close it when it's done. |
-| Install the driver and turn on Extra Display? Type yes or no | **no**, for now. This driver has a known bug that left a real monitor black on another PC. You can add it later by running `install.cmd` again. |
+| Install the driver and turn on Extra Display? Type yes or no | **no**. You chose not to use Extra Display (December 2026). The driver also has a known bug that left a real monitor black on another PC. If you change your mind, run `install.cmd` again. |
 
 - [ ] Don't close the window until it says "GlassDeck is set up." Take a photo of it: it shows your PIN, and where your old version is kept. **Keep this photo to yourself.**
 - [ ] Press **Enter**, then **restart the PC**.
@@ -48,7 +50,7 @@ Do one page at a time, and only go on when it works.
 
 ## Go back to the old version
 
-- [ ] Open the folder **GlassDeck 0.1.0 (before update)**. The photo of the installer shows where it is.
+- [ ] Open the folder **GlassDeck <your old version> (before update)**, for example *GlassDeck 0.2.0 (before update)*. The photo of the installer shows where it is.
 - [ ] Open your usual apps, such as Discord and your music. GlassDeck may have turned them down, and it can only turn up apps that are open.
 - [ ] Double-click **Go back to this version**, choose **Yes**, and type **yes**.
 - [ ] If it lists apps that may be too quiet, set them to the numbers it shows.

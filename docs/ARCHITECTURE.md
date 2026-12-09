@@ -1,6 +1,6 @@
-# GlassDeck: proposed architecture
+# GlassDeck: architecture
 
-**Status: D1-D3 decided 2026-12-03; D4-D7 still proposals.** Build order (owner, 2026-12-03): **Tada's own deck first**, i.e. the Linux agent on the i7 and the deck app on an HP EliteBook (Windows 11, tablet mode). Tao's Windows host follows later, and the Phase 0 hardening of Tao's side is on hold ("Tao is content"). The facts it builds on are in [AUDIT.md](AUDIT.md), and the order of work is in [ROADMAP.md](ROADMAP.md).
+**Status (2026-12-09):** written as the plan on 2026-12-03. D1-D5 are decided and built, D6 wasn't adopted, D7 is still open (§1). Where the build went another way, the section says so and points to the doc that describes what exists. **Tada's own deck came first**: the Linux agent on the i7 (Archie) and the deck app on an HP EliteBook (Windows 11, tablet mode). Tao's Windows PC kept the PowerShell server (`pc/`), which gained features directly instead of moving to the agent (§3). The facts it builds on are in [AUDIT.md](AUDIT.md), and the order of work is in [ROADMAP.md](ROADMAP.md).
 
 Design rules that run through everything below:
 
@@ -11,17 +11,17 @@ Design rules that run through everything below:
 
 ---
 
-## 1. Decisions needed
+## 1. Decisions
 
 | # | Decision | Recommendation / **decision** | Main alternative |
 |---|---|---|---|
 | **D1** | Language for the new host agent (Linux now, Windows later) | **Decided: Rust** | .NET 10 (C#) |
 | **D2** | Deck client structure | **Decided: native shell around the shared web UI.** On the EliteBook (Windows 11) that's a **Tauri** app. Its Rust side holds the keys (Windows DPAPI), the pinned mutual TLS, discovery and Wake-on-LAN, using the same `gd-client` crate as the agent tests. The Android tablet later gets the hybrid Kotlin design in §10. | Full Jetpack Compose rewrite |
 | **D3** | Pairing method | **Decided: one-time 6-digit code + four matching words on both screens** (no camera needed). QR scanning is added later for tablets. | PIN only (today) |
-| **D4** | Is the hub required? | **Optional.** The tablet controls any PC directly. The hub (the i7) adds fleet views, history and alerts. | Hub required |
-| **D5** | Windows virtual-display driver | **Start with an existing signed open-source IddCx driver,** controlled by the agent. Build our own only if it falls short. | Own driver (needs an EV certificate + Microsoft attestation, or test-signing mode, which **breaks Vanguard/FACEIT anti-cheat**) |
-| **D6** | UI codebase | **TypeScript + Vite + Preact.** Existing pages are moved over one at a time. | Stay with plain JS |
-| **D7** | Repository licence | Owner's choice. It decides whether GPL tools (Sunshine/Moonlight, Zeek) can be bundled or only run alongside. | n/a |
+| **D4** | Is the hub required? | **Decided: optional.** The tablet controls any PC directly. The hub (the i7) adds fleet views, history and alerts; it's off unless the agent config turns it on ([HUB.md](HUB.md)). | Hub required |
+| **D5** | Windows virtual-display driver | **Decided: an existing signed open-source IddCx driver**, [Virtual Display Driver](https://github.com/VirtualDrivers/Virtual-Display-Driver) 25.7.23, driven by Tao's PC server rather than the agent (DISPLAY.md §11). | Own driver (needs an EV certificate + Microsoft attestation, or test-signing mode, which **breaks Vanguard/FACEIT anti-cheat**) |
+| **D6** | UI codebase | Proposed TypeScript + Vite + Preact. **Not adopted:** `ui/` is still plain JS/CSS/HTML with no build step, and the deck pages (`ui/deck-*.js`) were written that way too. | Stay with plain JS |
+| **D7** | Repository licence | **Open:** the owner's choice; the repository still has no LICENSE. It decides whether GPL tools (Sunshine/Moonlight, Zeek) can be bundled or only run alongside. | n/a |
 
 Reasons are given in the sections below.
 
@@ -71,7 +71,9 @@ Reasons are given in the sections below.
 - **Why Rust.** It has first-class native bindings on **both** operating systems, and through GStreamer it gets one hardware-accelerated media path everywhere. It is small enough for always-on boxes, and there is no runtime to patch.
 - **.NET is a credible runner-up.** It would carry over `Native.cs` and `Audio.cs` directly, and LibreHardwareMonitor is a .NET library. That is why the **Windows hardware helper stays .NET either way** (§6.2). If you would rather maintain C#, everything else in this document still holds.
 
-**How Windows migrates without breaking (the strangler pattern):**
+**As built:** the agent does build and run on Windows (`glassdeck.exe`, CI's *Agent (Windows)* job; it runs on the EliteBook on port 8788), but it doesn't proxy to the PowerShell server, and Tao's PC doesn't run it. The plan below was not carried out.
+
+**How Windows was to migrate without breaking (the strangler pattern):**
 
 1. `glassdeckd.exe` is installed next to the PowerShell server. Its old address is pinned to `127.0.0.1:8787`, so it is no longer on the LAN.
 2. The agent serves the new TLS protocol. For any feature not yet ported, it **proxies** to the legacy server on localhost.
@@ -216,6 +218,8 @@ The cooling loop runs in the hardware service on its own timer, **independent of
 ## 7. Extra Display (inside the Displays page)
 
 **Goal:** a real extended monitor on the tablet, not a mirror.
+
+**As built, this went another way; [DISPLAY.md](DISPLAY.md) describes what exists.** On GNOME the agent uses Mutter's own ScreenCast and RemoteDesktop D-Bus APIs (no portal, so no dialog), encodes H.264 with ffmpeg/NVENC and sends it over GlassDeck's own stream socket, not WebRTC. Input is released after 5 s without word from the deck, and the monitor goes after 10 s. On Windows (Tao's PC) the PowerShell server drives Virtual Display Driver and ffmpeg (DISPLAY.md §11). The plan as written on 2026-12-03 follows.
 
 **GNOME Wayland (first target)**
 
