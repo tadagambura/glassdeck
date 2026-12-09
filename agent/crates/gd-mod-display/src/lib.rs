@@ -432,12 +432,11 @@ impl DisplayModule {
                 let live = CancellationToken::new();
                 let moved = Arc::new(Notify::new());
                 if let Some((dc, prev)) = keep.clone() {
-                    let (moved, ended, bus) = (moved.clone(), e2.stop.clone(), bus.clone());
+                    let (moved, ended) = (moved.clone(), e2.stop.clone());
                     tokio::spawn(when_live(live.clone(), e2.stop.clone(), async move {
                         // listen first, so our own change is heard too
                         let changes = dc.changes().await;
-                        place_virtual(dc.clone(), prev, side).await;
-                        tokio::spawn(follow_pointer(bus, dc, ended.clone()));
+                        place_virtual(dc, prev, side).await;
                         match changes {
                             Ok(c) => tell_moves(c, moved, ended).await,
                             Err(e) => {
@@ -607,41 +606,6 @@ async fn tell_moves<S: futures::Stream + Unpin>(mut changes: S, moved: Arc<Notif
             }
         }
         moved.notify_one();
-    }
-}
-
-/// Keeps the pointer in the extra display's picture ([`mutter::PointerFollower`])
-/// until it closes. A layout change can end the capture, so it starts again then.
-async fn follow_pointer(bus: zbus::Connection, dc: Arc<layout::DisplayConfig>, ended: CancellationToken) {
-    let moved = Arc::new(Notify::new());
-    moved.notify_one(); // the first start
-    match dc.changes().await {
-        Ok(c) => drop(tokio::spawn(tell_moves(c, moved.clone(), ended.clone()))),
-        Err(e) => tracing::warn!(%e, "can't follow layout changes for the pointer"),
-    }
-    let mut now: Option<mutter::PointerFollower> = None;
-    loop {
-        tokio::select! {
-            () = ended.cancelled() => break,
-            () = moved.notified() => {}
-        }
-        if let Some(f) = now.take() {
-            f.stop().await;
-        }
-        let on = dc.state().await.map(|st| layout::virtual_connectors(&st)).unwrap_or_default();
-        if on.is_empty() {
-            continue;
-        }
-        match mutter::PointerFollower::start(&bus, &on).await {
-            Ok(f) => {
-                tracing::info!(?on, "extra display: the pointer is drawn into the picture");
-                now = Some(f);
-            }
-            Err(e) => tracing::warn!(%e, "extra display: the pointer may lag, GNOME refused to draw it"),
-        }
-    }
-    if let Some(f) = now {
-        f.stop().await;
     }
 }
 

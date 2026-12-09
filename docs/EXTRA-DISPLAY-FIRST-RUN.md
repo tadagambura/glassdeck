@@ -44,7 +44,8 @@ Is GlassDeck on your PC still the old version? Then do [the update](TAO-UPDATE.m
 ## 3. Try it
 
 - [ ] Are your own monitors the same as before?
-- [ ] Drag a window from your monitor onto the tablet. If the mouse doesn't get there, try the other edges of your monitors.
+- [ ] Move the mouse onto the tablet while it's still empty. If it doesn't get there, try the other edges of your monitors. Can you see the pointer, and does it move smoothly?
+- [ ] Drag a window from your monitor onto the tablet.
 - [ ] Touch the window on the tablet. Scroll with a finger.
 - [ ] Tap the small line at the top of the tablet, then **Keyboard**, and type something.
 - [ ] Play a video on the tablet for a minute. Is it smooth?
@@ -61,4 +62,5 @@ Something that doesn't react to touch may be running as administrator. Windows b
 
 - Did it work? If not, what did the tablet say, word for word?
 - Did your own monitors flicker, move or go black?
+- Could you see the mouse pointer on the empty tablet screen, and did it move smoothly?
 - Was the picture smooth, and did touch feel quick?
