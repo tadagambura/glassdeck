@@ -263,9 +263,4 @@ impl Host {
         };
         Self { facts, config, session_bus, system_bus }
     }
-
-    /// The same host with another module's config section.
-    pub fn with_config(&self, config: Value) -> Self {
-        Self { config, ..self.clone() }
-    }
 }
