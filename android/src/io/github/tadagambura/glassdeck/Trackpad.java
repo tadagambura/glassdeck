@@ -7,8 +7,7 @@ import java.util.function.Consumer;
 /**
  * The touchscreen as a laptop trackpad: one finger moves the pointer, a tap
  * clicks, tap-then-hold drags, two fingers scroll, a two-finger tap
- * right-clicks. Modelled on DeckTrackpad in ui/deck-display.js, except that a
- * double tap is two clicks here (there it sends three).
+ * right-clicks. A double tap is two clicks.
  * Positions are in dp. No Android classes: android/test.sh runs it on the JVM.
  */
 final class Trackpad {
