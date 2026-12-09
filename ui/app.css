@@ -63,7 +63,7 @@ body {
 button { font: inherit; color: inherit; border: 0; background: none; padding: 0; cursor: pointer; }
 [hidden] { display: none !important; }
 svg { fill: currentColor; }
-.mono, kbd { font-family: var(--mono); }
+kbd { font-family: var(--mono); }
 
 /* ------------------------------------------------------------- backdrop */
 .backdrop { position: fixed; inset: 0; z-index: 0; overflow: hidden; background: radial-gradient(120% 90% at 50% 0%, #121214, var(--void) 70%); }

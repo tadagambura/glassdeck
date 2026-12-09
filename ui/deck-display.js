@@ -198,195 +198,6 @@ class DeckDisplay {
   }
 }
 
-// ------------------------------------------------------------- trackpad
-/* Trackpad mode: the deck's touchscreen drives the PC's pointer like a
-   laptop trackpad. One finger moves (relative), a tap clicks, tap-then-hold
-   drags, two fingers scroll, a two-finger tap right-clicks. Input: touches
-   in CSS px with a time; output: the same pointer/wheel messages a mouse
-   sends. `size()` is the picture's size in CSS px.
-   `relative` (the agent said relative_pointer): motion goes as `move`, which
-   moves the PC's real pointer, so it runs on past the display's edge onto the
-   other screens like a mouse. Without it (older agents) the pointer is an
-   absolute spot on this display and stops at its edges. */
-class DeckTrackpad {
-  constructor({ send, size, speed = 1.6, relative = false }) {
-    Object.assign(this, { send, size, speed, relative });
-    this.at = { x: 0.5, y: 0.5 };
-    this.touches = new Map(); // id -> {x, y, x0, y0, t0}
-    this.held = 0;            // buttons held by a drag
-    this.lastTap = -1e9;
-    this.gesture = null;      // 'move' | 'drag' | 'scroll' | 'two'
-    this.moved = 0;
-    this.started = 0;
-    this.scrollRest = { x: 0, y: 0 };
-  }
-
-  pointer(buttons) {
-    if (this.relative) this.send({ t: 'move', buttons });
-    else this.send({ t: 'pointer', x: +this.at.x.toFixed(5), y: +this.at.y.toFixed(5), buttons });
-  }
-
-  down(id, x, y, t) {
-    this.touches.set(id, { x, y, x0: x, y0: y });
-    if (this.touches.size === 1) {
-      this.started = t; this.moved = 0;
-      this.gesture = t - this.lastTap < DeckTrackpad.TAP_GAP ? 'drag' : 'move';
-      if (this.gesture === 'drag') { this.held = 1; this.pointer(1); }
-    } else if (this.touches.size === 2) {
-      if (this.held) { this.held = 0; this.pointer(0); }
-      this.gesture = 'two'; this.started = t; this.moved = 0;
-    }
-  }
-
-  move(id, x, y) {
-    const p = this.touches.get(id);
-    if (!p) return;
-    const dx = x - p.x, dy = y - p.y;
-    p.x = x; p.y = y;
-    this.moved += Math.hypot(dx, dy);
-    if (this.touches.size === 1 && (this.gesture === 'move' || this.gesture === 'drag')) {
-      const { w, h } = this.size();
-      if (!w || !h) return;
-      if (this.relative) {
-        this.send({ t: 'move', dx: +((dx * this.speed) / w).toFixed(6), dy: +((dy * this.speed) / h).toFixed(6), buttons: this.held });
-        return;
-      }
-      this.at.x = Math.min(1, Math.max(0, this.at.x + (dx * this.speed) / w));
-      this.at.y = Math.min(1, Math.max(0, this.at.y + (dy * this.speed) / h));
-      this.pointer(this.held);
-    } else if (this.touches.size === 2) {
-      // both fingers move together: scroll by half each finger's share
-      if (this.moved > DeckTrackpad.SLOP) this.gesture = 'scroll';
-      if (this.gesture === 'scroll') {
-        this.scrollRest.x += -dx / 2; this.scrollRest.y += -dy / 2;
-        const sx = Math.trunc(this.scrollRest.x), sy = Math.trunc(this.scrollRest.y);
-        if (sx || sy) { this.scrollRest.x -= sx; this.scrollRest.y -= sy; this.send({ t: 'wheel', dx: sx * 2, dy: sy * 2 }); }
-      }
-    }
-  }
-
-  up(id, t) {
-    if (!this.touches.delete(id)) return;
-    const quick = t - this.started < DeckTrackpad.TAP_TIME && this.moved < DeckTrackpad.SLOP;
-    if (this.gesture === 'two') {
-      if (this.touches.size === 1 && quick) { this.pointer(2); this.pointer(0); this.gesture = 'done'; }
-      return;
-    }
-    if (this.touches.size) return;
-    if (this.gesture === 'drag') {
-      this.held = 0;
-      this.pointer(0); // after a quick touch, this ends a double tap's second click
-      this.lastTap = -1e9;
-    } else if (this.gesture === 'move' && quick) {
-      this.pointer(1); this.pointer(0);
-      this.lastTap = t;
-    }
-    this.gesture = null;
-  }
-
-  /** Lets go of anything held (mode switched off, display ended). */
-  reset() {
-    if (this.held) { this.held = 0; this.pointer(0); }
-    this.touches.clear();
-    this.gesture = null;
-  }
-}
-DeckTrackpad.TAP_TIME = 220;  // ms: a touch shorter than this is a tap
-DeckTrackpad.TAP_GAP = 300;   // ms: touching again this soon after a tap drags
-DeckTrackpad.SLOP = 10;       // CSS px a tap may wander
-
-// ------------------------------------------------------------- keyboard
-/* The on-screen keyboard's logic. Modifiers are sticky: one tap applies to
-   the next key only, a second tap locks it until tapped again. `press(code)`
-   sends a key with whatever modifiers are on; `combo(codes)` sends a
-   shortcut (modifiers first) as one chord. Codes are KeyboardEvent.code
-   names, sent as evdev numbers from DISPLAY_KEYS. */
-class DeckKeys {
-  constructor({ send, onChange = () => {} }) {
-    Object.assign(this, { send, onChange });
-    this.mods = new Map(); // code -> 'once' | 'lock'
-  }
-
-  key(code, down) {
-    const n = DISPLAY_KEYS[code];
-    if (n) this.send({ t: 'key', code: n, down });
-  }
-
-  tapMod(code) {
-    const now = this.mods.get(code);
-    if (!now) this.mods.set(code, 'once');
-    else if (now === 'once') this.mods.set(code, 'lock');
-    else this.mods.delete(code);
-    this.onChange();
-  }
-
-  press(code) {
-    const held = [...this.mods.keys()];
-    held.forEach((m) => this.key(m, true));
-    this.key(code, true);
-    this.key(code, false);
-    held.slice().reverse().forEach((m) => this.key(m, false));
-    for (const [m, how] of this.mods) if (how === 'once') this.mods.delete(m);
-    if (held.length) this.onChange();
-  }
-
-  combo(codes) {
-    codes.forEach((c) => this.key(c, true));
-    codes.slice().reverse().forEach((c) => this.key(c, false));
-  }
-}
-DeckKeys.MODS = [['ControlLeft', 'Ctrl'], ['AltLeft', 'Alt'], ['MetaLeft', 'Super'], ['ShiftLeft', 'Shift']];
-DeckKeys.SHORTCUTS = [
-  ['Copy', ['ControlLeft', 'KeyC']], ['Paste', ['ControlLeft', 'KeyV']], ['Cut', ['ControlLeft', 'KeyX']],
-  ['Undo', ['ControlLeft', 'KeyZ']], ['Select all', ['ControlLeft', 'KeyA']], ['Save', ['ControlLeft', 'KeyS']],
-  ['Switch app', ['AltLeft', 'Tab']], ['Close window', ['AltLeft', 'F4']], ['Activities', ['MetaLeft']],
-];
-DeckKeys.ROWS = [
-  ['Escape', 'Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'Digit8', 'Digit9', 'Digit0', 'Minus', 'Equal', 'Backspace'],
-  ['Tab', 'KeyQ', 'KeyW', 'KeyE', 'KeyR', 'KeyT', 'KeyY', 'KeyU', 'KeyI', 'KeyO', 'KeyP', 'BracketLeft', 'BracketRight', 'Backslash'],
-  ['KeyA', 'KeyS', 'KeyD', 'KeyF', 'KeyG', 'KeyH', 'KeyJ', 'KeyK', 'KeyL', 'Semicolon', 'Quote', 'Enter'],
-  ['KeyZ', 'KeyX', 'KeyC', 'KeyV', 'KeyB', 'KeyN', 'KeyM', 'Comma', 'Period', 'Slash', 'ArrowUp'],
-  ['Space', 'ArrowLeft', 'ArrowDown', 'ArrowRight', 'Delete'],
-];
-/** What a key cap shows. */
-function deckKeyLabel(code) {
-  const named = { Escape: 'Esc', Backspace: '⌫', Tab: 'Tab', Enter: 'Enter', Space: 'Space', Delete: 'Del', Minus: '-', Equal: '=',
-    BracketLeft: '[', BracketRight: ']', Backslash: '\\', Semicolon: ';', Quote: "'", Comma: ',', Period: '.', Slash: '/',
-    ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→' };
-  return named[code] || code.replace(/^(Key|Digit)/, '');
-}
-
-/** The keyboard panel, inside the display overlay. -> { el, toggle(), stop() } */
-function deckKeyboardPanel(wrap, d) {
-  const el = document.createElement('div');
-  el.className = 'vdisplay-kb';
-  el.hidden = true;
-  const keys = new DeckKeys({ send: (m) => d.send(m), onChange: () => mark() });
-  el.innerHTML = `<div class="kb-row kb-short">${DeckKeys.MODS.map(([c, l]) => `<button type="button" data-mod="${c}">${l}</button>`).join('')}
-      ${DeckKeys.SHORTCUTS.map(([l], i) => `<button type="button" data-short="${i}">${l}</button>`).join('')}</div>
-    ${DeckKeys.ROWS.map((r) => `<div class="kb-row">${r.map((c) => `<button type="button" data-key="${c}" class="k-${c}">${esc(deckKeyLabel(c))}</button>`).join('')}</div>`).join('')}`;
-  const mark = () => el.querySelectorAll('[data-mod]').forEach((b) => {
-    const how = keys.mods.get(b.dataset.mod);
-    b.classList.toggle('on', !!how);
-    b.classList.toggle('lock', how === 'lock');
-  });
-  // the panel's own touches never reach the PC's screen
-  ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'wheel', 'contextmenu'].forEach((t) => el.addEventListener(t, (e) => e.stopPropagation()));
-  el.addEventListener('click', (e) => {
-    const b = e.target.closest('button');
-    if (!b) return;
-    if (b.dataset.mod) keys.tapMod(b.dataset.mod);
-    else if (b.dataset.short) keys.combo(DeckKeys.SHORTCUTS[+b.dataset.short][1]);
-    else if (b.dataset.key) keys.press(b.dataset.key);
-  });
-  wrap.appendChild(el);
-  return {
-    el,
-    toggle() { el.hidden = !el.hidden; return !el.hidden; },
-    stop() { keys.mods.clear(); el.remove(); },
-  };
-}
-
 // ---------------------------------------------------------------- input
 // KeyboardEvent.code → Linux evdev keycode, for a keyboard on the deck.
 const DISPLAY_KEYS = (() => {
@@ -404,7 +215,7 @@ const DISPLAY_KEYS = (() => {
 })();
 
 /** Sends touch, pen, mouse, wheel and keys over `d.send`. -> a function that stops it. */
-function deckDisplayInput(el, d, { onHoldEsc, trackpad = () => null } = {}) {
+function deckDisplayInput(el, d, { onHoldEsc } = {}) {
   let pending = null; // the latest move, sent once per frame
   let raf = 0;
   const flush = () => { raf = 0; if (pending) { d.send(pending); pending = null; } };
@@ -416,22 +227,16 @@ function deckDisplayInput(el, d, { onHoldEsc, trackpad = () => null } = {}) {
     if (!p) return;
     e.preventDefault();
     try { el.setPointerCapture(e.pointerId); } catch (err) { /* a pointer the browser no longer tracks */ }
-    const tp = e.pointerType === 'touch' && trackpad();
-    if (tp) { if (pending) flush(); return tp.down(e.pointerId, e.clientX, e.clientY, e.timeStamp); }
     if (e.pointerType === 'touch') now({ t: 'touch', id: e.pointerId, phase: 'down', ...p });
     else now({ t: 'pointer', ...p, buttons: e.buttons });
   };
   const move = (e) => {
-    const tp = e.pointerType === 'touch' && trackpad();
-    if (tp) return tp.move(e.pointerId, e.clientX, e.clientY);
     const p = d.toDisplay(e.clientX, e.clientY);
     if (!p) return;
     if (e.pointerType === 'touch') { if (e.buttons) queue({ t: 'touch', id: e.pointerId, phase: 'move', ...p }); }
     else queue({ t: 'pointer', ...p, buttons: e.buttons });
   };
   const up = (e) => {
-    const tp = e.pointerType === 'touch' && trackpad();
-    if (tp) return tp.up(e.pointerId, e.timeStamp);
     const p = d.toDisplay(e.clientX, e.clientY) || { x: 0, y: 0 };
     if (e.pointerType === 'touch') now({ t: 'touch', id: e.pointerId, phase: e.type === 'pointercancel' ? 'cancel' : 'up', ...p });
     else now({ t: 'pointer', ...p, buttons: e.buttons });
@@ -567,7 +372,6 @@ async function endDeckDisplay(why = '') {
   if (!on) return;
   deckDisplayOn = null;
   on.stopInput();
-  if (on.stopKb) on.stopKb();
   on.d.close();
   if (on.stream) on.stream.close();
   on.wrap.remove();
