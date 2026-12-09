@@ -88,13 +88,6 @@ public static class GlassDeckNative
         return found.ToArray();
     }
 
-    public static int ProcessIdOf(IntPtr h)
-    {
-        uint pid;
-        GetWindowThreadProcessId(h, out pid);
-        return (int)pid;
-    }
-
     /// Moves a window onto the monitor whose work area is given, keeping it
     /// maximised if it was, otherwise centring it at its current size.
     public static bool MoveToArea(IntPtr h, int x, int y, int w, int hgt)
