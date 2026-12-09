@@ -1389,7 +1389,6 @@ dependencies = [
  "gd-core",
  "gd-net",
  "httparse",
- "rustls",
  "rustls-pki-types",
  "serde",
  "serde_json",
@@ -1398,7 +1397,6 @@ dependencies = [
  "tokio-rustls",
  "tokio-tungstenite",
  "tokio-util",
- "tracing",
 ]
 
 [[package]]
