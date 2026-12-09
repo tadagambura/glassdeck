@@ -647,7 +647,6 @@ dependencies = [
  "gd-core",
  "gd-net",
  "httparse",
- "rustls",
  "rustls-pki-types",
  "serde",
  "serde_json",
@@ -657,7 +656,6 @@ dependencies = [
  "tokio-rustls",
  "tokio-tungstenite",
  "tokio-util",
- "tracing",
 ]
 
 [[package]]
@@ -919,7 +917,6 @@ dependencies = [
 name = "glassdeckd"
 version = "0.1.0"
 dependencies = [
- "async-trait",
  "clap",
  "futures",
  "gd-client",
