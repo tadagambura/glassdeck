@@ -1,31 +1,23 @@
 # GlassDeck protocol v1 and agent module interface
 
-**Status: draft for Phase 1.** This is the contract between the agent core and its modules, and between the deck and the agent. Change it here first, then in code. Background is in [ARCHITECTURE.md](ARCHITECTURE.md) §4-6.
+**Status:** in use by the agent and the deck since Phase 1. This is the contract between the agent core and its modules, and between the deck and the agent. Change it here first, then in code. Background is in [ARCHITECTURE.md](ARCHITECTURE.md) §4-6.
 
 ## 1. Repository layout
 
 ```
 protocol/v1/                JSON Schemas: envelope, capability, errors, one file per module's params/results/events
 agent/                      Cargo workspace
-  crates/gd-protocol        types generated from protocol/v1 (typify) + schema embedding for runtime validation
-  crates/gd-core            TLS listener, WebSocket JSON-RPC router, pairing, device store, scopes, audit log, Module trait
-  crates/gd-client          deck-side client: identity, pinned mTLS, pairing, host registry, discovery, WoL (used by the Tauri deck and by tests)
+  crates/gd-core            JSON-RPC router, schema validation (each module embeds its schema from protocol/v1), scopes, audit log, blobs, Module trait
+  crates/gd-net             TLS listener, WebSocket sessions, pairing, device store, blob and stream endpoints
+  crates/gd-client          deck-side client: identity, pinned mTLS, pairing (used by deck/ and by tests)
   crates/gd-mod-<name>      one crate per module
-  crates/glassdeckd         the binary: loads config, registers modules, runs gd-core
-  crates/glassdeck-helper   privileged allowlisted helper (socket-activated, later in Phase 1)
-deck/                       Tauri app for the EliteBook (Windows 11); its UI is ui/
+  crates/glassdeckd         the binary `glassdeck`: config, modules, the control socket, Avahi, the hub recorder and uplink
+deck/                       Tauri app for the EliteBook (Windows 11); its UI is ui/. deck/core (gd-deck) holds the host registry, discovery and WoL
 ```
 
-**Ownership in Phase 1:**
+There is no privileged helper (`glassdeck-helper`) yet. The agent runs without root, and features that would need it (fan control on Linux, packet capture) aren't built.
 
-| Owner | Parts |
-|---|---|
-| claude-s-breakroom-22 | `protocol/` envelope, `gd-protocol`, `gd-core`, `gd-client`, `glassdeckd` wiring, pairing |
-| claude-s-breakroom-88 | `gd-mod-*` modules and their schemas in `protocol/v1/<module>.schema.json`, the UI pages for them, the `deck/` Tauri shell |
-
-Each owner works in their own worktree. A change to the other's files goes through a message first.
-
-**Phase 1 process layout (simplification):** `glassdeckd` runs as **one `systemd --user` service** in Tada's session, with every module in-process. It is hardened with `NoNewPrivileges`, `ProtectSystem=strict`, `PrivateTmp` and `RestrictAddressFamilies`. Anything that needs root goes to `glassdeck-helper`. The system-service / session split in ARCHITECTURE §6.1 arrives with the hub and headless agents (Phase 3). Modules don't see the difference: the trait below is the same in both layouts.
+**Phase 1 process layout (simplification):** `glassdeckd` runs as **one `systemd --user` service** in Tada's session, with every module in-process. It is hardened with `NoNewPrivileges`, `LockPersonality`, `RestrictSUIDSGID`, `MemoryDenyWriteExecute` and friends (see `agent/packaging/glassdeck.service`). Nothing runs as root. The system-service / session split in ARCHITECTURE §6.1 arrives with the hub and headless agents (Phase 3). Modules don't see the difference: the trait below is the same in both layouts.
 
 ## 2. Wire protocol
 
@@ -144,11 +136,11 @@ pub struct Capability {
 }
 ```
 
-`Host` gives modules what they need from the core: OS and desktop facts (GNOME 50.1 / Wayland / NVIDIA, detected once), a handle to the session D-Bus and system D-Bus connections (`zbus`), the helper client, a config section for the module, and structured logging (`tracing`, span per call).
+`Host` gives modules what they need from the core: OS and desktop facts (GNOME 50.1 / Wayland / NVIDIA, detected once), a handle to the session D-Bus and system D-Bus connections (`zbus`), a config section for the module, and structured logging (`tracing`, span per call).
 
 ### Rules for modules
 
-1. **No shelling out with user-supplied strings.** Use D-Bus, procfs/sysfs, or a fixed `Command` with typed arguments. Anything that needs root goes to `glassdeck-helper` as a named operation.
+1. **No shelling out with user-supplied strings.** Use D-Bus, procfs/sysfs, or a fixed `Command` with typed arguments. Anything that needs root would go to a privileged helper as a named operation (not built).
 2. **Validate targets** against something the module listed itself: a PID it reported, a sink ID from PipeWire, a `.desktop` ID from XDG. Never accept a path or a command line from the deck.
 3. **Errors** are `RpcError::backend("PipeWire isn't running")`: a plain-language reason the UI can show as-is.
 4. **Probe honestly.** If NVML is missing, `system.gpu` is `degraded` with a note, not zeros.
@@ -158,17 +150,18 @@ pub struct Capability {
 
 ### Phase 1 modules and scopes
 
-| Module | Owner | Methods (examples) | Topics | Scope / risk |
-|---|---|---|---|---|
-| `system` | 88 | `info` | `system.telemetry` (CPU, GPU, RAM, disks, net, temps, fans) | `monitor.read` / Read |
-| `process` | 88 | `list`, `end` (TERM then KILL, protected list) | `process.list` | `process.kill` / Consequential |
-| `audio` | 88 | `mixer`, `set_volume`, `set_mute`, `set_default`, `app_volume` | `audio.mixer` | `audio` / Benign |
-| `soundboard` | 88 | `list`, `play`, `stop`, `update`, `delete`, `upload_token` | `soundboard.playing` | `audio` / Benign; `delete` Consequential |
-| `media` | 88 | `players`, `play_pause`, `next`, `prev` (MPRIS) | `media.now_playing` | `media` / Benign |
-| `apps` | 88 | `list`, `launch`, `icon_token`; `windows`, `move_window`, `arrange_window`, `window_action`, `close_window` | n/a | `apps.launch` / Benign; `apps.windows` (Read / Benign; `close_window` Consequential; needs the GNOME windows extension, v3 for snapping, focus, minimise and close) |
-| `power` | 88 | `lock`, `suspend`, `reboot`, `shutdown`, `cancel` (logind); `session` (logged in at the PC, locked, desktop sharing port) | n/a | `power.lock` Benign; `session` `monitor.read` / Read; the rest `power.shutdown` / Destructive |
-| `services` | 52 | `list` (system and user units), `start`, `stop`, `restart`, `enable`, `disable` (systemd over D-Bus; protected units can't be stopped) | n/a | `list` `monitor.read` / Read; start, stop, restart `services.control` / Consequential; enable, disable `services.manage` / Destructive. Never asks polkit interactively: a refusal is a plain error |
-| `windows` | later | GNOME Shell extension needed | n/a | n/a |
+| Module | Methods (examples) | Topics | Scope / risk |
+|---|---|---|---|
+| `system` | `info` | `system.telemetry` (CPU, GPU, RAM, disks, net, temps, fans) | `monitor.read` / Read |
+| `process` | `list`, `end` (TERM then KILL, protected list) | `process.list` | `process.kill` / Consequential |
+| `audio` | `mixer`, `set_volume`, `set_mute`, `set_default`, `app_volume` | `audio.mixer` | `audio` / Benign |
+| `soundboard` | `list`, `play`, `stop`, `update`, `delete`, `upload_token` | `soundboard.playing` | `audio` / Benign; `delete` Consequential |
+| `media` | `players`, `play_pause`, `next`, `prev` (MPRIS) | `media.now_playing` | `media` / Benign |
+| `apps` | `list`, `launch`, `icon_token`; `windows`, `move_window`, `arrange_window`, `window_action`, `close_window` | n/a | `apps.launch` / Benign; `apps.windows` (Read / Benign; `close_window` Consequential; needs the GNOME windows extension, v3 for snapping, focus, minimise and close) |
+| `power` | `lock`, `suspend`, `reboot`, `shutdown`, `cancel` (logind); `session` (logged in at the PC, locked, desktop sharing port) | n/a | `power.lock` Benign; `session` `monitor.read` / Read; the rest `power.shutdown` / Destructive |
+| `services` | `list` (system and user units), `start`, `stop`, `restart`, `enable`, `disable` (systemd over D-Bus; protected units can't be stopped) | n/a | `list` `monitor.read` / Read; start, stop, restart `services.control` / Consequential; enable, disable `services.manage` / Destructive. Never asks polkit interactively: a refusal is a plain error |
+
+Later modules have their own docs: `display` ([DISPLAY.md](DISPLAY.md)), `net` ([CYBER.md](CYBER.md)), `hub` ([HUB.md](HUB.md)) and `registry` ([REGISTRY.md](REGISTRY.md)).
 
 The default grant at pairing is `monitor.read`, `audio`, `media`, `apps.launch` and `power.lock`. Tada can grant more on the i7: `glassdeck devices grant <name> power.shutdown process.kill`.
 
