@@ -3,7 +3,9 @@
 Audited: `main` at `26441b8` (PR #18), 2026-12-03.
 Scope: every file in the repository, the CI workflow and its recent runs, and the primary Linux target (this i7), which was probed read-only.
 
-Companion documents: [ARCHITECTURE.md](ARCHITECTURE.md) (proposed design and the decisions it needs) and [ROADMAP.md](ROADMAP.md) (phases, dependencies, risks).
+Companion documents: [ARCHITECTURE.md](ARCHITECTURE.md) (the design and its decisions) and [ROADMAP.md](ROADMAP.md) (status and open items).
+
+> **Since this audit (status 2026-12-09).** This is a snapshot of Tao's Windows PC server and tablet as they were on 2026-12-03; line numbers point at that commit. Tada's setup was built new on protocol v1 (mutual TLS, a key per deck, scopes, an audit log), so S1, S3 and S14 don't apply to it, but **they still apply to Tao's PC server**, which keeps the PIN over plain HTTP. Of the findings, only **S9** (pinned, checked downloads) has been fixed on Tao's side. The rest are the open Phase 0 items in ROADMAP.md. The open questions in §9 were answered by spike X1 (DISPLAY.md).
 
 ---
 
@@ -196,13 +198,7 @@ Probed read-only on this machine on 2026-12-03:
 | Overlay network | Tailscale is up. The tailnet holds this i7 and the N95. |
 | Interfaces | Wi-Fi + Ethernet on the same LAN, `docker0` and two Docker bridges, `tailscale0` |
 
-**What is not yet verified:** that a portal VIRTUAL stream on GNOME 50 behaves as a fully arrangeable extended monitor. Still to check:
-
-- whether its resolution and refresh follow the stream's negotiated size
-- whether it appears in Settings → Displays and can be placed left, right, above or below
-- whether windows move back when it is removed
-
-Answering these needs a short spike that **briefly adds a monitor to your desktop**, so it waits for a go-ahead (ROADMAP Phase 1, spike X1).
+**Answered later:** a virtual monitor on GNOME 50 is fully arrangeable and sized by the stream, and windows come back when it's removed. Spike X1 and the build used Mutter's own D-Bus API rather than the portal, which asks every time ([DISPLAY.md](DISPLAY.md)).
 
 ---
 
