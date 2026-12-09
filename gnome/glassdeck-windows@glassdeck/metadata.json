@@ -1,10 +1,10 @@
 {
   "uuid": "glassdeck-windows@glassdeck",
   "name": "GlassDeck windows",
-  "description": "Lets GlassDeck place your windows: open an app on the monitor you picked on the deck, and for a deck you allowed, list your open windows (titles included), move or snap one on any monitor, bring it to the front, minimise it or ask it to close. No input, no screen contents.",
+  "description": "Lets GlassDeck place your windows: open an app on the monitor you picked on the deck, and for a deck you allowed, list your open windows (titles included), move or snap one on any monitor, bring it to the front, minimise it or ask it to close. Also keeps the pointer moving on an Extra Display. No input, no screen contents.",
   "shell-version": [
     "50"
   ],
   "url": "https://github.com/tadagambura/glassdeck",
-  "version": 3
+  "version": 4
 }
