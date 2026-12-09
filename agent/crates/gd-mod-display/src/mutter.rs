@@ -3,11 +3,9 @@
 //! our D-Bus connection goes away.
 
 use std::collections::HashMap;
-use std::process::Stdio;
 use std::time::Duration;
 
 use futures::StreamExt;
-use tokio::process::{Child, Command};
 use zbus::Variant as Value;
 use zbus::{Connection, OwnedObjectPath, Proxy};
 
@@ -108,71 +106,4 @@ impl VirtualMonitor {
     pub async fn touch_up(&self, slot: u32) {
         let _: Result<(), _> = self.rd.call("NotifyTouchUp", &(slot,)).await;
     }
-}
-
-/// Makes the PC's pointer part of a virtual monitor's picture while it's there.
-///
-/// On real monitors the graphics card draws the pointer, and Mutter (50.1) then
-/// draws it nowhere else and paints nothing when it moves: on a virtual monitor
-/// it only showed up when something else there changed. A monitor capture with
-/// the pointer embedded makes Mutter draw the pointer itself for as long as it
-/// is on the captured monitor. Nobody looks at this capture.
-pub struct PointerFollower {
-    session: Proxy<'static>,
-    _readers: Vec<Child>,
-}
-
-impl PointerFollower {
-    pub async fn start(bus: &Connection, connectors: &[String]) -> zbus::Result<Self> {
-        let root = Proxy::new(bus, SC, "/org/gnome/Mutter/ScreenCast", SC).await?;
-        let path: OwnedObjectPath = root.call("CreateSession", &(HashMap::<&str, Value>::new(),)).await?;
-        let session = Proxy::new_owned(bus.clone(), SC, path, format!("{SC}.Session")).await?;
-        let mut me = Self { session, _readers: Vec::new() };
-        match me.read(bus, connectors).await {
-            Ok(()) => Ok(me),
-            Err(e) => {
-                me.stop().await;
-                Err(e)
-            }
-        }
-    }
-
-    async fn read(&mut self, bus: &Connection, connectors: &[String]) -> zbus::Result<()> {
-        let mut added = Vec::new();
-        for c in connectors {
-            let props = HashMap::from([("cursor-mode", Value::from(1u32))]);
-            let path: OwnedObjectPath = self.session.call("RecordMonitor", &(c.as_str(), props)).await?;
-            let stream = Proxy::new_owned(bus.clone(), SC, path, format!("{SC}.Stream")).await?;
-            added.push(stream.receive_signal("PipeWireStreamAdded").await?);
-        }
-        let _: () = self.session.call("Start", &()).await?;
-        for mut a in added {
-            let Ok(Some(msg)) = tokio::time::timeout(Duration::from_secs(5), a.next()).await else {
-                return Err(zbus::Error::Failure("GNOME didn't start the capture.".into()));
-            };
-            let node = msg.body().deserialize::<(u32,)>()?.0;
-            let reader = Command::new("gst-launch-1.0")
-                .args(follower_args(node))
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .kill_on_drop(true)
-                .spawn()
-                .map_err(|e| zbus::Error::Failure(e.to_string()))?;
-            self._readers.push(reader);
-        }
-        Ok(())
-    }
-
-    pub async fn stop(self) {
-        let _: Result<(), _> = self.session.call("Stop", &()).await;
-    }
-}
-
-/// It only has to be connected: one picture a second at most, thrown away.
-fn follower_args(node: u32) -> Vec<String> {
-    let path = format!("path={node}");
-    ["-q", "pipewiresrc", &path, "!", "video/x-raw,max-framerate=1/1", "!", "fakesink", "sync=false"]
-        .map(String::from)
-        .to_vec()
 }
