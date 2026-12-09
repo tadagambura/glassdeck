@@ -35,13 +35,17 @@
 //       as its X button does, so unsaved work still asks on the PC). False
 //       if it's gone or doesn't allow that.
 //
+// It also keeps the pointer moving on an Extra Display (VirtualPointer below).
+//
 // No input, no screen contents, nothing evaluated.
 
+import Clutter from 'gi://Clutter';
 import GLib from 'gi://GLib';
 import Gio from 'gi://Gio';
 import Meta from 'gi://Meta';
 import Shell from 'gi://Shell';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
+import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 const BUS_NAME = 'org.glassdeck.Windows';
 const OBJECT_PATH = '/org/glassdeck/Windows';
@@ -319,9 +323,69 @@ class Placer {
     }
 }
 
+// On real monitors the graphics card draws the pointer, so GNOME repaints nothing
+// when it moves. An Extra Display (a virtual monitor, Meta-*) only gets a new
+// picture after a repaint; that picture does have the pointer in it. So when the
+// pointer moves or changes shape there, repaint a 1x1 actor with nothing in it
+// on that monitor. (Asking for a redraw of an area isn't enough: only a repaint
+// of something on the monitor gives a picture.) Nothing here holds on to a
+// monitor or a capture, so nothing is left dangling when the display closes.
+class VirtualPointer {
+    constructor() {
+        this._tracker = global.backend.get_cursor_tracker();
+        this._marks = [];
+        this._last = null;
+        this._read();
+        this._changed = Main.layoutManager.connect('monitors-changed', () => this._read());
+        this._moved = this._tracker.connect('position-invalidated', () => this._onMove());
+        this._shape = this._tracker.connect('cursor-changed', () => this._onMove());
+    }
+
+    _clear() {
+        for (const m of this._marks)
+            m.actor.destroy();
+        this._marks = [];
+        this._last = null;
+    }
+
+    _read() {
+        this._clear();
+        for (let i = 0; i < global.display.get_n_monitors(); i++) {
+            if (!connectorOf(i)?.startsWith('Meta-'))
+                continue;
+            const {x, y, width, height} = global.display.get_monitor_geometry(i);
+            const actor = new Clutter.Actor({x, y, width: 1, height: 1, reactive: false});
+            Main.uiGroup.add_child(actor);
+            this._marks.push({actor, x, y, width, height});
+        }
+    }
+
+    _onMove() {
+        if (!this._marks.length)
+            return;
+        const [x, y] = global.get_pointer();
+        const on = this._marks.find(m =>
+            x >= m.x && y >= m.y && x < m.x + m.width && y < m.y + m.height) ?? null;
+        // the one it just left too, or the pointer would stay behind there
+        for (const m of new Set([on, this._last])) {
+            if (m)
+                m.actor.queue_redraw();
+        }
+        this._last = on;
+    }
+
+    destroy() {
+        this._tracker.disconnect(this._moved);
+        this._tracker.disconnect(this._shape);
+        Main.layoutManager.disconnect(this._changed);
+        this._clear();
+    }
+}
+
 export default class GlassDeckWindows extends Extension {
     enable() {
         this._placer = new Placer();
+        this._pointer = new VirtualPointer();
         this._exported = Gio.DBusExportedObject.wrapJSObject(INTERFACE, this._placer);
         this._exported.export(Gio.DBus.session, OBJECT_PATH);
         this._owner = Gio.bus_own_name_on_connection(
@@ -336,5 +400,7 @@ export default class GlassDeckWindows extends Extension {
         this._exported = null;
         this._placer?.destroy();
         this._placer = null;
+        this._pointer?.destroy();
+        this._pointer = null;
     }
 }
