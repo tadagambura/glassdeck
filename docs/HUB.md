@@ -4,12 +4,14 @@ The hub is the optional part of GlassDeck that spans machines. Decks still talk 
 
 This document covers where the hub runs, how decks reach it, and its first piece: **syncing dashboards between decks**. Inventory and history are in §4 and docs/CYBER.md.
 
+> **Status (2026-12-09):** the agent side is built (`gd-mod-hub`: `hub.boards_*`, and history in `hub/hub.db` with the recorder, CYBER.md step 6). The deck no longer uses dashboard sync, because the dashboards were removed on 2026-12-05 (ROADMAP Phase 5). The hub is off on every PC until Tada turns it on (§5 step 4).
+
 ## 1. Where it runs
 
 - The hub is **`glassdeckd` with the hub module switched on** (ARCHITECTURE §2). There is no second binary or second protocol.
 - It runs on the **i7**, as ARCHITECTURE §2 says and Tada's brief confirms. The N95 and the Inspiron run plain agents that report to it. The i7 is turned on by hand, so while it's off the deck falls back to talking to each PC directly, and history has a gap that is drawn as a gap.
 - Every agent registers the module, but it's **off** unless the agent config turns it on (`"modules": { "hub": { "enabled": true } }`). While it's off, its capability is `unsupported` and its methods say so, so other PCs' agents behave as before.
-- Its data is in the agent's state directory, as `hub/boards.json`. Phase 3 history moves to SQLite (`hub/hub.db`, ARCHITECTURE §7). Dashboards stay a small JSON document, because they're one document per user, not a time series.
+- Its data is in the agent's state directory: `hub/boards.json`, and history in SQLite (`hub/hub.db`, CYBER.md step 6). Dashboards stay a small JSON document, because they're one document per user, not a time series.
 
 ## 2. How decks reach it and authenticate
 
@@ -42,10 +44,10 @@ Widget contents that belong to one deck stay on that deck in this step. One exam
 
 Limits: the document is at most 256 KiB, with at most 32 dashboards and 64 widgets each. The hub validates it against a schema (`protocol/v1/hub.schema.json`), as with every method.
 
-## 4. Later in Phase 3 (not in this step)
+## 4. The rest of Phase 3
 
-- Agent registration and inventory: agents on the N95 and the Inspiron dial out to the hub on the i7, so they need no open inbound port for it. Installing those agents waits on Tada.
-- SQLite history with rollups, the event timeline, and store-and-forward from agents (ARCHITECTURE §7).
+- Agent registration and inventory: agents on the N95 and the Inspiron dial out, so they need no open inbound port. The registry's check-in over the uplink is built (REGISTRY.md); the pusher that sends history to the hub (#106) was closed unfinished.
+- ✅ SQLite history with rollups and the event timeline, for the hub's own PC (CYBER.md step 6). ☐ Store-and-forward from other agents.
 - A copy of each PC's audit log.
 - Commands relayed through the hub, signed end to end.
 - Other per-user settings (palette favourites, layouts) in the same document pattern as dashboards.

@@ -17,6 +17,10 @@ systemctl --user daemon-reload
 systemctl --user enable --now glassdeck      # after an update: systemctl --user restart glassdeck
 ```
 
+### Updating safely
+
+On a PC that already runs the agent, use `agent/packaging/deploy.sh` instead of the steps above. It builds from the checkout, installs, restarts and checks that the agent comes up healthy; if it doesn't, it puts the previous binary (`glassdeck.prev`) back by itself. `deploy.sh --rollback` goes back by hand, and `deploy.sh --check` only runs the health check. **Close Extra Display first** and save your work: restarting the agent while it's open can crash GNOME ([DISPLAY.md](DISPLAY.md) §9).
+
 ### Keeping it running without a login
 
 A user service stops when you log out and doesn't start after a reboot until you log in. To keep the agent up without a login:
@@ -45,6 +49,7 @@ systemctl --user enable glassdeck-login
 | `glassdeck devices grant <deck> <permission>…` | Allows more, e.g. `power.shutdown` |
 | `glassdeck devices ungrant <deck> <permission>…` | Takes permissions away |
 | `glassdeck devices revoke <deck>` | Unpairs the deck and disconnects it at once |
+| `glassdeck controller pair <ip:port>` / `forget` | Pairs this agent with the registry controller, once (run `glassdeck pair` there first), or forgets it. See [REGISTRY.md](REGISTRY.md) |
 | `glassdeck run` | Runs the agent itself. systemd starts this; run it by hand only to debug, with the service stopped |
 
 All commands except `run` talk to the running agent, so it must be up.
@@ -70,10 +75,14 @@ A new deck gets the five permissions marked *default*. Anything that ends proces
 | `audio` | default | The mixer (volumes, devices) and the soundboard |
 | `media` | default | Media player control (play, pause, skip) |
 | `apps.launch` | default | Listing and launching installed apps |
-| `apps.windows` | granted | Listing open windows (titles included) and moving them between screens. Needs the GlassDeck windows extension. Grant: `glassdeck devices grant <deck> apps.windows` |
+| `apps.windows` | | Listing open windows (titles included) and moving them between screens. Needs the GlassDeck windows extension. Grant: `glassdeck devices grant <deck> apps.windows` |
 | `power.lock` | default | Locking the session |
 | `power.shutdown` | | Suspend, reboot and shut down, and cancelling a scheduled one |
 | `process.kill` | | Ending processes. Session, desktop and system processes are always refused |
+| `services.control` | | Starting, stopping, restarting, enabling and disabling systemd units (protected units are refused) |
+| `display.extend` | | Extra Display: adding a virtual monitor on this PC ([DISPLAY.md](DISPLAY.md)) |
+| `display.configure` | | Changing the real monitors' arrangement, and saved layouts (DISPLAY.md §8) |
+| `hub.sync`, `registry.admin` | | The hub and the registry, only when they're turned on ([HUB.md](HUB.md), [REGISTRY.md](REGISTRY.md)) |
 
 A permission name is lowercase words joined by dots (`a-z`, `0-9`, `_`), at most 64 characters. `grant` rejects anything else. It doesn't reject well-formed names that no module uses, so check the spelling.
 
