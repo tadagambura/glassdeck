@@ -146,6 +146,17 @@ Depends on X1, X2 and D5.
 - Network Lab with containerlab (then GNS3/EVE-NG connectors)
 - 3D views where they earn their place
 
+## Closed without merging (2026-12-09)
+
+Closed on 2026-12-09, when Tada asked for GlassDeck to be finished with no new features. Each branch is kept on GitHub, so it can be reopened and brought up to date with main.
+
+| PR | Branch | What it was | Why closed |
+|---|---|---|---|
+| #106 | `hub-pusher` | Agents report history to the hub over the uplink | Unfinished draft; it also needs a controller pairing that was never done. |
+| #107 | `devices-usb` | Device Studio, part 1: USB list | Parked draft (Phase 7, Devices); one check failing. |
+| #108 | `devices-bt` | Device Studio, part 2: Bluetooth via BlueZ | Parked draft, stacked on #107; one check failing. |
+| #113 | `net-names` | Names for network neighbours from reverse DNS | A new feature, five days behind main, untested on today's agent. |
+
 ---
 
 ## Main risks
