@@ -99,7 +99,6 @@
 
 /* Displays › Monitors: name buttons, floating monitor window, app placement */
 .mon-card-main { position: relative; }
-.mon-top { justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 6px; }
 /* a screen's name: plain text in its top-right corner, with room around it for a finger */
 .mon-label { position: absolute; z-index: 3; transform: translateX(-100%); box-sizing: border-box; display: flex; align-items: flex-start; justify-content: flex-end;
   min-width: 44px; height: 40px; padding: 9px 10px 0 16px; background: none; border: 0; color: #fff; font: inherit; font-size: 13px; font-weight: 600; line-height: 1.25;

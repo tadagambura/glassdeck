@@ -212,14 +212,6 @@
 .pal-risk.power { background: rgba(239, 68, 68, .2); color: #fca5a5; }
 .pal-foot, .pal-none { margin: 0; }
 
-/* Services (deck-services.js) */
-.sv-row { grid-template-columns: minmax(0, 1fr) 70px 150px 80px; }
-.sv-bus, .sv-en { font-size: 13px; color: var(--ink-3); }
-.sv-state { font-size: 13px; font-weight: 600; }
-.sv-state.ok { color: #4ade80; }
-.sv-state.bad { color: #f87171; }
-.sv-state.warn { color: #fbbf24; }
-
 /* Cyber Networking › Network (deck-netmap.js) */
 .deck-network { display: block; }
 .nm-wrap { display: grid; grid-template-columns: minmax(0, 1fr) 250px; gap: 12px; height: calc(100vh - 150px); min-height: 420px; }
