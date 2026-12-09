@@ -1,10 +1,12 @@
-# Cyber Networking: page plan
+# Cyber Networking: design and status
 
 Cyber Networking is one of the deck's five top-level pages (Home, Media, My Apps, Displays, Cyber Networking). It is where the homelab is seen and run: the i7, the N95 and the Inspiron, and what they're connected to. Its backend is the hub on the i7 (docs/HUB.md).
 
 **Real data only.** Every host, link and number comes from a source named on screen. Nothing animates unless a reading changed. A link is labelled **confirmed** (a source reported it) or **inferred** (deduced, with the reason shown). Nothing is drawn that no source reported. Missing data is shown as missing, not as zero.
 
 > **Redesign 2026-12-04:** Services leaves this page; the main view is **Archie's Network** (Tada's devices, from the registry), and the map below is the **Network Map** of the wider home network. See docs/REGISTRY.md.
+
+> **As built (2026-12-09):** the tabs are **Device Network Map** (Tada's own machines, linked by LAN and Tailscale), **Home Network Map** (the router and everything on the home network), **Mobile Network Map** (the deck's own network when it's away), **Connections** and **Hosts** (`ui/deck-netmap.js`, `ui/deck-netconns.js`, `ui/deck-hosts.js`). The registry's own Archie's Network page wasn't built (REGISTRY.md §9). Status of each step is in §3.
 
 ## 1. The three views
 
@@ -53,17 +55,17 @@ The hub stores inventory and net snapshots as **append-only change events** in S
 
 ## 3. Build order (small PRs, each one working end to end)
 
-1. **`gd-mod-net` on the i7:** neighbours, routes and Tailscale from the local API, with fixture tests captured from this i7.
-2. **Docker read-only:** networks and containers from the socket. The i7's real containers are the test data.
-3. **The Cyber Networking page, map v1, i7 only:** draw what 1 and 2 report with provenance labels, plus a panel, pan and zoom. Checked at 1024×640.
-4. **Connection tracing** for the i7: `net.connections` plus the panel, matched to the map.
-5. **Hosts view:** health, power and Wake-on-LAN, with the Services page moved in. This uses the current direct connection, one PC at a time.
+1. ✅ **`gd-mod-net` on the i7:** neighbours, routes and Tailscale from the local API, with fixture tests captured from this i7.
+2. ✅ **Docker read-only:** networks and containers from the socket. The i7's real containers are the test data.
+3. ✅ **The Cyber Networking page, map v1, i7 only:** draw what 1 and 2 report with provenance labels, plus a panel, pan and zoom. Checked at 1024×640.
+4. ✅ **Connection tracing** for the i7: `net.connections` plus the panel, matched to the map.
+5. ✅ **Hosts view:** health, power and Wake-on-LAN (the Services page was dropped instead, REGISTRY.md). This uses the current direct connection, one PC at a time.
 6. **Hub inventory and history** (SQLite, events, rollups) on the i7. The page reads the hub when there is one.
    - 6a (done): `gd-mod-hub` stores change events and samples in `<state>/hub/hub.db`, and serves `hub.inventory` (optionally `at` a past time), `hub.history` (raw within 48 h, minute rollups for 30 days, gaps left as gaps) and `hub.events`. It's fed through `ingest_snapshot` and `ingest_telemetry`.
    - 6b (done): glassdeckd's recorder (`recorder.rs`), only when the hub is on: telemetry every 10 s and `net.snapshot` every minute through the router as an internal `monitor.read` caller, and retention hourly.
-   - 6c: the deck reads it (history charts, time slider). Turning the hub on for real waits on Tada (config and `hub.sync` grants).
-7. **Agents on the N95 and the Inspiron, reporting to the hub.** Installing them and pairing them with the hub **wait on Tada's go-ahead**.
-8. **Map layouts saved on the hub, and the time slider.**
+   - 6c (charts done): the deck shows CPU and memory history for the PC in use when it offers `hub.history` (`ui/deck-history.js`). The time slider isn't built. Turning the hub on for real waits on Tada (config and `hub.sync` grants).
+7. ☐ **Agents on the N95 and the Inspiron, reporting to the hub.** The pusher (#106) was closed unfinished on 2026-12-09 (ROADMAP). Installing them and pairing them with the hub **wait on Tada's go-ahead**.
+8. ☐ **Map layouts saved on the hub, and the time slider.**
 
 Steps 1 to 6 only need the i7. Step 7 is where Tada's approval comes in.
 

@@ -1,6 +1,6 @@
 # Deck client: the transport adapter and the EliteBook shell
 
-**Status: plan for Phase 1** (owner: claude-s-breakroom-1c, "session 3"; the Linux pages built on the adapter are claude-s-breakroom-88's). It builds on [PROTOCOL.md](PROTOCOL.md) §5.
+**Status:** built and in use on Tada's EliteBook (Tada's setup). §2's `legacy-http` translation table is mostly unbuilt (see there). It builds on [PROTOCOL.md](PROTOCOL.md) §5.
 
 There is one `ui/` and two decks:
 
@@ -27,26 +27,28 @@ GD = {
 };
 ```
 
-Not built yet: `blobUrl(host, token)` and `upload(host, method, params, file)` (sound files and icons over v1). They arrive with the first page that needs them.
+Bulk data and streams go through `GD.getBlob` / `GD.putBlob` and `GD.openStream` (§3), in the `tauri` kind only.
 
-In the deck app, `app.js` starts `deckBoot()` (`ui/deck.js`) instead of `boot()`, once every script has loaded. `deck.js` holds the deck's own screens: adding a PC (address and code, the four words, approval on the PC), the paired-PC list, and a first Home. That Home shows the PC's capabilities with their notes and live `system.telemetry`. Linux pages use `GD` and `deckCall(method, params, ask)`. That asks before a destructive call and retries it with `$confirm`; it resolves to `null` if the person says no. Each page is its own file, `ui/deck-<page>.js`, listed in `index.html` after `deck.js`, and registers itself:
+In the deck app, `app.js` starts `deckBoot()` (`ui/deck.js`) instead of `boot()`, once every script has loaded. `deck.js` holds the deck's own screens: adding a PC (address and code, the four words, approval on the PC), the paired-PC list, and a first Home. Linux pages use `GD` and `deckCall(method, params, ask)`. That asks before a destructive call and retries it with `$confirm`; it resolves to `null` if the person says no. Each page is its own file, `ui/deck-<page>.js`, listed in `index.html` after `deck.js`, and registers itself:
 
 ```js
-deckPage({ id: 'health', label: 'Health', parent: 'home', cap: 'system.telemetry', order: 10,
+deckPage({ id: 'health', label: 'Sys Health', parent: 'home', cap: 'system.telemetry', order: 0,
   render(section) { /* fill it */ return () => { /* stop subscriptions and timers */ }; } });
 ```
 
 **Navigation.** The sidebar has exactly five main pages, from Tada's brief: **Home, Media, My Apps, Displays, Cyber Networking** (`DECK_MAIN`). Nothing else goes in the main navigation. Every page is a tab inside one of them, named by its `parent`. A main page with more than one tab shows a tab strip and remembers the last tab used. A tab shows only when its `cap` isn't `unsupported` on the PC; `showUnsupported: true` keeps it, so it can say why. A page with no `parent` is an optional module: it is listed under **More** in the sidebar, never among the five.
 
-| Main page | Tabs |
+| Main page | Tabs, in order (`ui/deck-*.js`) |
 |---|---|
-| Home | Overview, Dashboards (the widget layout), Health, Processes, Power |
-| Media | Now playing, Sound |
+| Home | Sys Health, Processes, Overview, Power |
+| Media | Sound, Now playing |
 | My Apps | My Apps |
-| Displays | Monitors (not built yet: info and arrangement), Extra display |
-| Cyber Networking | Network (not built yet), Services |
+| Displays | Monitors, Remote Desktop, Extra display |
+| Cyber Networking | Device Network Map, Home Network Map, Mobile Network Map, Connections, Hosts |
 
-A tab that isn't built says so, with no made-up data. A horizontal swipe on the page area (at least 80 px, mostly sideways, under 0.7 s) moves to the next or previous main page, wrapping around. Swiping is off on the Extra display tab and while it runs, while a dashboard is in edit mode, with a sheet open, and when the finger starts on an input, slider, canvas or `[data-noswipe]`. `deckOnTele(fn)` shares the one `system.telemetry` subscription, and `deckCap(id)` reads a capability.
+The dashboards (widget layout) were removed on 2026-12-05 (ROADMAP Phase 5), and the Services tab with the Cyber Networking redesign ([REGISTRY.md](REGISTRY.md) §9).
+
+A tab that isn't built says so, with no made-up data. A horizontal swipe on the page area (at least 80 px, mostly sideways, under 0.7 s) moves to the next or previous main page, wrapping around. Swiping is off on the Extra display tab and while it runs, with a sheet open, and when the finger starts on an input, slider, canvas or `[data-noswipe]`. `deckOnTele(fn)` shares the one `system.telemetry` subscription, and `deckCap(id)` reads a capability.
 
 Rules:
 - **Pages only use `T`.** No `fetch`, no PIN and no host address in page code, so the PIN-handling code lives in `legacy-http` alone.
@@ -55,7 +57,7 @@ Rules:
 
 ## 2. `legacy-http`: v1 names over the old API
 
-**Built so far:** `app.js`'s `api()` goes through `GD.legacy.request` and behaves as it always did. `GD.call` maps `media.play_pause` / `next` / `prev` and `power.*` to `POST /control`. Any other v1 name throws `unsupported` with a plain reason. The old server has no delays, so `delay_s` on `power.reboot` and `power.shutdown` is ignored there. The rest of this table is still the plan. It only gets built if a shared page needs it on a Windows PC, which may never happen: Tao's side is frozen.
+**Built so far:** `app.js`'s `api()` goes through `GD.legacy.request` and behaves as it always did. `GD.call` maps `media.play_pause` / `next` / `prev` and `power.*` to `POST /control`. Any other v1 name throws `unsupported` with a plain reason. The old server has no delays, so `delay_s` on `power.reboot` and `power.shutdown` is ignored there. The rest of this table was never built. It only gets built if a shared page needs it on Tao's Windows PC; Tao's tablet keeps its own pages (`ui/app.js`) for now.
 
 The UI is written against v1 method and topic names. `legacy-http` translates them for Windows PCs, so new UI code never has two paths.
 
@@ -73,8 +75,6 @@ The UI is written against v1 method and topic names. `legacy-http` translates th
 | `apps.list` / `apps.launch` | `GET /apps`; launching goes through a tile, `POST /action {id, action: open}` |
 | `power.lock` / `suspend` / `reboot` / `shutdown` / `cancel` | `POST /control {type: power, value: lock / sleep / restart / shutdown / cancel}` |
 | (Windows only) displays, windows, cooling, lighting, tiles | stay as legacy calls under a `legacy.*` namespace, until Phase 2 ports them to v1 |
-
-The pairing, reconnect and PC-identity code from PR #16 moves into this adapter unchanged.
 
 **Trying the deck UI without the app:** `node dev/mock-server.mjs`, then open `/ui/?mock=deck`. The mock server adds `dev/deck-mock.js`, a fake Tauri bridge with a paired i7, telemetry, pairing (code 123456), discovery, wake and blobs. Use `&pcs=0` for a first run and `&offline=1` for a PC that's off. Pages add canned answers with `GD_MOCK.on(method, fn)`, `GD_MOCK.topic(name, fn)` and `GD_MOCK.blob(path, mime, bytes)`; the comment at the top of the file has the details. The app itself never loads it.
 
@@ -116,7 +116,7 @@ The pairing, reconnect and PC-identity code from PR #16 moves into this adapter 
   - `haptic` → none (the EliteBook has no motor).
   - `browse` (sound sites) → a second Tauri window with the same download interception.
   - `open on this tablet` → `shell.open`.
-- **Install:** an MSI from CI (`tauri build`), signed later. Updates use Tauri's updater with a signed manifest, or plain MSI upgrades to start with.
+- **Install:** CI's *Deck app installer (Windows)* job builds an NSIS setup (per user) and an MSI with `tauri build`, uploaded as the `GlassDeck-deck-windows` artifact. They aren't code-signed, and there is no auto-updater: a new version is installed over the old one.
 
 ### Extra Display (docs/DISPLAY.md §4)
 
@@ -127,21 +127,13 @@ The pairing, reconnect and PC-identity code from PR #16 moves into this adapter 
   - On a decoder error it resets and asks for a key frame. After 3 errors it ends, saying why. A `0x05` goodbye ends it with the PC's reason.
 - **Pointer:** the deck draws the PC's pointer itself, as an `<img>` scaled onto the letterboxed picture (`0x04`).
 - **Input:** touch → `touch` (per pointer id). Mouse and pen → `pointer` with `buttons`, moves sent once per animation frame. Wheel → `wheel` in pixels. Keys → `key` with evdev codes.
-- **Ending it:** hold the corner button for 1 s, or hold Esc for 2 s. A short Esc goes to the PC. Switching PCs also ends the display.
+- **Ending it:** hold the circled X in the corner for 1 s (it turns red while held), or hold Esc for 2 s. A short Esc goes to the PC. Switching PCs also ends the display.
+- **Overlay:** only that end button since #202 (2026-12-09). The Trackpad and Keyboard buttons were removed, so a touch on the picture always goes to the PC as a touch.
 - **Tests:**
   - `dev/display.test.mjs` runs `DeckDisplay` with a stub decoder.
   - `/ui/?mock=deck` runs it for real: the mock encodes a fake desktop with the browser's `VideoEncoder` and echoes input back as the pointer and touch spots.
 
-## 4. Order of work
-
-1. Write `ui/transport.js` with `legacy-http` only. Move every `api()` call in `ui/*.js` behind `T`. The MatePad deck must behave exactly as before; CI and the MatePad check prove it.
-2. Write the module schemas and examples (done: `protocol/v1/*.schema.json`, `protocol/v1/examples/`). The UI's `legacy-http` reshaping is tested against those examples.
-3. Once `gd-core` compiles:
-   - build the `gd-mod-*` crates against the fixtures in `agent/crates/gd-mod-*/tests/fixtures/i7/`;
-   - add one `#[ignore]` live test each on the i7.
-4. `deck/` shell: pairing screens, then Home/Health on `system.telemetry`, Sound on `audio.*` and `soundboard.*`, then media, apps and power.
-
-## 5. Fixtures
+## 4. Fixtures
 
 Captured on the i7 on 2026-12-03 and scrubbed before commit: user and host names, MAC and IP addresses, GPU serial and UUID, machine-id, stream titles and process paths. Re-scrub any new capture the same way before committing.
 

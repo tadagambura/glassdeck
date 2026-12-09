@@ -1,14 +1,32 @@
 # GlassDeck
 
-Turn an Android tablet into a liquid-glass control centre for a Windows PC.
+Turn a tablet or a touchscreen laptop into a control centre for a PC, Windows or Linux.
 Every button runs on the **PC**; the tablet is the remote.
+
+## Two setups in this repository
+
+One repository, two setups that share the pages and the tests:
+
+- **Tao's setup (Windows PC + Android tablet).** The PC runs the PowerShell server in `pc/` (HTTP on port 8787 with a PIN, Extra Display's stream on 8789), installed with `pc\install.cmd` from the ZIP. The tablet runs the Android app in `android/`. The rest of this README is about this setup; updating it is in [docs/TAO-UPDATE.md](docs/TAO-UPDATE.md).
+- **Tada's setup (Rust agent + deck app).** The agent `glassdeck` (crate `glassdeckd`, in `agent/`) runs on Linux on Archie, with the GNOME window extension in `gnome/`, and also on Windows on the EliteBook. The deck app in `deck/` (Tauri, on the EliteBook) talks to agents over mutual TLS on port 8788, after pairing. See [docs/LINUX-AGENT.md](docs/LINUX-AGENT.md) and [docs/DECK.md](docs/DECK.md).
+- **Shared by both:** `ui/` (the pages: bundled into the Android app and used as the deck app's front end; the agent doesn't serve them), `protocol/`, the tests in `dev/` and CI in `.github/workflows/`. A change there reaches both setups. `pc/` doesn't start or need the Rust agent.
+
+| Docs for | |
+|---|---|
+| Tao's setup | [TAO-UPDATE](docs/TAO-UPDATE.md), [SOUND-FIRST-RUN](docs/SOUND-FIRST-RUN.md), [LIGHTS-FIRST-RUN](docs/LIGHTS-FIRST-RUN.md), [EXTRA-DISPLAY-FIRST-RUN](docs/EXTRA-DISPLAY-FIRST-RUN.md) |
+| Tada's setup | [LINUX-AGENT](docs/LINUX-AGENT.md), [DECK](docs/DECK.md), [CYBER](docs/CYBER.md), [HUB](docs/HUB.md), [REGISTRY](docs/REGISTRY.md) |
+| Both | [PROTOCOL](docs/PROTOCOL.md), [ARCHITECTURE](docs/ARCHITECTURE.md), [DISPLAY](docs/DISPLAY.md), [ROADMAP](docs/ROADMAP.md), [AUDIT](docs/AUDIT.md) |
+
+---
+
+## Tao's setup: the tablet and the Windows PC
 
 | Page | What's on it |
 |---|---|
 | **Media** | One tap opens Spotify, Netflix, Crunchyroll, Discord, Steam… on the PC |
 | **Home** | A dashboard: processor and video card temperature rings with load, RAM, storage, a live network graph, **fans** (Auto / Quiet / Balanced / Turbo), the **AIO** (pump speed, coolant temperature, pump mode), **lighting** (colour wheel or hex code, for fans, RAM, board and GPU), sound, power, and **SYS HEALTH** (a Task Manager: performance, disks, network, processes with End task) |
 | **My Apps** | Any app installed on the PC. Tap an empty slot to add one |
-| **Displays** | His monitors as Windows arranges them, with every open window. Drag a window to snap it. **Close all** (top right, tap twice) closes every app; any with unsaved work asks on the PC |
+| **Displays** | His monitors as Windows arranges them, with every open window. Drag a window to snap it. **Close all** (top right, tap twice) closes every app; any with unsaved work asks on the PC. **Use tablet as a screen** makes the tablet an extra monitor, if Extra Display was installed ([first run](docs/EXTRA-DISPLAY-FIRST-RUN.md)) |
 | **Sound** | A **mixer**: speakers, mic and every app's own volume and mute, and which speakers or mic Windows uses. A **soundboard**: pads that play on the PC; **+ Add sounds** opens sound websites in the app, and their Download buttons put the sound straight on the board. **Friends** sends your mic and the soundboard into Discord together, with separate levels for your mic, the soundboard (for friends and for you) and the rest of the PC. It needs [VB-CABLE](https://www.vb-cable.com) by VB-Audio, which is donationware: all participations are welcome |
 
 **Long-press any app** for: Open on PC · Open on this tablet · Open on display… · Move to display… · Restart · Close · Force quit · Rename · Change app · Remove · Uninstall…
@@ -18,7 +36,7 @@ Top edge → full screen · left/right edge → half · corners → quarter · o
 
 Everything can be renamed: long-press a button, or a page in the sidebar.
 
-**Look:** a dark console. Pages sit in a sidebar (Home, Media, My Apps, Displays, plus Tools: SYS HEALTH, Processes, Fan curves, Settings) with the PC's status and a Lock PC button at its foot. Home is a dashboard of cards with green "all good" dots, blue temperature rings and a purple network graph. The tablet's own settings (haptics, moving background, dim to a clock, and more) are toggles on Home.
+**Look:** a dark console. Pages sit in a sidebar (Home, Media, My Apps, Displays, Sound, plus Tools: SYS HEALTH, Processes, Fan curves, Settings) with the PC's status and a Lock PC button at its foot. Home is a dashboard of cards with green "all good" dots, blue temperature rings and a purple network graph. The tablet's own settings (haptics, moving background, dim to a clock, and more) are toggles on Home.
 
 ---
 
@@ -48,7 +66,7 @@ You need: the PC and the tablet on the **same Wi-Fi / home network**.
 **Updating:** download the new ZIP, extract it into a new folder (not over the old one) and double-click `pc\install.cmd` there.
 It finds the GlassDeck you have, wherever that is, and updates it in place. The PIN, layout, fan settings and sounds stay,
 and so does the tablet's connection. You can delete the new folder afterwards.
-The old version is kept next to it in *GlassDeck 0.1.0 (before update)*, with **Go back to this version** to undo the update.
+The old version is kept next to it in *GlassDeck <old version> (before update)*, with **Go back to this version** to undo the update.
 
 ### 2. On the tablet
 
@@ -118,4 +136,4 @@ CI runs the server on a real Windows machine and tests every endpoint (including
 
 Pairing words come from the [EFF short wordlist](https://www.eff.org/dice) (CC BY 3.0). Brand icons from [Simple Icons](https://simpleicons.org) (CC0). Fonts: Wix Madefor Display, Instrument Sans and Source Code Pro, under the SIL Open Font License (`ui/fonts/OFL-*.txt`).
 
-Roadmap: [docs/AUDIT.md](docs/AUDIT.md) (where things stand), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (the cross-platform plan) and [docs/ROADMAP.md](docs/ROADMAP.md) (phases and status).
+Design and status: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (the cross-platform design), [docs/ROADMAP.md](docs/ROADMAP.md) (what's done and what's open) and [docs/AUDIT.md](docs/AUDIT.md) (the first audit, with what has been fixed since).

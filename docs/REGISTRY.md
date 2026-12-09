@@ -1,5 +1,7 @@
 # Archie's Network: the device registry, check-in and recovery
 
+> **Status (2026-12-09):** the backend is built: `gd-mod-registry` (#96) and the agent's uplink to the controller, `glassdeck controller pair` (#104). The registry module is off unless the config turns it on (`modules.registry.enabled`); the check-in runs once `glassdeck controller pair <ip:port>` has been done on an agent (kept in `<state>/uplink.json`). The deck's Archie's Network page and the admin, recovery and autostart steps (§9, steps 5-8) weren't built; Cyber Networking shows three network maps instead (CYBER.md). The design below is kept for when it's picked up again.
+
 Cyber Networking has two views (Tada's brief, 2026-12-04):
 
 1. **Archie's Network** (the main page): Tada's own devices as an organisational hierarchy. Archie (the i7, `Archie-MS-7D46`) is the root, the **Administration** branch holds the EliteBook, and **Associates** holds the N95, the Inspiron and anything registered later.
@@ -17,7 +19,7 @@ This document covers the backend that makes Archie's Network real: a persistent 
 | **Admin console** | the deck UI where Tada registers, approves and configures devices | the EliteBook (Tauri deck) | any paired deck |
 | **Display** | the screen showing GlassDeck | the EliteBook | a tablet |
 
-None of the three is hardcoded. The controller's address is one config value on each agent (`registry.controller`: a host name, or several to try in order). The deck finds the controller as the paired PC whose hello lists the `registry` capability.
+None of the three is hardcoded. The controller is set once on each agent with `glassdeck controller pair <ip:port>`, which keeps it in `<state>/uplink.json` (the plan was a `registry.controller` config value; the build went this way). The deck finds the controller as the paired PC whose hello lists the `registry` capability.
 
 **Where the controller runs (Tada, 2026-12-04): the N95, permanently.** It's always on and runs Linux. It runs the registry **and** the hub (history, dashboard sync) together, and comes back by itself after a power cut. The i7 is switched on by hand, so it can't be the controller. The EliteBook is purely the portable touch deck and Extra Display. The N95 also runs Archie's always-on audio, so its agent disables the audio, soundboard, media, display and apps modules (`modules.<id>.enabled = false`) and never touches PipeWire.
 
@@ -119,13 +121,13 @@ Reservations live on the router. GlassDeck doesn't assume access to its admin pa
 ## 9. Build order (small PRs)
 
 1. ✅ Network Map: LAN devices under the router, typed links (#91).
-2. This document; Cyber nav: Services removed, Archie's Network first, Network Map second.
-3. `gd-mod-registry` (builds on Linux and Windows from the first PR): schema, the store, trust states, reconciliation and the plan, with tests that cover restart, power loss (killed mid-write), an IP change, an unknown key and a stale device. Off unless config enables it.
-4. Check-in client in `glassdeckd`: config `registry.controller`, backoff with jitter, and tests against a real controller in-process.
-5. The deck: the Archie's Network page (the hierarchy graph, branches that expand and collapse, the device window with Health and Network tabs from the device's own agent), the mock, and node tests at 1024×640.
-6. The admin flows: approve or revoke, add or remove, registered links and infrastructure (booster), the DHCP plan page.
-7. Recovery: the window, the report, opt-in restarts, Wake-on-LAN, and a scripted test suite (§10).
-8. The deck's own autostart on the EliteBook (§6, display role only).
+2. ✅ This document; Cyber nav: Services removed. (The nav later became the three network maps, CYBER.md.)
+3. ✅ `gd-mod-registry` (builds on Linux and Windows from the first PR): schema, the store, trust states, reconciliation and the plan, with tests that cover restart, power loss (killed mid-write), an IP change, an unknown key and a stale device. Off unless config enables it.
+4. ✅ Check-in client in `glassdeckd` (`uplink.rs`): the controller from `uplink.json` (`glassdeck controller pair`), backoff with jitter, and tests against a real controller in-process.
+5. ☐ The deck: the Archie's Network page (the hierarchy graph, branches that expand and collapse, the device window with Health and Network tabs from the device's own agent), the mock, and node tests at 1024×640.
+6. ☐ The admin flows: approve or revoke, add or remove, registered links and infrastructure (booster), the DHCP plan page.
+7. ☐ Recovery: the window, the report, opt-in restarts, Wake-on-LAN, and a scripted test suite (§10).
+8. ☐ The deck's own autostart on the EliteBook (§6, display role only).
 
 Installing agents on the N95 and the Inspiron, pairing, grants and choosing the controller's host are **Tada's steps**. Each PR says so where it applies.
 
@@ -133,4 +135,4 @@ Installing agents on the N95 and the Inspiron, pairing, grants and choosing the 
 
 Automated (in CI, with real `glassdeckd` processes and temp state directories): a controller restart; one agent restart; all agents restarting at once; the controller killed with `SIGKILL` mid-write, then the database checked; a device returning with a new IP; a device returning with a new MAC; an unknown key; and the controller down while the agents keep retrying.
 
-Manual on the real machines, done with Tada: pulling the router's power, then the booster's; cutting the internet with the LAN up; and a full power cut. Each has a checklist and its expected result in `docs/RECOVERY-TESTS.md`.
+Manual on the real machines, done with Tada: pulling the router's power, then the booster's; cutting the internet with the LAN up; and a full power cut. Each is to get a checklist and its expected result in `docs/RECOVERY-TESTS.md` (not written yet).
