@@ -32,7 +32,7 @@ Each host has a card, and a detail view behind it:
 
 - **Health:** uptime, processor, memory, disks and network from `system.telemetry`, plus history from the hub (gaps are drawn as gaps).
 - **Power:** Wake-on-LAN (the deck sends it, or the hub relays it to a host that's asleep), reboot and shutdown. These are the existing `power.*` methods with their risk confirmations, and need the scopes granted.
-- **Services:** the existing Services page (`ui/deck-services.js`) moves here as a tab, for the selected host.
+- **Services:** planned as a tab here, but dropped in the 2026-12-04 redesign. The old Services page (`ui/deck-services.js`) was removed in 3997801.
 - An offline host shows when it was last seen, and Wake-on-LAN if its MAC is known.
 
 ### 1.3 Connection tracing (for the selected machine)
