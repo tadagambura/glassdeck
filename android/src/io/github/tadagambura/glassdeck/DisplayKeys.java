@@ -10,8 +10,8 @@ import java.util.function.Consumer;
 /**
  * The on-screen keyboard's keys and logic. Codes are evdev numbers, which the
  * PC turns into its own. Ctrl, Alt, Win and Shift are sticky: one tap for the
- * next key, a second tap locks, a third lets go. The same behaviour as DeckKeys
- * in ui/deck-display.js. No Android classes: android/test.sh runs it on the JVM.
+ * next key, a second tap locks, a third lets go. No Android classes:
+ * android/test.sh runs it on the JVM.
  */
 final class DisplayKeys {
     static final int CTRL = 29, SHIFT = 42, ALT = 56, WIN = 125, SPACE = 57, BACKSPACE = 14, ENTER = 28;
