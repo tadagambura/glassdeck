@@ -82,7 +82,7 @@
       disks: [{ name: 'nvme0n1', mount: '/', total_bytes: 9.8e11, free_bytes: 3.9e11, read_bps: 1.2e5, write_bps: 3.4e5, temp_c: 30 }],
       net: [{ iface: 'eno1', kind: 'ethernet', up: true, rx_bps: 5.1e4, tx_bps: 1.2e4 }],
       temps: [{ id: 'hwmon:coretemp:temp1', chip: 'coretemp', label: 'Package id 0', value_c: w(42, 3) }],
-      fans: [{ id: 'hwmon:nct6687:fan1', chip: 'nct6687', label: 'CPU Fan', note: null, rpm: 0 },
+      fans: [{ id: 'hwmon:nct6687:fan1', chip: 'nct6687', label: 'Fan 1', note: null, rpm: 0 },
         { id: 'hwmon:nct6687:fan5', chip: 'nct6687', label: 'CPU FAN', note: 'AIO: pump + 2 radiator fans', rpm: Math.round(w(900, 80)) },
         { id: 'hwmon:nct6687:fan7', chip: 'nct6687', label: 'SYS FAN', note: 'Case fan at the back', rpm: 1800 }],
       uptime_s: 360000 + tick,

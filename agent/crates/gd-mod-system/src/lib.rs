@@ -33,8 +33,9 @@ pub fn module() -> std::sync::Arc<dyn Module> {
 /// { "fans": { "hwmon:nct6687:fan5": { "label": "CPU FAN", "note": "AIO: pump + 2 radiator fans" } } }
 /// ```
 ///
-/// Fan headers are wired per machine, and some drivers name them wrongly (nct6687
-/// calls an MSI board's CPU_FAN "System Fan #3"), so the owner names them here.
+/// Fan headers are wired per machine, and drivers name them wrongly or not at all
+/// (the in-kernel nct6683 gives an MSI board's CPU_FAN no label, just "Fan 5"),
+/// so the owner names them here.
 pub fn module_with(cfg: Option<&Value>) -> std::sync::Arc<dyn Module> {
     // no procfs on Windows: read the same things through sysinfo (no fans there yet)
     #[cfg(windows)]

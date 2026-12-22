@@ -166,6 +166,13 @@ fn unconnected(chip: &str, raw_millic: i64) -> bool {
     raw_millic == 0 && chip.starts_with("nct6")
 }
 
+/// The name for an input its driver gives no `_label`: "Fan 3" for fan3.
+/// The in-kernel nct6683 driver labels none of its fans.
+fn unlabelled(kind: &str, n: &str) -> String {
+    let mut c = kind.chars();
+    c.next().map_or_else(String::new, |f| format!("{}{} {n}", f.to_ascii_uppercase(), c.as_str()))
+}
+
 /// A whole disk's size from `<sys>/block/<name>/size`, which counts 512-byte
 /// sectors whatever the disk's own sector size. An empty card reader (0) is None.
 pub fn disk_size(sys: &Path, name: &str) -> Option<u64> {
@@ -174,7 +181,10 @@ pub fn disk_size(sys: &Path, name: &str) -> Option<u64> {
 
 /// Every temperature and fan under `<sys>/class/hwmon`. Sensor ids are
 /// `hwmon:<chip>:<temp3>`, with `#2`, `#3` added to a chip name seen again,
-/// so they stay the same when the kernel renumbers hwmonN at boot.
+/// so they stay the same when the kernel renumbers hwmonN at boot. `<chip>` is
+/// the device's `name`, not its driver: the in-kernel nct6683 driver names an
+/// NCT6687D chip `nct6687`. Read only: voltages and PWM are not read, and
+/// nothing here is ever written.
 pub fn hwmon(sys: &Path) -> (Vec<Temp>, Vec<Fan>) {
     let base = sys.join("class/hwmon");
     let mut chips_seen: BTreeMap<String, u32> = BTreeMap::new();
@@ -208,8 +218,9 @@ pub fn hwmon(sys: &Path) -> (Vec<Temp>, Vec<Fan>) {
             if kind == "temp" && unconnected(&chip, raw) {
                 continue;
             }
-            let label =
-                read(&dir.join(format!("{stem}_label"))).filter(|l| !l.is_empty()).unwrap_or_else(|| stem.clone());
+            let label = read(&dir.join(format!("{stem}_label")))
+                .filter(|l| !l.is_empty())
+                .unwrap_or_else(|| unlabelled(&kind, &stem[kind.len()..]));
             let id = format!("hwmon:{key}:{stem}");
             match kind.as_str() {
                 "temp" => temps.push(Temp {

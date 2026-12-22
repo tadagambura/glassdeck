@@ -187,7 +187,7 @@ Probed read-only on this machine on 2026-12-03:
 | OS | Ubuntu 26.04.1 LTS, kernel 7.0.0-44 |
 | Session | GNOME Shell **50.1** on **Wayland** (`XDG_CURRENT_DESKTOP=ubuntu:GNOME`), Mutter 50.1 |
 | Hardware | i7-13700KF, RTX 3060 12 GB (driver 595.99.02), 32 GB |
-| Sensors (hwmon) | `coretemp`, `nct6687` (MSI board, out-of-tree driver built locally), `nvme`, `acpitz`, `iwlwifi`. NVIDIA through NVML / `nvidia-smi` |
+| Sensors (hwmon) | `coretemp`, `nct6687` (MSI board chip, read by the in-kernel `nct6683` driver since 2026-12; see LINUX-AGENT.md), `nvme`, `acpitz`, `iwlwifi`. NVIDIA through NVML / `nvidia-smi` |
 | systemd / PipeWire / NetworkManager | 259 / 1.6.2 / 1.54.3 |
 | **ScreenCast portal** | `AvailableSourceTypes = 7`, i.e. MONITOR \| WINDOW \| **VIRTUAL**. The GNOME portal backend **advertises virtual-monitor streams**. |
 | **RemoteDesktop portal** | v2, `AvailableDeviceTypes = 7` (keyboard \| pointer \| touchscreen) |

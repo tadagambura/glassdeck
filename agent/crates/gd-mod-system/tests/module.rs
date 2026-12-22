@@ -315,3 +315,83 @@ fn unconnected_board_sensors_are_left_out_but_low_readings_stay() {
     assert_eq!(got, [("hwmon:nct6687:temp2", 0.5), ("hwmon:nct6687:temp3", -4.0), ("hwmon:nvme:temp1", 0.0)]);
     assert_eq!(fans.len(), 1, "a stopped fan is a reading");
 }
+
+/// The i7's board chip under the in-kernel nct6683 driver (as read on 2026-12-22):
+/// named `nct6687`, unlabelled fans, labelled temps, voltages and read-only PWM.
+fn nct6683_board(sys: &std::path::Path, hwmon: &str) {
+    let d = sys.join("class/hwmon").join(hwmon);
+    std::fs::create_dir_all(&d).unwrap();
+    let files = [
+        ("name", "nct6687\n"),
+        ("temp1_input", "32500\n"),
+        ("temp1_label", "PECI 0.0\n"),
+        ("temp2_input", "36500\n"),
+        ("temp2_label", "Diode 0 (curr)\n"),
+        ("fan1_input", "0\n"),
+        ("fan5_input", "817\n"),
+        ("fan7_input", "1807\n"),
+        ("in8_input", "3344\n"),
+        ("in8_label", "VCC\n"),
+        ("pwm5", "33\n"),
+    ];
+    files.iter().for_each(|(f, t)| std::fs::write(d.join(f), t).unwrap());
+}
+
+#[test]
+fn board_sensors_keep_their_ids_when_hwmon_is_renumbered() {
+    let read = |order: &[(&str, bool)]| {
+        let sys = std::env::temp_dir().join(format!("gd-nct6683-{}-{}", std::process::id(), order[0].0));
+        for (dir, board) in order {
+            if *board {
+                nct6683_board(&sys, dir);
+            } else {
+                let d = sys.join("class/hwmon").join(dir);
+                std::fs::create_dir_all(&d).unwrap();
+                std::fs::write(d.join("name"), "coretemp\n").unwrap();
+                std::fs::write(d.join("temp1_input"), "41000\n").unwrap();
+                std::fs::write(d.join("temp1_label"), "Package id 0\n").unwrap();
+            }
+        }
+        let got = parse::hwmon(&sys);
+        std::fs::remove_dir_all(&sys).unwrap();
+        got
+    };
+    // the board chip loads last at boot (hwmon4) or first after a manual reload (hwmon0)
+    let late = read(&[("hwmon1", false), ("hwmon4", true)]);
+    let early = read(&[("hwmon0", true), ("hwmon2", false)]);
+    let ids = |(t, f): &(Vec<parse::Temp>, Vec<parse::Fan>)| {
+        let mut v: Vec<String> = t.iter().map(|x| x.id.clone()).chain(f.iter().map(|x| x.id.clone())).collect();
+        v.sort();
+        v
+    };
+    assert_eq!(ids(&late), ids(&early));
+
+    let (temps, fans) = late;
+    let fan = |id: &str| fans.iter().find(|f| f.id == id).unwrap();
+    assert_eq!((fan("hwmon:nct6687:fan5").rpm, fan("hwmon:nct6687:fan7").rpm), (817, 1807));
+    assert_eq!(fan("hwmon:nct6687:fan5").label, "Fan 5", "an unlabelled fan gets a readable name");
+    assert_eq!(fan("hwmon:nct6687:fan1").rpm, 0);
+    let t = temps.iter().find(|t| t.id == "hwmon:nct6687:temp2").unwrap();
+    assert_eq!((t.label.as_str(), t.value_c), ("Diode 0 (curr)", 36.5));
+    // two board temps and coretemp, three fans: voltages (in8) and pwm5 are not read
+    assert_eq!((temps.len(), fans.len()), (3, 3));
+    assert_eq!(parse::cpu_temp(&temps), Some(41.0), "the CPU temperature still comes from coretemp");
+}
+
+#[test]
+fn the_owners_fan_names_fit_the_nct6683_driver() {
+    // the i7's config.json names fan5 and fan7: the ids the in-kernel driver gives
+    let root = std::env::temp_dir().join(format!("gd-nct6683-cfg-{}", std::process::id()));
+    nct6683_board(&root.join("sys"), "hwmon4");
+    let cfg = json!({ "fans": {
+        "hwmon:nct6687:fan5": { "label": "CPU FAN", "note": "AIO: pump + 2 radiator fans" },
+        "hwmon:nct6687:fan7": { "label": "SYS FAN", "note": "Case fan at the back" },
+    }});
+    let (temps, fans) = parse::hwmon(&root.join("sys"));
+    std::fs::remove_dir_all(&root).unwrap();
+    let names = gd_mod_system::fan_names(Some(&cfg));
+    assert!(!temps.is_empty());
+    for id in ["hwmon:nct6687:fan5", "hwmon:nct6687:fan7"] {
+        assert!(fans.iter().any(|f| f.id == id) && names.contains_key(id), "{id} is read and named");
+    }
+}
