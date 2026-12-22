@@ -116,7 +116,7 @@ A permission name is lowercase words joined by dots (`a-z`, `0-9`, `_`), at most
 
 A key you leave out keeps its default. Restart the agent after editing.
 
-**Naming fans** (`modules.system.fans`). Sys Health lists fans by the board driver's names, which can be wrong: on the i7's MSI PRO H610M-G, `nct6687` calls CPU_FAN "System Fan #3" and SYS_FAN1 "System Fan #5". To name a fan and say what's plugged into it, use its id from the telemetry (`hwmon:<chip>:fan<N>`):
+**Naming fans** (`modules.system.fans`). Sys Health lists fans by the board driver's names, which can be wrong or missing: on the i7's MSI PRO H610M-G the in-kernel `nct6683` driver gives fans no label, so they show as "Fan 1" to "Fan 7" (see [Board sensors on the i7](#board-sensors-on-the-i7-nct6687d)). To name a fan and say what's plugged into it, use its id from the telemetry (`hwmon:<chip>:fan<N>`):
 
 ```json
 "modules": {
@@ -130,6 +130,32 @@ A key you leave out keeps its default. Restart the agent after editing.
 ```
 
 A named fan with a note is always listed, so a stopped AIO shows as **stopped**. The board's other headers are listed only while they spin. To find which header is which, load the CPU for a minute and watch which fan speeds up: on the i7 that was fan5.
+
+## Board sensors on the i7 (NCT6687D)
+
+Sys Health reads every sensor the kernel exposes under `/sys/class/hwmon/hwmon*`. On the i7 those are `acpitz`, `coretemp` (the CPU temperature), `nvme` (the disk), `iwlwifi_1` and the board chip, `nct6687`. Nothing is hard-coded to a `hwmonN` number: each device is known by its `name` file, and sensor ids are `hwmon:<name>:<input>`, such as `hwmon:nct6687:fan5`. The kernel can renumber `hwmonN` at every boot without breaking the fan names in `config.json`. The agent only reads: it never writes PWM or any other fan setting.
+
+**Driver.** The board's Nuvoton NCT6687D is read by `nct6683`, the driver built into Ubuntu's kernel and signed by Canonical's kernel build key. It names the chip `nct6687`, so the sensor ids are the same as with the old driver. Until December 2026 the i7 used the out-of-tree `nct6687` driver from DKMS (`nct6687d/1`), signed with a local Machine Owner Key. Fortnite's Easy Anti-Cheat refuses a machine with an unknown MOK, so on 2026-12-17 the DKMS driver was removed and the MOK unenrolled. **Secure Boot stays on, with only Canonical's certificate enrolled. That is deliberate: don't enrol a local key again, and don't install out-of-tree modules that would need one.**
+
+What `nct6683` gives on this board (checked 2026-12-22):
+
+| | |
+| --- | --- |
+| Fans | fan1 to fan7, no labels. fan5 is CPU_FAN (the AIO, about 800 rpm), fan7 is the rear case fan (about 1800 rpm); the others are 0. Same numbers as the old driver, so the `config.json` names still fit. |
+| Temperatures | `PECI 0.0`, `Diode 0 (curr)`, `Thermistor 15`, `Thermistor 16`. The CPU temperature on the deck comes from `coretemp`, not from these. |
+| Voltages | `VIN0` to `VIN7` and `VCC`, raw and unscaled. GlassDeck doesn't show voltages. |
+| PWM | `pwm1` to `pwm7`, **read-only**. Fan control through this chip isn't possible with this driver. GlassDeck never had Linux fan control, so nothing is lost. |
+
+**Loading at boot.** The chip isn't on a bus the kernel scans, so nothing loads its driver by itself. `/etc/modules-load.d/nct6683.conf` holds one line, `nct6683`, and `systemd-modules-load` loads it at every boot. Because the module is part of the kernel package, every kernel update brings its own signed copy. There is nothing to rebuild.
+
+**Troubleshooting: no board fans or temperatures in Sys Health.**
+
+1. `lsmod | grep nct6683`. If it's missing, `journalctl -b -u systemd-modules-load` says why. "deny-listed" means a `blacklist nct6683` line is back in `/etc/modprobe.d/`; remove it.
+2. `grep . /sys/class/hwmon/hwmon*/name` should list `nct6687`. If the module is loaded but there's no `nct6687`, `sudo dmesg | grep nct6683` should say "Found NCT6687D or compatible chip at 0x4e:0xa20".
+3. To test by hand: `sudo modprobe nct6683`. The agent picks the sensors up on its next reading; no restart is needed.
+4. A sensor that reads exactly 0 °C on the board chip has nothing wired to it and is left out. An input the kernel can't read is skipped, never shown as 0.
+
+**Rolling back.** The old files were copied to `/var/backups/nct6687-dkms-rollback-2026-12-22/` on the i7: the `nct6683` blacklist, `archie-sensors.conf` (which loaded the DKMS `nct6687`), and the DKMS `dkms.conf`. The DKMS source is still in `/usr/src/nct6687d-1`, but no longer registered with DKMS, so kernel updates ignore it. Going back means signing that module with a key that is enrolled as a MOK, and that stops Fortnite from launching. Only do it if writable fan control matters more than Fortnite.
 
 ## Logs
 
